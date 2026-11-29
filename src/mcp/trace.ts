@@ -37,6 +37,8 @@ import type { ImageDataLike } from '../lib/sheet/types'
 import type { VectorizeOptions } from '../types'
 import { hasAlpha, rasterizeSource, type LoadedSource } from './image.ts'
 import { seeThroughAreas, type SeeThroughArea } from './logoProbe.ts'
+import { log } from './runtime.ts'
+import { runCandidateOffThread, SearchWorkerDied, searchThreads, warmSearchPool } from './searchPool.ts'
 
 /** Long side of the raster the planner probes before it knows the trace cap. */
 const PLAN_PROBE_PX = 512
@@ -100,7 +102,10 @@ export interface TraceRequest {
  * benchmark's logolab-auto row) follows it. On: an agent does not look at the
  * trace, so a wrong mono call goes unnoticed, and a few seconds more cost it
  * little. Measured on the benchmark's fill corpora: mean rank 3.64 → 3.60 on
- * logos-cc0, 4.07 → 3.94 on svgemoji-v0, at about 2.5× the time.
+ * logos-cc0, 4.07 → 3.94 on svgemoji-v0. The candidates trace side by side
+ * (searchPool.ts), so it costs about its slowest candidate, usually gradients:
+ * median 2.6 → 1.7 s on logos-cc0 and 4.1 → 2.7 s on svgemoji-v0, against 0.8 and
+ * 1.7 s with no search (bench/searchTiming.ts, 10 cases each, two runs on 24 cores).
  */
 export const SEARCH_BY_DEFAULT = true
 
@@ -444,6 +449,44 @@ export async function runCandidate(
 }
 
 /**
+ * Every candidate in `ids`, traced and scored, in `ids` order. They are independent,
+ * so they run side by side on worker threads (searchPool.ts) and the search costs
+ * about its slowest candidate; with one thread (`LOGOLAB_SEARCH_THREADS=1`, a
+ * one-core machine) they run here, one after another. A candidate that fails is
+ * dropped, not the trace.
+ */
+export async function runCandidates(
+  src: LoadedSource,
+  req: TraceRequest,
+  ids: readonly CandidateId[],
+  maxDim?: number,
+  threads = searchThreads(ids.length),
+): Promise<CandidateRun[]> {
+  if (threads < 2) {
+    const runs: CandidateRun[] = []
+    for (const id of ids) {
+      try {
+        runs.push(await runCandidate(src, req, id, maxDim))
+      } catch {
+        // One candidate failing drops that candidate, not the trace.
+      }
+    }
+    return runs
+  }
+  const settled = await Promise.all(
+    ids.map((id) =>
+      runCandidateOffThread(src, req, id, maxDim, threads).catch((e: unknown) => {
+        if (!(e instanceof SearchWorkerDied)) return null
+        // The worker, not the candidate, failed: trace it here, so the search stays whole.
+        log(`${e.message}; tracing the ${id} candidate in-thread`)
+        return runCandidate(src, req, id, maxDim).catch(() => null)
+      }),
+    ),
+  )
+  return settled.filter((r): r is CandidateRun => r !== null)
+}
+
+/**
  * Rank the runs: the probes' pick while it is within `searchMargin` of the
  * closest ΔE; otherwise the closest, unless a simpler one is within the margin.
  */
@@ -458,21 +501,17 @@ export function pickSearchWinner(scores: readonly CandidateScore[], probed?: Can
  * leaves nothing to choose, or no candidate traced.
  */
 async function searchTrace(src: LoadedSource, req: TraceRequest): Promise<PlannedTrace | null> {
-  if (searchCandidates(req).length < 2) return null
+  const open = searchCandidates(req).length
+  if (open < 2) return null
+  const threads = searchThreads(open)
+  if (threads > 1) warmSearchPool(threads)
   // The probes' plan: the incumbent, and the ink count that decides whether mono is worth a trace.
   const { plan } = await planTrace(src, req)
   const probed = candidateOf(plan)
   const ids = searchCandidates(req, { inks: plan.inks, pick: probed })
   if (ids.length < 2) return null
   const size = SEARCH_SIZE
-  const runs: CandidateRun[] = []
-  for (const id of ids) {
-    try {
-      runs.push(await runCandidate(src, req, id, size ?? undefined))
-    } catch {
-      // One candidate failing drops that candidate, not the trace.
-    }
-  }
+  const runs = await runCandidates(src, req, ids, size ?? undefined, Math.min(threads, ids.length))
   const ranked = pickSearchWinner(runs, probed)
   if (!ranked.length) return null
   const winner = runs.find((r) => r.id === ranked[0].id) as CandidateRun

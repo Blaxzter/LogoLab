@@ -244,8 +244,11 @@ hand-tuning the rest:
 - **checked, not trusted**: with `search` (on by default since 0.9.0), the choices the
   request leaves on auto (mono or colour, gradients on or off) are each traced and scored
   against the image in ΔE, and the probes' pick stays unless another is clearly closer. A
-  forced `mode` or `gradients` is kept. The report lists every candidate's score. It takes
-  about 2.5× as long; `search: false` keeps the probes' pick untested.
+  forced `mode` or `gradients` is kept. The report lists every candidate's score. The
+  candidates trace in parallel on worker threads, so it takes about twice as long rather
+  than once per candidate; `search: false` keeps the probes' pick untested.
+  `LOGOLAB_SEARCH_THREADS=1` runs them one after another in the server's own thread (for a
+  benchmark that already runs one process per core).
 
 ## Layout
 
