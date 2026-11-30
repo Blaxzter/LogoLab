@@ -21,7 +21,7 @@ import {
 import type { PanZoom } from '../../../hooks/usePanZoom'
 import type { VectorizeOptions } from '../../../types'
 import { Button } from '../../ui/Button'
-import { FormatMenu } from '../../ui/FormatMenu'
+import { FormatMenu, type MenuToggle } from '../../ui/FormatMenu'
 import type { VectorFormat } from '../../../lib/export/vectorFormats'
 import { CheckerToggle } from '../../ui/CheckerToggle'
 import { Segmented } from '../../ui/controls'
@@ -70,6 +70,7 @@ export function StudioToolbar({
   appliedLabel,
   onApply,
   onDownload,
+  exportToggles,
   copied,
   onCopy,
   svgText,
@@ -98,6 +99,8 @@ export function StudioToolbar({
   /** A host's Apply (the icon sheet's "Done"); no button without one. */
   onApply?: () => void
   onDownload: (format?: VectorFormat) => void
+  /** The download menu's options (separate shapes, selected path only). */
+  exportToggles: readonly MenuToggle[]
   copied: boolean
   onCopy: () => Promise<void>
   svgText: string | null
@@ -202,8 +205,9 @@ export function StudioToolbar({
             </Button>
           </Tooltip>
           <FormatMenu
-            label="Other formats: Illustrator, PDF, DXF"
+            label="Other formats and download options"
             onPick={onDownload}
+            toggles={exportToggles}
             disabled={!svgText}
             className="btn btn-secondary -ml-px h-8 rounded-l-none px-1"
           >

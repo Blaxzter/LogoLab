@@ -1,6 +1,7 @@
 // The cleanup studio's top bars: the desktop toolbar and the mobile top strip (view mode, undo/redo, ghost, zoom).
 
-import { Download, Ghost, Redo, Undo } from '../ui/icons'
+import { ChevronDown, Download, Ghost, Redo, Undo } from '../ui/icons'
+import { FormatMenu, type MenuToggle } from '../ui/FormatMenu'
 import type { PanZoom } from '../../hooks/usePanZoom'
 import { ZoomControls } from '../ui/ZoomControls'
 import { CheckerToggle } from '../ui/CheckerToggle'
@@ -35,6 +36,7 @@ export function CleanupToolbar({
   pz,
   ready,
   onDownload,
+  exportToggles,
 }: HistoryProps & {
   viewMode: ViewMode
   onViewMode: (v: ViewMode) => void
@@ -43,6 +45,8 @@ export function CleanupToolbar({
   pz: PanZoom
   ready: boolean
   onDownload: () => void
+  /** The download's options (crop to content). */
+  exportToggles: readonly MenuToggle[]
 }) {
   return (
     <StudioDesktopToolbar>
@@ -79,18 +83,29 @@ export function CleanupToolbar({
         <ZoomControls pz={pz} />
         <CheckerToggle />
         <span className="h-5 w-px bg-line" aria-hidden />
-        <Tooltip label="Download PNG" side="bottom">
-          <Button
-            variant="secondary"
-            className="h-8 px-2 text-xs @min-[50rem]:px-3"
-            icon={<Download size={14} />}
-            onClick={onDownload}
+        <div className="flex items-center">
+          <Tooltip label="Download PNG" side="bottom">
+            <Button
+              variant="secondary"
+              className="h-8 rounded-r-none px-2 text-xs @min-[50rem]:px-3"
+              icon={<Download size={14} />}
+              onClick={onDownload}
+              disabled={aiBusy || !ready}
+              aria-label="Download PNG"
+            >
+              <span className="hidden @min-[50rem]:inline">Download PNG</span>
+            </Button>
+          </Tooltip>
+          <FormatMenu
+            label="Download options"
+            formats={false}
+            toggles={exportToggles}
             disabled={aiBusy || !ready}
-            aria-label="Download PNG"
+            className="btn btn-secondary -ml-px h-8 rounded-l-none px-1"
           >
-            <span className="hidden @min-[50rem]:inline">Download PNG</span>
-          </Button>
-        </Tooltip>
+            <ChevronDown size={13} />
+          </FormatMenu>
+        </div>
       </div>
     </StudioDesktopToolbar>
   )

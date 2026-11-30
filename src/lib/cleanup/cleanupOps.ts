@@ -2,6 +2,7 @@
 
 import {
   alphaBounds,
+  cropPad,
   closeSeams,
   colorAt,
   defringe,
@@ -125,6 +126,16 @@ export function trimBounds(
   if (pad === 0 && bounds.x === 0 && bounds.y === 0 && bounds.w === working.width && bounds.h === working.height)
     return 'tight'
   return bounds
+}
+
+/**
+ * The pixels a "Crop to content" download writes: the cutout's alpha bbox with `pad`
+ * transparent pixels round it — what Auto-trim would make, without changing the
+ * working image. The image as is when nothing in it is visible.
+ */
+export function cropToContent(working: ImageData, pad: number): ImageData {
+  const bounds = alphaBounds(working)
+  return bounds ? cropPad(working, bounds, pad) : working
 }
 
 /** One edge-refine op: the in-place edit (returns affected px) plus its status lines. */

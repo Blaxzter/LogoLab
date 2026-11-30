@@ -28,6 +28,7 @@ import {
   aiProgressLabel,
   applyClickTool,
   clickToolStatus,
+  cropToContent,
   edgeOps,
   finishRemoval,
   imageDataEqual,
@@ -776,13 +777,25 @@ export function useCleanupCanvas(params: UseCleanupCanvasParams) {
     return canvasToBlob(canvas, 'image/png').catch(() => null)
   }, [])
 
-  const handleDownload = useCallback(async () => {
-    const canvas = bakeCanvas()
-    if (!canvas) return
-    const blob = await canvasToBlob(canvas, 'image/png')
-    const base = (logo.fileName ?? 'logo').replace(/\.[^.]+$/, '')
-    downloadBlob(blob, `${base}-nobg.png`)
-  }, [bakeCanvas, logo.fileName])
+  /**
+   * Save the cutout as a PNG. `crop` cuts the download to what is visible (plus that
+   * many px of padding) without trimming the working image — the export menu's
+   * "Crop to content". The matte, when on, is laid under the cropped pixels.
+   */
+  const handleDownload = useCallback(
+    async (crop: { pad: number } | null = null) => {
+      const working = workingRef.current
+      if (!working) return
+      const img = crop ? cropToContent(working, crop.pad) : working
+      const canvas = imageDataToCanvas(matteOn ? compositeOver(img, matteColor) : img)
+      if (!canvas) return
+      const blob = await canvasToBlob(canvas, 'image/png')
+      const base = (logo.fileName ?? 'logo').replace(/\.[^.]+$/, '')
+      downloadBlob(blob, `${base}-nobg.png`)
+      if (crop && img !== working) setStatus(`Downloaded ${img.width}×${img.height}, cropped to the cutout`)
+    },
+    [matteOn, matteColor, logo.fileName],
+  )
 
   /**
    * Run an in-place pixel op as a single history step (committed only if it

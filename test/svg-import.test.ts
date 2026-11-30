@@ -720,7 +720,7 @@ test('a shape with a clip-path is a clip group of one; a clip the model cannot h
 test('a clip round-trips through the export: <clipPath> in defs, clip-path on the <g>', () => {
   const doc = parseG(ILLUSTRATOR)
   const out = serializeDoc(doc)
-  assert.match(out, /<defs><clipPath id="clip-[^"]+"><path d="M15 10L65 10L65 50L15 50Z"\/><\/clipPath><\/defs>/)
+  assert.match(out, /<defs><clipPath id="clip-[^"]+"><path d="M15 10h50v40H15Z"\/><\/clipPath><\/defs>/)
   assert.match(out, /<g clip-path="url\(#clip-[^"]+\)">/)
   const again = parseSvg(out, { preserveGroups: true })
   assert.ok(again)

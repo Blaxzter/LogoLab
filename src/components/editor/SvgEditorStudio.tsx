@@ -8,10 +8,20 @@
 
 import { useCallback, useMemo, useState } from 'react'
 import type { EditableDoc } from '../../lib/path/types'
-import { ancestorsOf, findItem, isGroup, isText, topLevelSelection, walkItems } from '../../lib/path/docTree'
+import {
+  ancestorsOf,
+  docWithOnly,
+  findItem,
+  isGroup,
+  isText,
+  topLevelSelection,
+  walkItems,
+} from '../../lib/path/docTree'
 import { parseNodeKey, replaceIn } from '../../lib/editor/nodeEdit'
 import { insertNode } from '../../lib/path/geometry'
 import { downloadVector } from '../../lib/export/download'
+import { useExportPrefs } from '../../lib/export/exportPrefs'
+import { vectorExportToggles } from '../ui/exportToggles'
 import { unsupportedItemCount, type VectorFormat } from '../../lib/export/vectorFormats'
 import { EditorStage } from './EditorStage'
 import { booleanBase } from '../../lib/editor/booleanOrder'
@@ -90,8 +100,19 @@ export function SvgEditorStudio({ initialDoc, fileName = 'drawing', onClose, onC
 
   /* ------------------------------------------------------------ export */
 
-  const download = (format: VectorFormat = 'svg') => downloadVector(format, previewDoc, buildSvg(), fileName)
-  const copy = () => void navigator.clipboard?.writeText(buildSvg())
+  const [exportPrefs, setExportPref] = useExportPrefs()
+  /** The whole drawing, or only the selection when the menu's "Selected … only" is on. */
+  const exportDoc = (): EditableDoc =>
+    (exportPrefs.selectionOnly && selection.size > 0 ? docWithOnly(previewDoc, selection) : null) ?? previewDoc
+  const download = (format: VectorFormat = 'svg') => {
+    const d = exportDoc()
+    downloadVector(format, d, buildSvg(d), fileName)
+  }
+  const copy = () => void navigator.clipboard?.writeText(buildSvg(exportDoc()))
+  const exportToggles = vectorExportToggles(exportPrefs, setExportPref, selection.size > 0, {
+    separateShapes: false,
+    selectionNoun: 'objects',
+  })
 
   /* ------------------------------------------------------------ render */
 
@@ -377,6 +398,7 @@ export function SvgEditorStudio({ initialDoc, fileName = 'drawing', onClose, onC
         pz={pz}
         copy={copy}
         download={download}
+        exportToggles={exportToggles}
         svgOnlyItems={unsupportedItemCount(previewDoc)}
         hasText={hasText}
         textAs={textAs}

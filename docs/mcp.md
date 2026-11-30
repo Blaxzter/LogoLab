@@ -217,6 +217,10 @@ It is built for an icon SET, which a single trace is not:
   `trace_icon` per kept crop.
 - `inkThickness` is reported per tile (the stroke weight the mono planner measured,
   in crop px) whether or not the tile was traced as strokes.
+- **`separateShapes: true`** writes one `<path>` per shape (an outline with its own
+  holes) under a `<g>` per colour, so each shape can be selected alone in an editor.
+  Shapes that touch stay together. Off by default, since it makes the file about 2%
+  larger; `trace_icon` takes it too.
 - **`quiet: true`** returns the per-icon summary alone, without the JSON block.
 
 ### `inspect_icon` — what would happen
@@ -227,7 +231,7 @@ Size, format, transparency, and the plan the tracer would use, without tracing.
 
 Every tool takes the same overrides (`mode`, `gradients`, `flattenOnto`,
 `removeBackground`, `detail`, `smoothing`, `despeckle`, `fidelity`; the tools that write
-an SVG also `ink`, `normalize`/`inset` and `quiet`; `trace_icon` and `make_app_icons`
+an SVG also `ink`, `normalize`/`inset`, `separateShapes` and `quiet`; `trace_icon` and `make_app_icons`
 also `search`) and reports what it chose, so an agent can overrule one thing without
 hand-tuning the rest:
 

@@ -16,6 +16,7 @@ import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { encodePng } from '../src/lib/png/encode.ts'
+import { parsePathD } from '../src/lib/path/model.ts'
 import { createServer } from '../src/mcp/server.ts'
 import { fileStem, SHEET_MANIFEST, snapInk, unifyInk, type SheetReport } from '../src/mcp/sheet.ts'
 
@@ -118,7 +119,10 @@ test('grid hint + names + normalize + currentColor: icon-set files in one call',
   }
   // The brackets are one icon, fitted as one: its ink reaches the inset on both axes.
   const brackets = readFileSync(join(out, 'brackets.svg'), 'utf8')
-  const xs = [...brackets.matchAll(/[ML](-?[\d.]+) (-?[\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])])
+  // Decoded, not regexed: the path data is compact (relative, H/V), issue #71.
+  const xs = [...brackets.matchAll(/ d="([^"]*)"/g)].flatMap((m) =>
+    parsePathD(m[1]).flatMap((sp) => sp.nodes.map((n) => [n.x, n.y])),
+  )
   assert.ok(xs.length >= 16, 'four brackets worth of corners')
   assert.ok(Math.min(...xs.map((p) => p[0])) >= 1.9 && Math.min(...xs.map((p) => p[0])) <= 2.1)
   assert.ok(Math.max(...xs.map((p) => p[0])) >= 21.9 && Math.max(...xs.map((p) => p[0])) <= 22.1)

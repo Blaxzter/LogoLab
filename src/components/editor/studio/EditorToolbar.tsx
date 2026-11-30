@@ -6,7 +6,7 @@ import type { PanZoom } from '../../../hooks/usePanZoom'
 import { ZoomControls } from '../../ui/ZoomControls'
 import { CheckerToggle } from '../../ui/CheckerToggle'
 import { ActionButton } from '../../ui/ActionButton'
-import { FormatMenu } from '../../ui/FormatMenu'
+import { FormatMenu, type MenuToggle } from '../../ui/FormatMenu'
 import type { VectorFormat } from '../../../lib/export/vectorFormats'
 import { ShapeFlyout } from '../ShapeFlyout'
 import type { EditorTool } from '../tools'
@@ -28,6 +28,8 @@ export interface EditorToolbarProps {
   pz: PanZoom
   copy: () => void
   download: (format?: VectorFormat) => void
+  /** The download menu's options (selected objects only). */
+  exportToggles: readonly MenuToggle[]
   /** Visible items only the SVG can carry (imported text, images…). */
   svgOnlyItems: number
   /** The drawing has live text, so the SVG can carry it either way. */
@@ -52,6 +54,7 @@ export function EditorToolbar({
   pz,
   copy,
   download,
+  exportToggles,
   svgOnlyItems,
   hasText,
   textAs,
@@ -157,8 +160,9 @@ export function EditorToolbar({
             SVG
           </ActionButton>
           <FormatMenu
-            label="Other formats: Illustrator, PDF, DXF"
+            label="Other formats and download options"
             onPick={download}
+            toggles={exportToggles}
             footnote={
               svgOnlyItems > 0
                 ? `${svgOnlyItems} imported element${svgOnlyItems === 1 ? '' : 's'} (text, images…) can only be saved as SVG. AI, PDF and DXF leave ${svgOnlyItems === 1 ? 'it' : 'them'} out.`

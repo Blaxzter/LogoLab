@@ -12,8 +12,8 @@ import { VectorizeStudio, type VectorizeSource } from '../vectorize/VectorizeStu
 import { Tooltip } from '../ui/Tooltip'
 import { canvasToBlob, imageDataToCanvas } from '../../lib/image'
 import { cropTile, exportName, toImageData, type ImageDataLike } from '../../lib/sheet'
-import { planTileTrace, repaintDoc, TILE_PRECISION, tileTraceInput } from '../../lib/sheet/traceTile'
-import { serializeDoc } from '../../lib/path/model'
+import { planTileTrace, repaintDoc, tileTraceInput } from '../../lib/sheet/traceTile'
+import { serializeTrace } from '../../lib/path/model'
 import { useStore } from '../../state/store'
 import { useSheetStore, type SheetIcon } from '../../state/sheetStore'
 import type { EditableDoc } from '../../lib/path/types'
@@ -110,7 +110,7 @@ export function IconStudio({ tile, image, background, index, total, onBack, onSt
     (r: { doc: EditableDoc; svgText: string; stats: SheetIcon['stats'] }) => {
       const repaint = !tile.opts && plan.recolor
       const doc = repaint ? repaintDoc(r.doc, plan.recolor!) : r.doc
-      setTileDoc(tile.id, doc, repaint ? serializeDoc(doc, TILE_PRECISION) : r.svgText, r.stats)
+      setTileDoc(tile.id, doc, repaint ? serializeTrace(doc) : r.svgText, r.stats)
     },
     [setTileDoc, tile.id, tile.opts, plan.recolor],
   )

@@ -152,6 +152,7 @@ export async function splitSheet(src: LoadedSource, outDir: string, req: SheetRe
     const traced = finishTrace(
       await traceTile(tileTraceInput(pixels, plan.scale), plan.opts, undefined, undefined, ink),
       req.normalize,
+      req.separateShapes,
     )
 
     const name = uniqueName(fileStem(req.names?.[i]) || defaultTileName(i, stem), used)

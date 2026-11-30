@@ -1,7 +1,7 @@
 // The mobile chrome: the top strip (view, tool, undo, export) and the bottom action bar.
 
 import type { ReactNode } from 'react'
-import { FormatMenu } from '../../ui/FormatMenu'
+import { FormatMenu, type MenuToggle } from '../../ui/FormatMenu'
 import type { VectorFormat } from '../../../lib/export/vectorFormats'
 import {
   Check,
@@ -41,6 +41,7 @@ export function StudioMobileTopBar({
   copied,
   onCopy,
   onDownload,
+  exportToggles,
   svgText,
 }: {
   leading?: ReactNode
@@ -58,6 +59,8 @@ export function StudioMobileTopBar({
   copied: boolean
   onCopy: () => Promise<void>
   onDownload: (format?: VectorFormat) => void
+  /** The download menu's options (separate shapes, selected path only). */
+  exportToggles: readonly MenuToggle[]
   svgText: string | null
 }) {
   return (
@@ -128,6 +131,7 @@ export function StudioMobileTopBar({
         <FormatMenu
           label="Download"
           onPick={onDownload}
+          toggles={exportToggles}
           disabled={!svgText}
           className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
         >
