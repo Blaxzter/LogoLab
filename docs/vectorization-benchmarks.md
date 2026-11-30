@@ -8392,3 +8392,175 @@ stamp 219 → 148; the renders differ in 0 to 68 pixels per case. Pair `before-e
 Gates: `test/planar-solve.test.ts` (the dot-ladder flap at 2048 fails with `chordHandles` off)
 and `test/edge-crossings.test.ts` (aurora's hairline, the fishtail and the twisted sliver,
 crossing sites, ears in and across a curve).
+
+## 47. Layered paint: a field in several directions is a base under translucent gradients (#65, 2026-11-30)
+
+The v9 run left six logos-cc0 marks at 1.5 to 3.8 ΔE where the closest other tool stayed between
+0.1 and 1.1. The worst, `lovable-icon`, is a freeform blend: orange, red, pink and violet
+running in several directions. Traced with gradients on it scored 11.1 ΔE, worse than its
+contour bands with gradients off (4.0), so the MCP's search kept the bands.
+
+### 47.1 Why the gradient fit failed outright
+
+The paint ladder (`gradient.ts`) chooses between solid, one linear and one radial gradient.
+Lovable's authored paint is neither: four radial gradients of ONE colour each, opaque at the
+centre and fading to nothing, stacked inside one outline. That is how a mesh-like blend is
+written in plain SVG, which has no mesh gradient. No single ramp of any stop count holds such a
+field (linear 0.043, radial 0.080 Oklab RMS on the region; the ladder took the eight-stop
+linear).
+
+The old glow stack was meant for this and could not reach it: it peeled one Gaussian blob at a
+time, centred on the single worst sample, refused any blob wider than 0.6 of the region, and
+never refitted the base or an earlier overlay. Lovable's layers are wider than the shape and
+their centres sit near its edge.
+
+### 47.2 The fit (`src/lib/trace/paintLayers.ts`)
+
+The model is the authored one: an opaque base gradient and, over it, translucent gradients of
+one colour each, linear or radial, whose opacity runs along the line or the radius. Composited,
+out = under + a(t)·(C − under). With C constant the layer is LINEAR in its opacity profile, so
+for a given line or centre the profile is a 13-knot box-constrained least-squares solve
+(projected Gauss–Seidel on a tridiagonal system) and the colour given the profile is a closed
+form. The fit is then a search over geometry alone:
+
+- **Candidates:** 12 directions and a 7×7 lattice of centres over the region's box grown by a
+  quarter each side (a glow's centre is often outside the shape it lights), each from six
+  starting colours (the colour where the composite is most wrong, and the region's five most
+  extreme colours). One round each, the best three solved out and slid by pattern search.
+- **Backfit:** with a new layer in, every layer is solved again under the others, geometry and
+  the base's stop colours included, three rounds; the finished stack up to eight more.
+- **Acceptance:** a layer must cut the squared error by a tenth, and pass the ladder's own tests
+  (§47.3).
+
+The ladder tries two bases, the winning single gradient and a plain two-stop ramp on the same
+axis: a many-stop base already bent to explain a 2-D field is often the worse start (Gmail's M
+0.89 against 1.01 region ΔE; Lovable the other way round, 2.58 against 2.27).
+
+Tried and dropped: a pass that let each layer be replaced by the best candidate for its place
+in the finished stack never replaced one (every layer was already the best for its neighbours;
+the optimum it is stuck in is a joint one). Knots, on Lovable's region with four overlays: 7 /
+9 / 13 / 17 read 2.35 / 2.29 / 2.40 / 2.11 ΔE from the ladder's gradient and 2.70 / 1.96 / 1.76 /
+1.81 from the plain base, so 13 and both starts. A fifth overlay bought about 0.3 there for
+one more outline; four is the cap.
+
+### 47.3 What a layer costs, and the four prices
+
+An overlay is the region's outline again in the file. Left at the old glow stack's thresholds
+(0.3 ΔE per overlay, 0.5 for the stack, over the region), a Fluent emoji's two shaded face
+pieces took five overlays, 146 nodes more, for 0.23 ΔE over the picture, and the truth gate's
+node economy went from 3.3 to 5.3 nodes per authored node (limit 5). `DEFAULT_PAINT_LADDER`:
+
+| rule | value | what it stopped |
+|---|---|---|
+| each overlay cuts the region's mean ΔE by | 0.5 | Safari: 7 overlays for 1.35 ΔE against 5 for 1.62 |
+| the stack beats the best single gradient by | 1.0 | |
+| the region is at least this share of the image | 1% | Safari's three needle shadows, 7 overlays |
+| picture gain (region gain × share) per overlay | 0.1 | the emoji above (0.05 a layer); petals (0.06) |
+
+### 47.4 Step 3d: the field the single-gradient merge cut in two (`segment.ts`)
+
+The fixture `freeform-blend` (one outline, a solid base under three radial layers lit from
+three sides) came back as two regions with a ragged seam between them. Step 3c joins two groups
+only when ONE gradient explains their union, and stops wherever that fails; on a 2-D field
+that is somewhere arbitrary, along a colour-difference band. Step 3d runs after it: two groups
+that meet with no edge between them merge when one layered paint leaves each side under
+`layerMergeTol` (0.03 Oklab RMS) AND at most half of what the side's own best gradient leaves
+it. The second half is what tells a field from two shaded shapes: the fixture's halves read
+0.041 / 0.054 alone and 0.008 / 0.009 joined; the emoji's face pieces 0.0115 / 0.0194 alone
+and 0.0102 / 0.0161 joined (merged, they went from two ramps to five layers). Groups under 400
+px or 0.5% of the image are left to the despeckle, and the step spends at most 8 layered fits.
+
+Waiving the edge veto for this step was measured and refused: Google Meet's blurred glow has
+no visible edge, the Mumford–Shah map draws one down its steepest flank, and with the veto
+waived the glow joined its body (2.57 ΔE against 1.36) and Gmail's two legs joined across a
+real edge (2.21 against 1.00).
+
+### 47.5 The boundary solve reads a stack too
+
+A region with a glow stack used to have "no place in the model" of §46: its edges stayed where
+the fit put them. A layered paint has no single parameter to tabulate, so its slot keeps the
+composite per pixel of its box, filled in as pixels are first read (only the band along its
+edges ever is). With it Lovable's silhouette solves like any other.
+
+### 47.6 Numbers
+
+Shipped scorer (`fidelity()` on `rasterizeDoc`), gradients on, 512 px, mean ΔE:
+
+| case | before | after | flat bands | paths / nodes after |
+|---|---|---|---|---|
+| lovable-icon | 11.14 | 1.68 | 4.02 | 6 / 104 |
+| google-gmail | 1.71 | 1.00 | 1.71 | 6 / 154 |
+| safari | 3.24 | 1.62 | 4.18 | 85 / 2056 |
+| google-meet | 2.48 | 1.36 | 2.72 | 5 / 100 |
+| nodejs-icon-alt | 1.54 | 1.04 | 1.77 | 9 / 76 |
+| chalk | 3.73 | 3.73 | 2.47 | (a hatched texture: not a paint problem) |
+| freeform-blend (fixture) | 6.19 | 2.29 | 3.19 | 6 / 160 |
+
+Through the MCP (`traceIcon`, search on) Lovable now takes gradients: 3.82 → 1.67.
+
+The comparison's own scoring (`bench/compare/run.ts`, `logolab-auto` on all 300 logos-cc0 marks,
+resvg render, working tree against v9's rows; a local measurement, not a published run): 12
+marks move by more than 0.005 ΔE, 11 closer and 1 further. Mean ΔE 0.239 → 0.215, median 0.121
+unchanged, mean nodes 128.3 → 129.2, paths 5.73 → 5.65.
+
+| mark | v9 | now | best of Trazor, Inkvec, VTracer |
+|---|---|---|---|
+| lovable-icon | 3.82 | 1.98 | 1.09 |
+| safari | 3.04 | 1.53 | 1.12 |
+| google-meet | 2.38 | 1.30 | 0.43 |
+| google-gmail | 1.67 | 1.00 | 0.11 |
+| nodejs-icon-alt | 1.49 | 1.08 | 0.21 |
+| chalk | 2.35 | 2.35 | 0.76 |
+| kraken | 1.34 | 0.81 | 0.30 |
+| memgraph | 1.47 | 1.04 | 0.30 |
+| singlestore-icon | 1.16 | 0.74 | 0.14 |
+| clion | 1.07 | 0.85 | 0.11 |
+| oxc-dark | 0.55 | 0.31 | 0.35 |
+| million | 0.50 | 0.38 | 0.14 |
+| aix | 0.56 | 0.74 | 0.10 |
+
+`aix` is the one further: its gradients candidate went from 0.914 to 0.606 in the search's own
+score, which is now inside the search margin of flat (0.571), so the probes' pick (gradients)
+stays where it used to lose clearly.
+
+Pair `before-freeform` ⇄ `after-freeform` (84 cases; the fixture was folded into the baseline
+with `--only` before the tracer was touched): 4 of 260 lane files move, all in the `grad` lane
+and all closer to their input, the other 256 byte-identical. `bench/abVsSource.ts`, mean ΔE
+against the input at the lane's 1024 px:
+
+| case | before | after |
+|---|---|---|
+| freeform-blend | 10.58 | 2.45 |
+| nebula | 3.22 | 1.41 |
+| logo-firefox | 2.52 | 1.69 |
+| radial-glow | 1.12 | 0.90 |
+
+Nebula is the old glow stack's own case: one Gaussian blob centred on the worst sample against
+one overlay with a free profile and a searched centre. The golden baseline's nebula and petals
+stay inside their tolerances and were not re-blessed.
+
+### 47.7 What is left
+
+- **The fit stops at a joint local optimum.** On a field built exactly from the model (three
+  radial layers on a solid base) it reaches 2.6 to 3.6 ΔE, not 0: coordinate moves, one layer at
+  a time, do not find the authored centres. A joint Gauss–Newton over all geometry is the next
+  lever. `freeform-blend` is not in the truth corpus for this reason: its mean passes the paint
+  gate (2.29 against 3.0) and its p95 does not (11.1 against 8).
+- **resvg paints a stack a little off.** On Lovable the shipped rasterizer reads 1.68 and resvg
+  1.99 for the same file (0.016 apart on the single-gradient trace). The difference is a bias,
+  not noise: resvg's green is one to four levels higher across the shape, which points at its
+  8-bit blend rounding once per translucent layer (not checked in its source). The comparison
+  scores resvg, so its numbers carry that; a browser's compositor was not measured.
+- **An overlay duplicates its region's outline** as a path item, as the glow stack did. One
+  outline with several paints (`<use>`, or overlays on the item) would make a layer cost a
+  gradient definition instead of the nodes again; it touches the model, both renderers, the
+  serializer and the importer.
+- **Google Meet's glow keeps its hard rim** (§47.4): the segmenter draws an edge the art does
+  not have, and the two paints meeting there differ by a visible step.
+- **nodejs-icon-alt's facets** are fused by Step 3c into two regions; the layers blur the
+  facet edges instead of drawing them. That is #66's family (overlapping gradient shapes).
+
+Gate: `test/paint-layers.test.ts` (the fit on synthetic fields, what it emits, the caller's
+veto, and the fixture end to end: one shape, layered, under 3 ΔE and closer than bands).
+Census: `bench/freeformDiag.ts` (`--ladder key=value` measures a threshold off and on);
+`bench/abVsSource.ts` scores two stamps against their inputs in a terminal.

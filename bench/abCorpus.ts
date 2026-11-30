@@ -105,6 +105,12 @@ export const AB_CORPUS: AbCorpusCase[] = [
     path: 'public/examples/edge-cases/radial-glow.svg',
   },
   {
+    id: 'freeform-blend',
+    name: '⟐ freeform-blend — a blend in several directions (#65)',
+    kind: 'svg',
+    path: 'public/examples/edge-cases/freeform-blend.svg',
+  },
+  {
     id: 'gradient-flat',
     name: '⟐ gradient-flat — render gate',
     kind: 'svg',
@@ -517,6 +523,9 @@ export function pairSlug(name: string): string {
 export interface AbSnapshotCase {
   id: string
   name: string
+  /** The revision THIS case was traced at, when it is not the stamp's: a case folded into an
+   *  existing stamp later (`pnpm gen:absnapshot <name> --only <id>`). Absent otherwise. */
+  rev?: string
   /** Filenames inside AB_SNAPSHOT_DIR. `png` is THE input for every lane that traces at
    *  AB_SNAPSHOT_RES — the exact pixels the snapshot traced, which the view must trace too
    *  (see the header comment). A lane rasterized smaller carries its own file below. */

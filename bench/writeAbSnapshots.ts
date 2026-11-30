@@ -1,6 +1,6 @@
 // Freeze the tracer's current output for the /labs/ab "Vs snapshot" comparison.
 //
-//   pnpm gen:absnapshot [name] [--logos all|a,b,c|none] [--pair <base>]
+//   pnpm gen:absnapshot [name] [--logos all|a,b,c|none] [--pair <base>] [--only a,b]
 //
 // `name` is optional and defaults to the git short rev; pass one to keep a labelled
 // baseline (e.g. `before-checker`). Each snapshot is its OWN subdir so several coexist
@@ -12,6 +12,13 @@
 // tree moves on afterwards. The `before-`/`after-` prefix convention is detected on its
 // own; `--pair <base>` records the same relationship explicitly for names that do not
 // follow it ("this stamp is the after of <base>").
+//
+// `--only a,b` stamps just those cases and FOLDS them into the stamp already on disk: their
+// entries are replaced (or added, in corpus order) and every other case is left as frozen.
+// For a fixture written after its baseline was stamped: freeze the baseline, write the
+// fixture for the defect, add it with `--only` BEFORE touching the tracer, and the pair shows
+// the case on both sides instead of one-sided. A case folded in at another revision than the
+// stamp's records its own (`AbSnapshotCase.rev`).
 //
 // FIVE TRACE LANES (AB_LANES in abCorpus.ts), each at the resolution PRODUCTION uses for
 // that kind of art rather than one convenient number: flat art at the flat cap,
@@ -104,6 +111,14 @@ if (pairArg && !existsSync(join(root, AB_SNAPSHOT_DIR, pairArg))) {
     `  note: --pair ${pairArg} does not exist under ${AB_SNAPSHOT_DIR}/ — recording it anyway (stamp it and the pair appears)`,
   )
 }
+const onlyArg = argv.includes('--only')
+  ? new Set(
+      (argv[argv.indexOf('--only') + 1] ?? '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    )
+  : null
 const outDir = join(root, AB_SNAPSHOT_DIR, name)
 mkdirSync(outDir, { recursive: true })
 
@@ -142,7 +157,24 @@ function galleryCases(): AbCorpusCase[] {
   return wanted.filter((c) => have.has(c.path.split('/').pop()!))
 }
 
-const cases: AbCorpusCase[] = [...AB_CORPUS, ...galleryCases(), ...AB_LINE_ART_CASES, ...AB_COLOUR_LINE_CASES]
+const corpus: AbCorpusCase[] = [...AB_CORPUS, ...galleryCases(), ...AB_LINE_ART_CASES, ...AB_COLOUR_LINE_CASES]
+const cases = onlyArg ? corpus.filter((c) => onlyArg.has(c.id)) : corpus
+// `--only` folds into a stamp that exists; with nothing to fold into, or a name the corpus
+// does not have, it stops instead of writing a stamp of three cases that looks whole.
+const manifestPath = join(outDir, 'manifest.json')
+const existing: AbSnapshotManifest | null =
+  onlyArg && existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, 'utf8')) : null
+if (onlyArg) {
+  const unknown = [...onlyArg].filter((id) => !corpus.some((c) => c.id === id))
+  if (unknown.length || cases.length === 0) {
+    console.error(`--only: no such case ${unknown.join(', ') || '(none given)'}`)
+    process.exit(2)
+  }
+  if (!existing) {
+    console.error(`--only: no stamp ${name} to fold into (${manifestPath}); freeze it whole first`)
+    process.exit(2)
+  }
+}
 
 const manifest: AbSnapshotManifest = {
   name,
@@ -251,13 +283,26 @@ for (const c of cases) {
       entry.lineHeight = r.img.height
     }
   }
+  if (existing && existing.rev !== manifest.rev) entry.rev = manifest.rev
   manifest.cases.push(entry)
   console.log(
     `${c.id.padEnd(14)} ${primary.img.width}×${primary.img.height}  ${timings.join(' · ')}  = ${((performance.now() - t0) / 1000).toFixed(1)}s`,
   )
 }
 
-writeFileSync(join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n')
+if (existing) {
+  // The stamp keeps its own name, revision and date; the folded cases take their corpus place.
+  const order = new Map(corpus.map((c, i) => [c.id, i]))
+  const byId = new Map(existing.cases.map((c) => [c.id, c]))
+  for (const c of manifest.cases) byId.set(c.id, c)
+  const merged = [...byId.values()].sort((a, b) => (order.get(a.id) ?? 1e9) - (order.get(b.id) ?? 1e9))
+  writeFileSync(manifestPath, JSON.stringify({ ...existing, cases: merged }, null, 2) + '\n')
+  console.log(
+    `\n${manifest.cases.length} case(s) folded into ${AB_SNAPSHOT_DIR}/${name}/ at ${manifest.rev} (the stamp is ${existing.rev}, ${merged.length} cases)`,
+  )
+  process.exit(0)
+}
+writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n')
 console.log(
   `\n${manifest.cases.length} cases × ${AB_LANES.length} lanes (${AB_LANES.map((l) => `${l.key} @${l.res}`).join(', ')}) snapshotted at ${manifest.rev} in ${((performance.now() - totalT0) / 1000 / 60).toFixed(1)} min → ${AB_SNAPSHOT_DIR}/${name}/  (dropdown: "${name}")`,
 )

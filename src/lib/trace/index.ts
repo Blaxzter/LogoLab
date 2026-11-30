@@ -10,11 +10,11 @@
 // k-means quantization (quantize.ts) survives only as a fallback / UI palette.
 
 import type { VectorizeOptions } from '../../types'
-import type { EditableDoc, GradientFill, PathItem, RadialGradient, SubPath } from '../path/types'
+import type { EditableDoc, GradientFill, PathItem, SubPath } from '../path/types'
 import type { TraceProgress, QuantizeResult } from './types'
 import { segmentImage, DEFAULT_SEGMENT_OPTIONS, type SegmentOptions } from './segment.ts'
 import { despeckleComponents, segmentFlatPalette, type PaletteSegmentOptions } from './paletteSegment.ts'
-import { fitPaintLadder, type PaintLadderResult, type RegionSamples } from './gradient.ts'
+import { fitPaintLadder, type GlowStack, type PaintLadderResult, type RegionSamples } from './gradient.ts'
 import { DEFAULT_BEAUTIFY_OPTIONS, type BeautifyOptions } from './beautify.ts'
 import { uniteBackgroundGradient, type BackgroundUnion } from './backgroundLayer.ts'
 import { tracePlanar, type PlanarTrace } from './planarAssemble.ts'
@@ -425,6 +425,7 @@ export async function traceImage(
       palette: readonly SolveColor[]
       isFlat: (label: number) => boolean
       gradientOf?: (label: number) => GradientFill | null
+      stackOf?: (label: number) => GlowStack | null
       image: SolveImage
       labels: Int32Array
     },
@@ -671,19 +672,21 @@ export async function traceImage(
 
   // Stage 2 — paint-model ladder per region: pick the cheapest of solid /
   // linear-multistop / radial under an MDL score, fitted on the region's smooth
-  // (anti-alias-free) samples. A 2-D glow field (model 'glow') becomes a base
-  // linear gradient plus radial overlays.
+  // (anti-alias-free) samples. A field in several directions (model 'glow') becomes a
+  // base gradient plus translucent overlays (paintLayers.ts).
   let labelPaint: (PaintLadderResult | null)[] = q.palette.map(() => null)
   let fullSamples: RegionSamples[] | null = null
   if (gradientsOn) {
-    // The glow stack is gated on the full region (anti-aliased pixels included):
-    // the smooth subset omits exactly the pixels where a glow helps most and would
-    // under-report its benefit (see fitGlowStack).
+    // The layered paint is gated on the full region (anti-aliased pixels included):
+    // the smooth subset omits exactly the pixels where a layer helps most and would
+    // under-report its benefit (see fitPaintLadder).
     fullSamples = fullRegionSamples(q.labels, imageData.data, width, q.palette.length)
     // Regions pinned by a flat marker skip fitPaintLadder and keep their flat colour.
     const flatLabels = flatMarkerLabels(options, q.labels, width, height)
     labelPaint = regionSamples.map((s, label) =>
-      flatLabels.has(label) ? null : fitPaintLadder(s, undefined, fullSamples![label]),
+      flatLabels.has(label)
+        ? null
+        : fitPaintLadder(s, undefined, fullSamples![label], (q.counts[label] ?? 0) / (width * height)),
     )
   }
   stage('paint')
@@ -695,7 +698,7 @@ export async function traceImage(
 
   /** Copy a region's fitted paint (solid / gradient / glow base+overlays) onto a layer. */
   const applyPaint = (
-    layer: { gradient?: GradientFill; overlays?: RadialGradient[] },
+    layer: { gradient?: GradientFill; overlays?: GradientFill[] },
     paint: PaintLadderResult | null,
   ): void => {
     if (!paint) return
@@ -796,6 +799,12 @@ export async function traceImage(
       const g = bgUnion && l === bgUnion.seed ? bgUnion.gradient : p && p.model !== 'glow' ? p.gradient : null
       return g && g.stops.every((st) => st.opacity === undefined || st.opacity >= 1) ? g : null
     },
+    stackOf: (l) => {
+      const c = q.palette[l]
+      if (!c || (c.a !== undefined && c.a < 255)) return null
+      const p = labelPaint[l]
+      return p && p.model === 'glow' && p.glow ? p.glow : null
+    },
   })
   stage('beautify')
   let order = [...trace.loopsByLabel.keys()].filter((l) => l >= 0).sort((a, b) => a - b)
@@ -863,7 +872,7 @@ export async function traceImage(
     const subPaths = materializeRegion(loops, edges)
     if (subPaths.length === 0) continue
     const c = q.palette[label]
-    const paint: { gradient?: GradientFill; overlays?: RadialGradient[] } = {}
+    const paint: { gradient?: GradientFill; overlays?: GradientFill[] } = {}
     applyPaint(paint, labelPaint[label])
     const base: PathItem = {
       kind: 'path',
@@ -1033,6 +1042,8 @@ export function segmentOptionsFor(options: VectorizeOptions): SegmentOptions {
         tauS: DEFAULT_SEGMENT_OPTIONS.tauS - d * 7.5, // 10 → 2.5
         mergeTol: DEFAULT_SEGMENT_OPTIONS.mergeTol - d * 0.003, // 0.015 → 0.012
         mergeTolFlow: DEFAULT_SEGMENT_OPTIONS.mergeTolFlow - d * 0.048, // 0.06 → 0.012
+        // Asking for finer regions is asking for fewer merges: the layered merge stands down.
+        layerMergeTol: d > 0 ? 0 : DEFAULT_SEGMENT_OPTIONS.layerMergeTol,
         mergeGradients,
         minRegionArea,
       }
