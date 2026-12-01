@@ -394,26 +394,34 @@ constant a layer is linear in its opacity profile, so the fit is a search over g
 (directions and centres, colour and profile solved at each), then every layer solved again
 under the others. `fitPaintLadder` returns it as model `'glow'`; it replaced the Gaussian glow
 stack (same `GlowStack` shape, overlays may now be linear). Gradients on only: the flat lanes
-do not move. Five things that are easy to undo:
+do not move. Six things that are easy to undo:
 
 * **An overlay is the region's outline again in the file**, so `DEFAULT_PAINT_LADDER` prices
   it four ways: 0.5 ΔE over the region per overlay, 1.0 for the stack, a region of at least 1%
-  of the image, and 0.1 ΔE over the PICTURE per overlay (region gain × share). At the old
+  of the image, and 0.15 ΔE over the PICTURE per overlay (region gain × share). At the old
   glow thresholds a Fluent emoji took five overlays for 0.23 ΔE and failed the truth gate's
   node economy. `fitPaintLadder`'s fourth argument is the region's share; leave it out and
   the region counts as the whole picture.
+* **The price is asked of every stack on the way, and of the one that is emitted.** When
+  the finished stack does not pay, the longest shorter one that did is fitted to its own end
+  and kept; asked once at the end, a small field lost all its layers to the price of the
+  fourth. The number is read on the stack `fitLayers` returns (it solves on after the last
+  overlay), and a stack passes `maxModelResidual` like any gradient.
 * **Two starts, the better kept**: the winning single gradient and a plain two-stop ramp on
   its axis. A many-stop base bent to explain a 2-D field is often the worse one to build on.
 * **Step 3d merges only a FIELD** (`segment.ts`, `layerMergeTol`): two groups with no edge
   between them, each left under 0.03 by one layered paint AND at most half of what its own
   best gradient leaves it. Without the second half two shaded shapes that each take a ramp
   merge into five layers. The edge veto stays on: waived, Meet's glow joined its body and
-  Gmail's legs joined across a real edge (both measured worse).
+  Gmail's legs joined across a real edge (both measured worse). The paint it tests is
+  `fitPaintLadder`'s for the union at its share of the image: a merge cannot be undone, and
+  one the ladder then refuses to layer leaves the field as a single ramp.
 * **The fit measures what it emits.** The opacity profile is simplified before the caller's
   `accept` sees the stack, radial offsets cover only the radii the region reaches, and
   `sampleGlowStack` (`gradientSample.ts`) mirrors the rasterizer's alpha-over.
 * **The boundary solve reads a stack** (`stackOf`, a per-pixel colour table filled as pixels
-  are read). A region with layers used to keep its fitted edges.
+  are read). A region with layers used to keep its fitted edges. Stacks have their own
+  memory account (`MAX_STACK_RASTERS`): on the gradients' one a full-frame stack never fitted.
 
 `freeform-blend` is the fixture (A/B corpus; not truth tier 0, its p95 is over the paint gate).
 `before-freeform` ⇄ `after-freeform` is the pair, and only the `grad` lane moves.

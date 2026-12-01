@@ -8455,7 +8455,17 @@ node economy went from 3.3 to 5.3 nodes per authored node (limit 5). `DEFAULT_PA
 | each overlay cuts the region's mean ΔE by | 0.5 | Safari: 7 overlays for 1.35 ΔE against 5 for 1.62 |
 | the stack beats the best single gradient by | 1.0 | |
 | the region is at least this share of the image | 1% | Safari's three needle shadows, 7 overlays |
-| picture gain (region gain × share) per overlay | 0.1 | the emoji above (0.05 a layer); petals (0.06) |
+| picture gain (region gain × share) per overlay | 0.15 | the emoji above (0.05 a layer); petals (0.06) |
+
+The picture price is asked of the stack that is emitted, and of every shorter stack on the way
+(review of #75). Asked once of the finished stack it was all or nothing: the fit adds overlays
+while each cuts the region by 0.5 ΔE, and the last ones can raise the price past the gain. A
+field at 1.2% of the image read 27 ΔE as one ramp, 10.5 with one overlay, 4.5 with two, and
+came out as the ramp because the fourth did not pay. Now the longest stack that paid is fitted
+to its own end and kept. That let one weak overlay through on the emoji (0.106 ΔE over the
+picture for 37 nodes, node economy 5.07), which is why the price is 0.15 and not the 0.1 it
+was first set to; none of the issue's six marks moves between the two. A stack also has to
+pass `maxModelResidual` like any gradient, so a texture no gradient fits stays solid.
 
 ### 47.4 Step 3d: the field the single-gradient merge cut in two (`segment.ts`)
 
@@ -8470,6 +8480,12 @@ it. The second half is what tells a field from two shaded shapes: the fixture's 
 and 0.0102 / 0.0161 joined (merged, they went from two ramps to five layers). Groups under 400
 px or 0.5% of the image are left to the despeckle, and the step spends at most 8 layered fits.
 
+The paint it tests is the one `fitPaintLadder` gives the union at its share of the image, with
+every price of §47.3 (review of #75). The step first ran a layered fit of its own with no
+price, and a merge cannot be undone: a blend at 1.2% of the image merged, was refused its
+layers by the ladder, and came out as one ramp at 26.9 ΔE over the art, against 10.5 as the
+two regions it had been.
+
 Waiving the edge veto for this step was measured and refused: Google Meet's blurred glow has
 no visible edge, the Mumford–Shah map draws one down its steepest flank, and with the veto
 waived the glow joined its body (2.57 ΔE against 1.36) and Gmail's two legs joined across a
@@ -8482,46 +8498,56 @@ the fit put them. A layered paint has no single parameter to tabulate, so its sl
 composite per pixel of its box, filled in as pixels are first read (only the band along its
 edges ever is). With it Lovable's silhouette solves like any other.
 
+Stacks have their own memory account (`MAX_STACK_RASTERS`, three rasters' worth, a stack
+charged its coverage plus 13 bytes a pixel for the table). Charged to the gradients' three at
+three times its cells, as it first was, a stack spanning the frame cost just over the whole
+budget and never got a slot (review of #75).
+
 ### 47.6 Numbers
 
 Shipped scorer (`fidelity()` on `rasterizeDoc`), gradients on, 512 px, mean ΔE:
 
 | case | before | after | flat bands | paths / nodes after |
 |---|---|---|---|---|
-| lovable-icon | 11.14 | 1.68 | 4.02 | 6 / 104 |
+| lovable-icon | 11.14 | 1.49 | 4.02 | 6 / 122 |
 | google-gmail | 1.71 | 1.00 | 1.71 | 6 / 154 |
-| safari | 3.24 | 1.62 | 4.18 | 85 / 2056 |
+| safari | 3.24 | 1.51 | 4.18 | 85 / 1992 |
 | google-meet | 2.48 | 1.36 | 2.72 | 5 / 100 |
 | nodejs-icon-alt | 1.54 | 1.04 | 1.77 | 9 / 76 |
 | chalk | 3.73 | 3.73 | 2.47 | (a hatched texture: not a paint problem) |
 | freeform-blend (fixture) | 6.19 | 2.29 | 3.19 | 6 / 160 |
 
-Through the MCP (`traceIcon`, search on) Lovable now takes gradients: 3.82 → 1.67.
+Through the MCP (`traceIcon`, search on) Lovable now takes gradients: 3.82 → 1.47.
+
+The first commit read 1.68 on Lovable and 1.62 on Safari (2056 nodes); the review's fixes
+(§47.3 to §47.5) moved those two and none of the other five rows. Lovable's gain is its
+silhouette joining the boundary solve, which the memory account had kept out.
 
 The comparison's own scoring (`bench/compare/run.ts`, `logolab-auto` on all 300 logos-cc0 marks,
-resvg render, working tree against v9's rows; a local measurement, not a published run): 12
-marks move by more than 0.005 ΔE, 11 closer and 1 further. Mean ΔE 0.239 → 0.215, median 0.121
-unchanged, mean nodes 128.3 → 129.2, paths 5.73 → 5.65.
+resvg render, c0e62c0 against v9's rows; a local measurement, not a published run): 12
+marks move by more than 0.005 ΔE, all 12 closer. Mean ΔE 0.239 → 0.213, median 0.121
+unchanged, mean nodes 128.3 → 129.3, paths 5.73 → 5.65.
 
 | mark | v9 | now | best of Trazor, Inkvec, VTracer |
 |---|---|---|---|
-| lovable-icon | 3.82 | 1.98 | 1.09 |
-| safari | 3.04 | 1.53 | 1.12 |
+| lovable-icon | 3.82 | 1.69 | 1.09 |
+| safari | 3.04 | 1.42 | 1.12 |
 | google-meet | 2.38 | 1.30 | 0.43 |
-| google-gmail | 1.67 | 1.00 | 0.11 |
+| google-gmail | 1.67 | 1.04 | 0.11 |
 | nodejs-icon-alt | 1.49 | 1.08 | 0.21 |
 | chalk | 2.35 | 2.35 | 0.76 |
 | kraken | 1.34 | 0.81 | 0.30 |
 | memgraph | 1.47 | 1.04 | 0.30 |
-| singlestore-icon | 1.16 | 0.74 | 0.14 |
-| clion | 1.07 | 0.85 | 0.11 |
-| oxc-dark | 0.55 | 0.31 | 0.35 |
+| singlestore-icon | 1.16 | 0.68 | 0.14 |
+| clion | 1.07 | 0.74 | 0.11 |
+| oxc-dark | 0.55 | 0.36 | 0.35 |
 | million | 0.50 | 0.38 | 0.14 |
-| aix | 0.56 | 0.74 | 0.10 |
+| aix | 0.56 | 0.50 | 0.10 |
 
-`aix` is the one further: its gradients candidate went from 0.914 to 0.606 in the search's own
-score, which is now inside the search margin of flat (0.571), so the probes' pick (gradients)
-stays where it used to lose clearly.
+At the first commit `aix` was further (0.74): its gradients candidate had improved into the
+search margin of flat, so the probes' pick stayed where it used to lose clearly. With the
+review's fixes it reads 0.50. Gmail and oxc-dark read 0.04 and 0.05 higher than at the first
+commit and are still closer than v9.
 
 Pair `before-freeform` ⇄ `after-freeform` (84 cases; the fixture was folded into the baseline
 with `--only` before the tracer was touched): 4 of 260 lane files move, all in the `grad` lane
@@ -8539,6 +8565,17 @@ Nebula is the old glow stack's own case: one Gaussian blob centred on the worst 
 one overlay with a free profile and a searched centre. The golden baseline's nebula and petals
 stay inside their tolerances and were not re-blessed.
 
+The stamp `after-freeform` is the FIRST commit. Re-freezing it after the review's fixes was
+stopped part way (the machine ran short of memory): 38 of the 84 cases were traced again, among
+them every fixture and all but eight gallery marks of the gradient lane (olympic-rings,
+mastercard, ibm, fedex, coca-cola, nike, mercedes-benz, android; none of them moved in the
+pair). Four gradient files differed from the first commit's, none further from its input:
+logo-instagram 0.515 → 0.319, nebula 1.405 → 1.300, logo-firefox 1.691 → 1.647, radial-glow
+0.899 → 0.896. The flat, mono, stack and line lanes cannot move (the fixes are in the gradient
+paint, Step 3d and the gradient slots of the solve) and the files that were traced again were
+byte-identical there. `pnpm gen:absnapshot after-freeform` at the merged revision completes the
+pair.
+
 ### 47.7 What is left
 
 - **The fit stops at a joint local optimum.** On a field built exactly from the model (three
@@ -8546,8 +8583,8 @@ stay inside their tolerances and were not re-blessed.
   a time, do not find the authored centres. A joint Gauss–Newton over all geometry is the next
   lever. `freeform-blend` is not in the truth corpus for this reason: its mean passes the paint
   gate (2.29 against 3.0) and its p95 does not (11.1 against 8).
-- **resvg paints a stack a little off.** On Lovable the shipped rasterizer reads 1.68 and resvg
-  1.99 for the same file (0.016 apart on the single-gradient trace). The difference is a bias,
+- **resvg paints a stack a little off.** On Lovable, at the first commit, the shipped rasterizer
+  read 1.68 and resvg 1.99 for the same file (0.016 apart on the single-gradient trace). The difference is a bias,
   not noise: resvg's green is one to four levels higher across the shape, which points at its
   8-bit blend rounding once per translucent layer (not checked in its source). The comparison
   scores resvg, so its numbers carry that; a browser's compositor was not measured.

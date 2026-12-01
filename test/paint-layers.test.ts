@@ -198,6 +198,23 @@ test('the paint ladder takes the layers for a 2-D field and leaves a ramp a ramp
   assert.equal(ramp.model, 'linear')
 })
 
+test('a small region keeps the layers that pay, not none of them', () => {
+  // The price of a layer is its gain over the PICTURE, so the same field affords fewer layers
+  // the smaller its share of the image. Asked once of the finished stack the price was all or
+  // nothing: the fourth overlay did not pay, and the field came out as one ramp.
+  const whole = fitPaintLadder(blend, undefined, blend, 1)
+  const small = fitPaintLadder(blend, undefined, blend, 0.015)
+  assert.equal(small.model, 'glow', 'a shorter stack still pays')
+  const count = small.glow!.overlays.length
+  assert.ok(count >= 1 && count < whole.glow!.overlays.length, `overlays ${count} of ${whole.glow!.overlays.length}`)
+  const single = fitBestGradient(blend)!.gradient
+  const singleDE = meanLab(blend, (x, y) => sampleGradient(single, x, y))
+  const smallDE = meanLab(blend, (x, y) => sampleGlowStack(small.glow!, x, y))
+  assert.ok(smallDE < singleDE / 3, `shorter stack ${smallDE.toFixed(2)} against one gradient ${singleDE.toFixed(2)}`)
+  // Under the share floor a region is never layered.
+  assert.notEqual(fitPaintLadder(blend, undefined, blend, 0.005).model, 'glow')
+})
+
 test('a glow on a ramp is one radial overlay, centred on the glow', () => {
   // The older Gaussian glow stack's case: a grey ramp with one localized warm glow.
   const cx = 40
