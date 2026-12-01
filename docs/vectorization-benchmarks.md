@@ -8550,31 +8550,24 @@ review's fixes it reads 0.50. Gmail and oxc-dark read 0.04 and 0.05 higher than 
 commit and are still closer than v9.
 
 Pair `before-freeform` ⇄ `after-freeform` (84 cases; the fixture was folded into the baseline
-with `--only` before the tracer was touched): 4 of 260 lane files move, all in the `grad` lane
-and all closer to their input, the other 256 byte-identical. `bench/abVsSource.ts`, mean ΔE
-against the input at the lane's 1024 px:
+with `--only` before the tracer was touched; the after stamp is afadb7e, the merged tree with
+the review's fixes): 5 of 260 lane files move, all in the `grad` lane and all closer to their
+input, the other 255 byte-identical. `bench/abVsSource.ts`, mean ΔE against the input at the
+lane's 1024 px:
 
-| case | before | after |
-|---|---|---|
-| freeform-blend | 10.58 | 2.45 |
-| nebula | 3.22 | 1.41 |
-| logo-firefox | 2.52 | 1.69 |
-| radial-glow | 1.12 | 0.90 |
+| case | before | after | at the first commit |
+|---|---|---|---|
+| freeform-blend | 10.58 | 2.45 | 2.45 |
+| nebula | 3.22 | 1.30 | 1.41 |
+| logo-firefox | 2.52 | 1.65 | 1.69 |
+| radial-glow | 1.12 | 0.90 | 0.90 |
+| logo-instagram | 0.52 | 0.32 | 0.52 (unchanged) |
 
 Nebula is the old glow stack's own case: one Gaussian blob centred on the worst sample against
-one overlay with a free profile and a searched centre. The golden baseline's nebula and petals
-stay inside their tolerances and were not re-blessed.
-
-The stamp `after-freeform` is the FIRST commit. Re-freezing it after the review's fixes was
-stopped part way (the machine ran short of memory): 38 of the 84 cases were traced again, among
-them every fixture and all but eight gallery marks of the gradient lane (olympic-rings,
-mastercard, ibm, fedex, coca-cola, nike, mercedes-benz, android; none of them moved in the
-pair). Four gradient files differed from the first commit's, none further from its input:
-logo-instagram 0.515 → 0.319, nebula 1.405 → 1.300, logo-firefox 1.691 → 1.647, radial-glow
-0.899 → 0.896. The flat, mono, stack and line lanes cannot move (the fixes are in the gradient
-paint, Step 3d and the gradient slots of the solve) and the files that were traced again were
-byte-identical there. `pnpm gen:absnapshot after-freeform` at the merged revision completes the
-pair.
+one overlay with a free profile and a searched centre. Instagram moved only with the review's
+fixes: it now carries one overlay (four paths, 13.3 → 15.6 KB) where the first commit kept a
+single gradient; which of the fixes let it through was not isolated. The golden baseline's
+nebula and petals stay inside their tolerances and were not re-blessed.
 
 ### 47.7 What is left
 
