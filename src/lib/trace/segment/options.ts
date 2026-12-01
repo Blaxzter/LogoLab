@@ -48,6 +48,14 @@ export interface SegmentOptions {
   /** The same for two regions that meet with no edge between them (`mergeTolFlow`). */
   maxUnwitnessedJumpFlow: number
   /**
+   * Step 3d: Oklab ΔE under which a LAYERED paint (a base gradient under translucent overlays,
+   * paintLayers.ts) is judged to explain two regions that meet with no edge between them and
+   * that no single gradient joined: one field in several directions, which would otherwise
+   * keep a seam where the single-gradient merge stopped. Read on each region's own samples,
+   * the worse of the two. 0 disables the step.
+   */
+  layerMergeTol: number
+  /**
    * Run Step 3c, the global gradient-explained union-fit merge, which fuses the
    * colour-difference bands of a smooth ramp back into one gradient region. With
    * gradients off that region would be flattened to its mean colour, so the merge
@@ -159,6 +167,7 @@ export const DEFAULT_SEGMENT_OPTIONS: SegmentOptions = {
   maxProfileGap: 0.34,
   maxUnwitnessedJump: 0.02,
   maxUnwitnessedJumpFlow: 0.12,
+  layerMergeTol: 0.03,
   mergeGradients: true,
   sampleCap: 3000,
   minRegionArea: 0,

@@ -17,6 +17,10 @@
 //      Because the merge is global, it can reunite a background that 𝒟 split
 //      (e.g. the field outside a ring and inside its hole) into one gradient
 //      region, while the edge veto keeps the ring itself separate.
+//   3d. What that leaves apart, no single gradient joins. Two such groups that meet with
+//      NO EDGE between them may still be one field running in several directions (a
+//      freeform blend): they merge when one LAYERED paint explains each of them
+//      (`layerMergeTol`, paintLayers.ts), or the field keeps a seam nobody drew.
 //   4. Anti-aliased 𝒟 pixels are flooded into the neighbouring macro-region whose
 //      mean colour matches best, so the label map is complete.
 //   5. Optional small-region merge (`minRegionArea`): regions below the area
@@ -32,7 +36,14 @@ import type { PaletteColor } from './types'
 import { solveMumfordShah } from './mumfordShah.ts'
 import { srgbToLab, deltaE76 } from './lab.ts'
 import { srgbToOklab, oklabDeltaE, type Oklab } from './oklab.ts'
-import { fitBestGradient, type RegionSamples } from './gradient.ts'
+import {
+  DEFAULT_PAINT_LADDER,
+  fitBestGradient,
+  fitPaintLadder,
+  sampleGlowStack,
+  type GlowStack,
+  type RegionSamples,
+} from './gradient.ts'
 import {
   DEFAULT_SEGMENT_OPTIONS,
   type SegmentOptions,
@@ -72,6 +83,27 @@ const GATE_MIN_SEGMENTS = 64
 const EDGE_STEP = 6
 /** Fine segments smaller than this are anti-aliasing crumbs (px). */
 const MIN_FINE_PIXELS = 4
+
+/** Step 3d joins only groups of at least this many pixels, and this share of the opaque image:
+ *  a sliver beside a field is the despeckle's business, and every candidate costs a layered fit. */
+const LAYER_MERGE_MIN_PX = 400
+const LAYER_MERGE_MIN_SHARE = 0.005
+/** The joint layered paint must leave each side at most this share of what its own best gradient
+ *  leaves it (Oklab RMS). */
+const LAYER_MERGE_GAIN = 0.5
+/** Layered union fits Step 3d may spend on one image (each is a few hundred ms). */
+const LAYER_MERGE_MAX_FITS = 8
+
+/** RMS Oklab ΔE of a layered paint over a group's samples. */
+function stackResidual(stack: GlowStack, s: RegionSamples): number {
+  let sq = 0
+  for (let i = 0; i < s.n; i++) {
+    const [r, g, b] = sampleGlowStack(stack, s.xs[i], s.ys[i])
+    const d = oklabDeltaE(srgbToOklab(s.rs[i], s.gs[i], s.bs[i]), srgbToOklab(r, g, b))
+    sq += d * d
+  }
+  return Math.sqrt(sq / (s.n || 1))
+}
 
 /**
  * Segment an image into smooth macro-regions. See module header. `onProgress` (if
@@ -586,6 +618,98 @@ export function segmentImage(
       return result
     }
 
+    // One accepted merge: groups i and j retire, group c is born with their members, samples
+    // and neighbours. Shared by Step 3c and Step 3d.
+    const fuse = (pair: { i: number; j: number; samples: RegionSamples; res: number }): void => {
+      const c = nextId++
+      if (onPair) {
+        const di = describe(pair.i)
+        const dj = describe(pair.j)
+        onPair({
+          kind: 'merged',
+          gi: pair.i,
+          gj: pair.j,
+          membersI: di.members,
+          membersJ: dj.members,
+          pxI: di.px,
+          pxJ: dj.px,
+          meanI: di.mean,
+          meanJ: dj.mean,
+          reached: 'evaluated',
+          res: pair.res,
+          gap: NaN,
+          jump: NaN,
+          solidI: NaN,
+          solidJ: NaN,
+          accepted: true,
+          c,
+        })
+      }
+      members.set(c, members.get(pair.i)!.concat(members.get(pair.j)!))
+      samples.set(c, pair.samples)
+      const flowC = new Set<number>()
+      for (const nb of flowAdj.get(pair.i)!) if (nb !== pair.j) flowC.add(nb)
+      for (const nb of flowAdj.get(pair.j)!) if (nb !== pair.i) flowC.add(nb)
+      for (const nb of flowC) {
+        const f = flowAdj.get(nb)!
+        f.delete(pair.i)
+        f.delete(pair.j)
+        f.add(c)
+      }
+      flowAdj.set(c, flowC)
+      flowAdj.delete(pair.i)
+      flowAdj.delete(pair.j)
+      if (gated) {
+        // c's neighbours are the union of the merged pair's, minus the two merged
+        // ids, and every neighbour repoints i/j → c.
+        const adjC = new Set<number>()
+        for (const nb of groupAdj.get(pair.i)!) if (nb !== pair.j) adjC.add(nb)
+        for (const nb of groupAdj.get(pair.j)!) if (nb !== pair.i) adjC.add(nb)
+        for (const nb of adjC) {
+          const s = groupAdj.get(nb)
+          if (s) {
+            s.delete(pair.i)
+            s.delete(pair.j)
+            s.add(c)
+          }
+        }
+        groupAdj.set(c, adjC)
+        groupAdj.delete(pair.i)
+        groupAdj.delete(pair.j)
+      }
+      if (useMean) {
+        // c's running colour sums add; drop the retired groups' means.
+        gSumR.set(c, gSumR.get(pair.i)! + gSumR.get(pair.j)!)
+        gSumG.set(c, gSumG.get(pair.i)! + gSumG.get(pair.j)!)
+        gSumB.set(c, gSumB.get(pair.i)! + gSumB.get(pair.j)!)
+        gCnt.set(c, gCnt.get(pair.i)! + gCnt.get(pair.j)!)
+        gSumR.delete(pair.i)
+        gSumG.delete(pair.i)
+        gSumB.delete(pair.i)
+        gCnt.delete(pair.i)
+        meanCache.delete(pair.i)
+        gSumR.delete(pair.j)
+        gSumG.delete(pair.j)
+        gSumB.delete(pair.j)
+        gCnt.delete(pair.j)
+        meanCache.delete(pair.j)
+      }
+      // Retire the two merged groups: drop them from `alive` and invalidate their
+      // cache rows.
+      alive.splice(alive.indexOf(pair.j), 1)
+      alive.splice(alive.indexOf(pair.i), 1)
+      for (const g of [pair.i, pair.j]) {
+        const rows = cacheRows.get(g)
+        if (rows) for (const k of rows) cache.delete(k)
+        cacheRows.delete(g)
+      }
+      members.delete(pair.i)
+      members.delete(pair.j)
+      samples.delete(pair.i)
+      samples.delete(pair.j)
+      alive.push(c)
+    }
+
     report(0.45, 'Merging regions')
     const A0 = alive.length // group count when the merge starts (for progress)
     let lastPct = -1
@@ -608,99 +732,93 @@ export function segmentImage(
       }
       seeding = false
       if (!best) break
-      const c = nextId++
-      if (onPair) {
-        const di = describe(best.i)
-        const dj = describe(best.j)
-        onPair({
-          kind: 'merged',
-          gi: best.i,
-          gj: best.j,
-          membersI: di.members,
-          membersJ: dj.members,
-          pxI: di.px,
-          pxJ: dj.px,
-          meanI: di.mean,
-          meanJ: dj.mean,
-          reached: 'evaluated',
-          res: best.res,
-          gap: NaN,
-          jump: NaN,
-          solidI: NaN,
-          solidJ: NaN,
-          accepted: true,
-          c,
-        })
-      }
-      members.set(c, members.get(best.i)!.concat(members.get(best.j)!))
-      samples.set(c, best.samples)
-      const flowC = new Set<number>()
-      for (const nb of flowAdj.get(best.i)!) if (nb !== best.j) flowC.add(nb)
-      for (const nb of flowAdj.get(best.j)!) if (nb !== best.i) flowC.add(nb)
-      for (const nb of flowC) {
-        const f = flowAdj.get(nb)!
-        f.delete(best.i)
-        f.delete(best.j)
-        f.add(c)
-      }
-      flowAdj.set(c, flowC)
-      flowAdj.delete(best.i)
-      flowAdj.delete(best.j)
-      if (gated) {
-        // c's neighbours are the union of the merged pair's, minus the two merged
-        // ids, and every neighbour repoints i/j → c.
-        const adjC = new Set<number>()
-        for (const nb of groupAdj.get(best.i)!) if (nb !== best.j) adjC.add(nb)
-        for (const nb of groupAdj.get(best.j)!) if (nb !== best.i) adjC.add(nb)
-        for (const nb of adjC) {
-          const s = groupAdj.get(nb)
-          if (s) {
-            s.delete(best.i)
-            s.delete(best.j)
-            s.add(c)
-          }
-        }
-        groupAdj.set(c, adjC)
-        groupAdj.delete(best.i)
-        groupAdj.delete(best.j)
-      }
-      if (useMean) {
-        // c's running colour sums add; drop the retired groups' means.
-        gSumR.set(c, gSumR.get(best.i)! + gSumR.get(best.j)!)
-        gSumG.set(c, gSumG.get(best.i)! + gSumG.get(best.j)!)
-        gSumB.set(c, gSumB.get(best.i)! + gSumB.get(best.j)!)
-        gCnt.set(c, gCnt.get(best.i)! + gCnt.get(best.j)!)
-        gSumR.delete(best.i)
-        gSumG.delete(best.i)
-        gSumB.delete(best.i)
-        gCnt.delete(best.i)
-        meanCache.delete(best.i)
-        gSumR.delete(best.j)
-        gSumG.delete(best.j)
-        gSumB.delete(best.j)
-        gCnt.delete(best.j)
-        meanCache.delete(best.j)
-      }
-      // Retire the two merged groups: drop them from `alive` and invalidate their
-      // cache rows.
-      alive.splice(alive.indexOf(best.j), 1)
-      alive.splice(alive.indexOf(best.i), 1)
-      for (const g of [best.i, best.j]) {
-        const rows = cacheRows.get(g)
-        if (rows) for (const k of rows) cache.delete(k)
-        cacheRows.delete(g)
-      }
-      members.delete(best.i)
-      members.delete(best.j)
-      samples.delete(best.i)
-      samples.delete(best.j)
-      alive.push(c)
+      fuse(best)
       // Advance the bar as groups merge away (throttled to whole-percent steps).
       const done = A0 - alive.length
       const pct = Math.floor((done / A0) * 100)
       if (pct > lastPct) {
         lastPct = pct
         report(0.55 + 0.37 * (done / A0), `Merging regions (${alive.length} left)`)
+      }
+    }
+
+    // --- Step 3d: fields in several directions ----------------------------------
+    // What is left apart, no single gradient joins. Two groups that MEET WITH NO EDGE
+    // BETWEEN THEM may still be one field (a freeform blend, a glow inside a ramp) that
+    // Step 3c cut where its greedy order happened to stop: a seam nobody drew, ragged
+    // because it follows the colour-difference bands. They merge when one layered paint
+    // explains EACH of them: scored on the union alone, a small group's misfit is
+    // diluted by a large one's. Smallest residual first, to a fixpoint or the fit budget.
+    // The paint is the one the LADDER would give the union at its share of the image, prices
+    // and all: a merge cannot be undone, and one made on the promise of layers the ladder
+    // then refuses leaves the field as a single ramp (a blend at 1.2% of the image: two
+    // regions with a ramp each read 10.5 ΔE, merged and refused 26.9).
+    if (opts.layerMergeTol > 0) {
+      const pixels = (g: number): number => {
+        let c = 0
+        for (const m of members.get(g)!) c += segCnt[m]
+        return c
+      }
+      let opaquePixels = 0
+      for (let id = 0; id < S; id++) opaquePixels += segCnt[id]
+      const minPixels = Math.max(LAYER_MERGE_MIN_PX, opaquePixels * LAYER_MERGE_MIN_SHARE)
+      const tried = new Map<number, { res: number; samples: RegionSamples } | null>()
+      const own = new Map<number, number>()
+      /** What a group's best single gradient leaves of it (Oklab RMS). */
+      const ownResidual = (g: number): number => {
+        let r = own.get(g)
+        if (r === undefined) {
+          r = fitBestGradient(samples.get(g)!)?.oklabResidual ?? Infinity
+          own.set(g, r)
+        }
+        return r
+      }
+      let fits = 0
+      for (;;) {
+        let best: { i: number; j: number; samples: RegionSamples; res: number } | null = null
+        for (const gi of alive) {
+          if (flatPinned.has(gi) || pixels(gi) < minPixels) continue
+          for (const gj of flowAdj.get(gi)!) {
+            if (gj <= gi || flatPinned.has(gj) || pixels(gj) < minPixels || pairVetoed(gi, gj)) continue
+            const k = ckey(gi, gj)
+            let cand = tried.get(k)
+            if (cand === undefined) {
+              // Counted on the smooth pixels, so a little under the region's final share:
+              // the cautious side, the two stay apart.
+              const share = (pixels(gi) + pixels(gj)) / n
+              if (share < DEFAULT_PAINT_LADDER.layerMinShare) {
+                tried.set(k, null)
+                continue
+              }
+              if (fits >= LAYER_MERGE_MAX_FITS) continue
+              fits++
+              cand = null
+              const union = strideConcat([samples.get(gi)!, samples.get(gj)!], opts.sampleCap)
+              const paint = fitPaintLadder(union, DEFAULT_PAINT_LADDER, union, share)
+              const stack = paint.model === 'glow' ? paint.glow : undefined
+              if (stack) {
+                // And each side must be a piece of such a field: one its own best gradient
+                // leaves at least twice as wrong as the joint paint does. Two shaded shapes that
+                // each take a ramp are not one field because four layers can cover both (a
+                // Fluent emoji's face pieces read 0.0115 / 0.0194 alone and 0.0102 / 0.0161
+                // joined: merged, they went from two ramps to five layers on a long outline,
+                // 274 nodes more for 0.12 ΔE; the fixture's halves read 0.041 / 0.054 alone and
+                // 0.008 / 0.009 joined).
+                const ri = stackResidual(stack, samples.get(gi)!)
+                const rj = stackResidual(stack, samples.get(gj)!)
+                if (ri <= ownResidual(gi) * LAYER_MERGE_GAIN && rj <= ownResidual(gj) * LAYER_MERGE_GAIN) {
+                  cand = { res: Math.max(ri, rj), samples: union }
+                }
+              }
+              tried.set(k, cand)
+            }
+            if (cand && cand.res <= opts.layerMergeTol && (!best || cand.res < best.res)) {
+              best = { i: gi, j: gj, samples: cand.samples, res: cand.res }
+            }
+          }
+        }
+        if (!best) break
+        fuse(best)
       }
     }
   }

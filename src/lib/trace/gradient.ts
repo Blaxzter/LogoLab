@@ -6,11 +6,34 @@
 //
 // The math is closed-form linear algebra: a least-squares plane fit per channel
 // plus a structure-tensor axis for linear; a radius profile over a few candidate
-// centers for radial. Deterministic and DOM-free.
+// centers for radial. Deterministic and DOM-free. A field no single gradient holds
+// goes on to the layered fit (paintLayers.ts); reading a gradient at a point lives in
+// gradientSample.ts and is re-exported here.
 
 import type { GradientFill, GradientStop, LinearGradient, RadialGradient } from '../path/types'
 import { srgbToOklab, oklabDeltaE } from './oklab.ts'
 import { srgbToLab, deltaE76 } from './lab.ts'
+import {
+  channelsToHex,
+  clamp01,
+  clamp255,
+  interpStops,
+  sampleGradient,
+  sampleGlowStack,
+  type GlowStack,
+  type RegionSamples,
+} from './gradientSample.ts'
+import { DEFAULT_LAYER_FIT, fitLayers, type LayerFitOptions } from './paintLayers.ts'
+
+export {
+  channelsToHex,
+  gradientParamT,
+  radialParamT,
+  sampleGradient,
+  sampleGlowStack,
+  type GlowStack,
+  type RegionSamples,
+} from './gradientSample.ts'
 
 /** Tunables for the solid-vs-gradient decision. */
 export interface GradientFitOptions {
@@ -46,16 +69,6 @@ export interface FitResult {
   gradient: GradientFill | null
 }
 
-/** Flat sample columns for a region (parallel arrays, length `n`). */
-export interface RegionSamples {
-  xs: Float64Array
-  ys: Float64Array
-  rs: Float64Array
-  gs: Float64Array
-  bs: Float64Array
-  n: number
-}
-
 /** Concatenate several regions' samples into one (for group refitting). */
 export function concatSamples(list: RegionSamples[]): RegionSamples {
   let n = 0
@@ -79,21 +92,7 @@ export function concatSamples(list: RegionSamples[]): RegionSamples {
   return { xs, ys, rs, gs, bs, n }
 }
 
-const clamp255 = (v: number): number => (v < 0 ? 0 : v > 255 ? 255 : v)
-
-const hex2 = (n: number): string => {
-  const s = Math.round(clamp255(n)).toString(16)
-  return s.length < 2 ? '0' + s : s
-}
-
-/** Three 0–255 channels → '#rrggbb'. */
-export function channelsToHex(r: number, g: number, b: number): string {
-  return '#' + hex2(r) + hex2(g) + hex2(b)
-}
-
 const luma = (r: number, g: number, b: number): number => 0.2126 * r + 0.7152 * g + 0.0722 * b
-
-const clamp01 = (t: number): number => (t < 0 ? 0 : t > 1 ? 1 : t)
 
 // ---------------------------------------------------------------------------
 // Multi-stop emission: bin the actual colours along the gradient parameter
@@ -264,26 +263,6 @@ function stopsAlong(
   }))
 }
 
-/** Interpolate a stop list at parameter t∈[0,1] (sRGB, SVG-pad behaviour). */
-function interpStops(stops: GradientStop[], t: number): [number, number, number] {
-  let a = stops[0]
-  let b = stops[stops.length - 1]
-  if (t <= a.offset) return hexToRgb3(a.color)
-  if (t >= b.offset) return hexToRgb3(b.color)
-  for (let i = 0; i < stops.length - 1; i++) {
-    if (t >= stops[i].offset && t <= stops[i + 1].offset) {
-      a = stops[i]
-      b = stops[i + 1]
-      break
-    }
-  }
-  const span = b.offset - a.offset || 1
-  const k = (t - a.offset) / span
-  const ca = hexToRgb3(a.color)
-  const cb = hexToRgb3(b.color)
-  return [ca[0] + (cb[0] - ca[0]) * k, ca[1] + (cb[1] - ca[1]) * k, ca[2] + (cb[2] - ca[2]) * k]
-}
-
 /** A gradient's colours along t∈[0,1], `size` entries of r, g, b in 0..1. */
 export function gradientLut(g: GradientFill, size: number): Float32Array {
   const out = new Float32Array(size * 3)
@@ -294,72 +273,6 @@ export function gradientLut(g: GradientFill, size: number): Float32Array {
     out[i * 3 + 2] = b / 255
   }
   return out
-}
-
-const hexCache = new Map<string, [number, number, number]>()
-/** Read per sample and per fit, so it is remembered: parsing alone was a third of a gradient trace.
- *  Callers read the result and never write to it. */
-const hexToRgb3 = (hex: string): [number, number, number] => {
-  const known = hexCache.get(hex)
-  if (known) return known
-  if (hexCache.size >= 4096) hexCache.clear()
-  const rgb: [number, number, number] = [
-    parseInt(hex.slice(1, 3), 16),
-    parseInt(hex.slice(3, 5), 16),
-    parseInt(hex.slice(5, 7), 16),
-  ]
-  hexCache.set(hex, rgb)
-  return rgb
-}
-
-/**
- * SVG radial-gradient offset t∈[0,1] at (x,y) for circle (cx,cy,r) with focal
- * point (fx,fy). Mirrors the rasterizer's `focalOffset` (raster.ts) exactly, so
- * a fit's measured residual matches what the renderer paints. With the focal at
- * the centre it reduces to `distance/r`.
- */
-export function radialParamT(cx: number, cy: number, r: number, fx: number, fy: number, x: number, y: number): number {
-  const rr = r || 1
-  if (Math.hypot(fx - cx, fy - cy) <= 1e-6) return clamp01(Math.hypot(x - cx, y - cy) / rr)
-  // Largest ω with P on the circle centred F+ω(C−F) of radius ω·r (the SVG focal
-  // construction): the largest non-negative quadratic root.
-  const cfx = cx - fx
-  const cfy = cy - fy
-  const pfx = x - fx
-  const pfy = y - fy
-  const A = cfx * cfx + cfy * cfy - rr * rr
-  const Bc = -2 * (pfx * cfx + pfy * cfy)
-  const C0 = pfx * pfx + pfy * pfy
-  if (Math.abs(A) < 1e-9) {
-    // Focal on the circle (rare): linear ramp along the ray.
-    return clamp01(Math.abs(Bc) < 1e-9 ? 0 : C0 / -Bc)
-  }
-  const disc = Bc * Bc - 4 * A * C0
-  if (disc < 0) return 1
-  const sq = Math.sqrt(disc)
-  const big = Math.max((-Bc + sq) / (2 * A), (-Bc - sq) / (2 * A))
-  const small = Math.min((-Bc + sq) / (2 * A), (-Bc - sq) / (2 * A))
-  return clamp01(big >= 0 ? big : small >= 0 ? small : 1)
-}
-
-/**
- * Scalar gradient parameter t∈[0,1] at (x,y) for any gradient, focal-aware for
- * radials. Shared by the fit-time samplers here and the segmenter's profile-gap
- * test (segment.ts) so both agree with the rasterizer's `makeRadialPaint`.
- */
-export function gradientParamT(g: GradientFill, x: number, y: number): number {
-  if (g.type === 'linear') {
-    const dx = g.x2 - g.x1
-    const dy = g.y2 - g.y1
-    const len2 = dx * dx + dy * dy || 1
-    return clamp01(((x - g.x1) * dx + (y - g.y1) * dy) / len2)
-  }
-  return radialParamT(g.cx, g.cy, g.r, g.fx ?? g.cx, g.fy ?? g.cy, x, y)
-}
-
-/** Evaluate any fitted gradient's colour at point (x, y), in pixel space. */
-export function sampleGradient(g: GradientFill, x: number, y: number): [number, number, number] {
-  return interpStops(g.stops, gradientParamT(g, x, y))
 }
 
 /** RMS RGB error of a gradient model over the samples. */
@@ -520,10 +433,25 @@ export interface PaintLadderOptions {
   mdlLambda: number
   /** Structure-tensor anisotropy λ₂/λ₁ above which linear is doomed → prefer radial. */
   anisotropy2D: number
-  /** Above this single-model Oklab residual, try a glow stack. */
+  /** Above this single-model Oklab residual, try a layered paint (paintLayers.ts). */
   glowTrigger: number
-  /** A glow stack must beat the best single model by this CIE76 ΔE margin to win. */
+  /** A layered paint must beat the best single model by this CIE76 ΔE margin to win. */
   glowMinGain: number
+  /** …and every overlay in it must cut the region's mean CIE76 ΔE by this much: a layer is
+   *  the region's whole outline again in the file. */
+  layerMinImprove: number
+  /** Fewer full-region samples than this and the region keeps its single model: on a small
+   *  shape one ramp is not told from a blend by eye, and the layers would be paid in paths. */
+  layerMinSamples: number
+  /** …and so does a region under this share of the image: what its layers could gain the
+   *  picture is a rounding error, what they cost is its outline once more per layer. */
+  layerMinShare: number
+  /** What each layer must gain the PICTURE on average: the region's mean CIE76 gain times its
+   *  share of the image, over the number of overlays. A fine gain on a small shape with a long
+   *  outline is paid in nodes nobody sees back. When the whole stack does not pay, the longest
+   *  stack on the way that did is kept. */
+  layerMinPictureGain: number
+  layers: LayerFitOptions
 }
 
 export const DEFAULT_PAINT_LADDER: PaintLadderOptions = {
@@ -537,15 +465,29 @@ export const DEFAULT_PAINT_LADDER: PaintLadderOptions = {
   mdlLambda: 0.0015,
   anisotropy2D: 0.12,
   glowTrigger: 0.012,
-  glowMinGain: 0.5,
+  // A layer is the region's outline once more in the file, so it has to buy something seen:
+  // half a ΔE over its region each, one ΔE for the stack. At 0.3 / 0.5 (the old glow stack's
+  // numbers) Safari took 7 overlays for 1.35 ΔE against 5 for 1.62, and a Fluent emoji went
+  // past the truth gate's node economy (5.36 nodes per authored node, limit 5).
+  glowMinGain: 1,
+  layerMinImprove: 0.5,
+  layerMinSamples: 600,
+  layerMinShare: 0.01,
+  // A Fluent emoji's two shaded face pieces took five overlays, 146 nodes more (past the truth
+  // gate's node economy), for 0.23 ΔE over the picture: 0.05 a layer. Gmail's layers gain 0.35
+  // each, Safari's 0.3, Lovable's 2.4. Not 0.1: since a shorter stack that pays is kept, the
+  // same emoji took ONE overlay for 0.106 ΔE and 37 nodes (5.07 a node, limit 5); at 0.15 it
+  // takes none and none of the issue's six marks moves.
+  layerMinPictureGain: 0.15,
+  layers: DEFAULT_LAYER_FIT,
 }
 
 export interface PaintLadderResult {
   model: 'solid' | 'linear' | 'radial' | 'glow'
-  /** The chosen gradient, or null when the region is solid. For a glow stack this
-   *  is the base paint (the glow overlays live in `glow`). */
+  /** The chosen gradient, or null when the region is solid. For a layered paint this
+   *  is the base (the overlays live in `glow`). */
   gradient: GradientFill | null
-  /** Base + radial overlays when `model === 'glow'`, else undefined. */
+  /** Base + translucent overlays when `model === 'glow'`, else undefined. */
   glow?: GlowStack
   /** Mean colour (the solid representative / swatch). */
   solid: [number, number, number]
@@ -572,12 +514,15 @@ function solidResidualOklab(s: RegionSamples, mr: number, mg: number, mb: number
  * {solid, linear, radial}. When the structure tensor says the field is 2-D, the
  * radial's extra parameter is waived so it wins a near-tie over linear. A
  * gradient is taken only if it fits under `maxModelResidual`; otherwise the
- * region stays solid.
+ * region stays solid. A region the winner still leaves visibly wrong is then tried
+ * as LAYERS (model 'glow'): the field runs in more than one direction.
  */
 export function fitPaintLadder(
   s: RegionSamples,
   opts: PaintLadderOptions = DEFAULT_PAINT_LADDER,
   glowSamples: RegionSamples = s,
+  /** The region's share of the image's pixels (1 when the caller does not say). */
+  share = 1,
 ): PaintLadderResult {
   const { rs, gs, bs, xs, ys, n } = s
   let mr = 0
@@ -651,22 +596,108 @@ export function fitPaintLadder(
     }
   }
 
-  // Glow stack: when the best single gradient still leaves a sizeable residual,
-  // the field is likely a base plus radial glows that no single SVG gradient can
-  // represent. Peel residual blobs into translucent radial overlays and keep them
-  // only if the composite clearly wins, measured in CIE76 (see DEFAULT_GLOW_STACK).
-  if (best.gradient && best.res > opts.glowTrigger) {
-    const glow = fitGlowStack(s, glowSamples, best.gradient)
-    if (glow) {
-      const bestLab = meanLabResidual(glowSamples, (x, y) => sampleGradient(best.gradient!, x, y))
-      const glowLab = meanLabResidual(glowSamples, (x, y) => sampleGlowStack(glow, x, y))
-      if (bestLab - glowLab >= opts.glowMinGain) {
-        return { model: 'glow', gradient: glow.base, glow, solid, residualOklab: best.res, debug }
+  // Layered paint: when the best single model still leaves a sizeable residual, the field
+  // runs in more than one direction (a freeform blend, crossed ramps, a glow on a ramp), which
+  // no single SVG gradient holds. Fit a base and translucent overlays (paintLayers.ts), from
+  // two starts — the winning gradient, and a plain ramp along the same axis, because a
+  // many-stop base bent to explain a 2-D field is often the worse thing to build on — and
+  // keep the layers only if the composite clearly wins. Judged in CIE76 on the full region
+  // (anti-aliased pixels included), each overlay on its own and the stack as a whole: a
+  // blue-violet correction is large in CIE76 and compressed in Oklab, and the smooth subset
+  // leaves out the pixels a layer helps most.
+  if (best.res > opts.glowTrigger && glowSamples.n >= opts.layerMinSamples && share >= opts.layerMinShare) {
+    const flat = (): [number, number, number] => solid
+    const paintOf = (g: GradientFill | null): ((x: number, y: number) => [number, number, number]) =>
+      g ? (x, y) => sampleGradient(g, x, y) : flat
+    const singleLab = meanLabResidual(glowSamples, paintOf(best.gradient))
+    const stackLab = (st: GlowStack): number => meanLabResidual(glowSamples, (x, y) => sampleGlowStack(st, x, y))
+    /** Does a stack of `count` overlays that leaves `lab` pay for its outlines? */
+    const pays = (lab: number, count: number): boolean => {
+      const gain = singleLab - lab
+      return gain >= opts.glowMinGain && gain * Math.min(1, share) >= opts.layerMinPictureGain * count
+    }
+    const bases: GradientFill[] = best.gradient ? [best.gradient] : []
+    bases.push(plainBase(linear ? linear.gradient : null, s, mx, my, solid))
+    let win: { stack: GlowStack; lab: number; res: number } | null = null
+    for (const base of bases) {
+      const baseLab = meanLabResidual(glowSamples, paintOf(base))
+      /** The fit with at most `cap` overlays, and the longest stack on the way that paid. */
+      const fit = (cap: number): { stack: GlowStack | null; paid: number } => {
+        let lab = baseLab
+        let paid = 0
+        const layers = cap === opts.layers.maxOverlays ? opts.layers : { ...opts.layers, maxOverlays: cap }
+        const stack = fitLayers(s, base, layers, (st) => {
+          const now = stackLab(st)
+          if (lab - now < opts.layerMinImprove) return false
+          lab = now
+          if (pays(now, st.overlays.length)) paid = st.overlays.length
+          return true
+        })
+        return { stack, paid }
       }
+      let { stack, paid } = fit(opts.layers.maxOverlays)
+      // The price is asked of the stack that is EMITTED: `fitLayers` solves on after the last
+      // overlay went in, so the number `accept` last saw is not the returned stack's.
+      let lab = stack ? stackLab(stack) : Infinity
+      // The last overlays can raise the price past the gain (each adds 0.5 ΔE over the region
+      // and costs 0.1 over the picture). Then the longest stack that did pay is the answer,
+      // fitted to its own end, and not one plain gradient: a field at 1.2% of the image read
+      // 27 ΔE as one ramp, 4.5 with two overlays, and lost both to the price of the fourth.
+      if (stack && !pays(lab, stack.overlays.length) && paid > 0 && paid < stack.overlays.length) {
+        stack = fit(paid).stack
+        lab = stack ? stackLab(stack) : Infinity
+      }
+      if (!stack || !pays(lab, stack.overlays.length) || (win && lab >= win.lab)) continue
+      // The ceiling every gradient passes holds for a stack too: a texture no gradient fits
+      // under it stays solid rather than writing its ragged outline once per layer.
+      const res = residualOklabOf(s, (x, y) => sampleGlowStack(stack!, x, y))
+      if (res <= opts.maxModelResidual) win = { stack, lab, res }
+    }
+    if (win) {
+      return { model: 'glow', gradient: win.stack.base, glow: win.stack, solid, residualOklab: win.res, debug }
     }
   }
 
   return { model: best.model, gradient: best.gradient, solid, residualOklab: best.res, debug }
+}
+
+/** A two-stop ramp of the region's mean colour along `axis` (or across the region when there
+ *  is none): the plainest base a layered fit can start from. Its two ends are refitted. */
+function plainBase(
+  axis: LinearGradient | null,
+  s: RegionSamples,
+  mx: number,
+  my: number,
+  solid: [number, number, number],
+): LinearGradient {
+  const color = channelsToHex(solid[0], solid[1], solid[2])
+  const stops: GradientStop[] = [
+    { offset: 0, color },
+    { offset: 1, color },
+  ]
+  if (axis) return { type: 'linear', x1: axis.x1, y1: axis.y1, x2: axis.x2, y2: axis.y2, stops }
+  let x0 = Infinity
+  let x1 = -Infinity
+  for (let i = 0; i < s.n; i++) {
+    if (s.xs[i] < x0) x0 = s.xs[i]
+    if (s.xs[i] > x1) x1 = s.xs[i]
+  }
+  if (!(x1 > x0)) {
+    x0 = mx - 1
+    x1 = mx + 1
+  }
+  return { type: 'linear', x1: x0, y1: my, x2: x1, y2: my, stops }
+}
+
+/** RMS Oklab ΔE of any paint over the samples. */
+function residualOklabOf(s: RegionSamples, paint: (x: number, y: number) => [number, number, number]): number {
+  let sq = 0
+  for (let i = 0; i < s.n; i++) {
+    const [pr, pg, pb] = paint(s.xs[i], s.ys[i])
+    const d = oklabDeltaE(srgbToOklab(s.rs[i], s.gs[i], s.bs[i]), srgbToOklab(pr, pg, pb))
+    sq += d * d
+  }
+  return Math.sqrt(sq / (s.n || 1))
 }
 
 /** Solve the symmetric 2×2 system [[a,b],[b,c]]·x = (u,v); null if singular. */
@@ -858,99 +889,6 @@ function fitRadial(s: RegionSamples, mx: number, my: number): RadialFit | null {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Glow stack: a 2-D colour field (a diagonal base plus lighter radial glows)
-// cannot be represented by any single SVG gradient, so decompose it: base = the
-// best single fit, then greedily peel up to K strongest residual blobs, each a
-// centred radial overlay whose opacity fades to 0 at its rim (a translucent
-// Gaussian glow). SVG composites these natively; K=0 is the plain base.
-//
-// The composite math mirrors raster.ts `compositeItem` (straight alpha-over,
-// opaque base first) so the fit measures what is rendered.
-// ---------------------------------------------------------------------------
-
-export interface GlowStack {
-  /** Opaque base paint (the diagonal/linear trend). */
-  base: GradientFill
-  /** Translucent radial glows layered above the base, bottom-to-top. */
-  overlays: RadialGradient[]
-}
-
-export interface GlowStackOptions {
-  /** Most overlays to peel (K). */
-  maxOverlays: number
-  /** A residual blob's peak CIE76 ΔE must reach this to seed an overlay. */
-  minPeakResidual: number
-  /** Each overlay must cut the composited mean CIE76 ΔE by at least this. */
-  minImprove: number
-  /** Samples with overlay-alpha in [aLo, aHi] feed the Gaussian falloff regression. */
-  alphaLo: number
-  alphaHi: number
-}
-
-// Thresholds are in CIE76 ΔE, not Oklab: a blue-violet glow correction is large
-// in CIE76 but compressed in Oklab, so an Oklab test would reject overlays that
-// visibly help.
-export const DEFAULT_GLOW_STACK: GlowStackOptions = {
-  maxOverlays: 3,
-  minPeakResidual: 2.0,
-  minImprove: 0.3,
-  alphaLo: 0.08,
-  alphaHi: 1.0,
-}
-
-/** A gradient's colour and alpha at (x, y), alpha from per-stop opacity. Matches
- *  the rasterizer's `sampleStops`. */
-function sampleGradientRGBA(g: GradientFill, x: number, y: number): [number, number, number, number] {
-  return interpStopsRGBA(g.stops, gradientParamT(g, x, y))
-}
-
-/** Stop interpolation including opacity (alpha), matching raster.ts sampleStops. */
-function interpStopsRGBA(stops: GradientStop[], t: number): [number, number, number, number] {
-  const sorted = stops.length > 1 ? [...stops].sort((p, q) => p.offset - q.offset) : stops
-  const first = sorted[0]
-  const last = sorted[sorted.length - 1]
-  const at = (s: GradientStop): [number, number, number, number] => {
-    const [r, g, b] = hexToRgb3(s.color)
-    return [r, g, b, s.opacity ?? 1]
-  }
-  if (t <= first.offset) return at(first)
-  if (t >= last.offset) return at(last)
-  for (let i = 0; i < sorted.length - 1; i++) {
-    const a = sorted[i]
-    const b = sorted[i + 1]
-    if (t >= a.offset && t <= b.offset) {
-      const span = b.offset - a.offset || 1
-      const k = (t - a.offset) / span
-      const ca = at(a)
-      const cb = at(b)
-      return [
-        ca[0] + (cb[0] - ca[0]) * k,
-        ca[1] + (cb[1] - ca[1]) * k,
-        ca[2] + (cb[2] - ca[2]) * k,
-        ca[3] + (cb[3] - ca[3]) * k,
-      ]
-    }
-  }
-  return at(last)
-}
-
-/** Composite a glow stack at (x, y): opaque base, then each overlay alpha-over. */
-export function sampleGlowStack(stack: GlowStack, x: number, y: number): [number, number, number] {
-  const base = sampleGradient(stack.base, x, y)
-  let R = base[0]
-  let G = base[1]
-  let B = base[2]
-  for (const ov of stack.overlays) {
-    const [or, og, ob, a] = sampleGradientRGBA(ov, x, y)
-    const ia = 1 - a
-    R = or * a + R * ia
-    G = og * a + G * ia
-    B = ob * a + B * ia
-  }
-  return [R, G, B]
-}
-
 /** Mean CIE76 ΔE of a per-sample colour evaluator vs the source samples. */
 function meanLabResidual(s: RegionSamples, evalFn: (x: number, y: number) => [number, number, number]): number {
   let sum = 0
@@ -959,151 +897,6 @@ function meanLabResidual(s: RegionSamples, evalFn: (x: number, y: number) => [nu
     sum += deltaE76(srgbToLab(s.rs[i], s.gs[i], s.bs[i]), srgbToLab(pr, pg, pb))
   }
   return sum / s.n
-}
-
-/**
- * Decompose a region into the given opaque `base` paint + up to K radial glow
- * overlays. Returns null when no overlay is accepted (the caller then keeps the
- * single model). Greedy: each round finds the sample where the current composite
- * is most wrong, fits a centred Gaussian glow toward that colour, and keeps it
- * only if it meaningfully cuts the composited residual.
- *
- * Two sample sets, deliberately distinct:
- *  - `fit`:  the smooth (AA-free) samples. Peak location and falloff are fit here,
- *            so a blob is seeded at the glow centre, not on an anti-aliased
- *            boundary pixel.
- *  - `gate`: the full region, AA included. Acceptance is measured here because
- *            the smooth subset omits the high-error pixels a glow improves most
- *            and so badly under-reports its benefit.
- */
-export function fitGlowStack(
-  fit: RegionSamples,
-  gate: RegionSamples,
-  base: GradientFill,
-  opts: GlowStackOptions = DEFAULT_GLOW_STACK,
-): GlowStack | null {
-  if (fit.n < 1 || gate.n < 1) return null
-
-  // Region extent caps a glow's sigma (a "blob" wider than the region is just the
-  // base trend, not a localized glow).
-  let bbMinX = Infinity,
-    bbMinY = Infinity,
-    bbMaxX = -Infinity,
-    bbMaxY = -Infinity
-  for (let i = 0; i < fit.n; i++) {
-    if (fit.xs[i] < bbMinX) bbMinX = fit.xs[i]
-    if (fit.xs[i] > bbMaxX) bbMaxX = fit.xs[i]
-    if (fit.ys[i] < bbMinY) bbMinY = fit.ys[i]
-    if (fit.ys[i] > bbMaxY) bbMaxY = fit.ys[i]
-  }
-  const extent = Math.max(bbMaxX - bbMinX, bbMaxY - bbMinY)
-
-  const overlays: RadialGradient[] = []
-  let curResidual = meanLabResidual(gate, (x, y) => sampleGlowStack({ base, overlays }, x, y))
-
-  for (let k = 0; k < opts.maxOverlays; k++) {
-    // Peak = smooth sample whose current composite is most wrong (deterministic argmax).
-    let peak = -1
-    let peakDE = 0
-    for (let i = 0; i < fit.n; i++) {
-      const [cr, cg, cb] = sampleGlowStack({ base, overlays }, fit.xs[i], fit.ys[i])
-      const d = deltaE76(srgbToLab(fit.rs[i], fit.gs[i], fit.bs[i]), srgbToLab(cr, cg, cb))
-      if (d > peakDE) {
-        peakDE = d
-        peak = i
-      }
-    }
-    if (peak < 0 || peakDE < opts.minPeakResidual) break
-
-    const overlay = fitOverlayAt(fit, base, overlays, peak, extent, opts)
-    if (!overlay) break
-    const trial = [...overlays, overlay]
-    const newResidual = meanLabResidual(gate, (x, y) => sampleGlowStack({ base, overlays: trial }, x, y))
-    if (curResidual - newResidual < opts.minImprove) break
-    overlays.push(overlay)
-    curResidual = newResidual
-  }
-
-  return overlays.length > 0 ? { base, overlays } : null
-}
-
-/**
- * Fit one centred Gaussian radial glow seeded at sample `peak`. The overlay's
- * colour C is the peak's original colour; its alpha at sample i is the
- * least-squares fraction of (C − currentComposite) that explains the remaining
- * error there. Those alphas vs distance² are regressed in log-space to recover a
- * Gaussian falloff α(d) = α₀·exp(−d²/2σ²), emitted as opacity-fading radial stops
- * out to r = 3σ. Returns null when there is no clean decaying blob.
- */
-function fitOverlayAt(
-  s: RegionSamples,
-  base: GradientFill,
-  overlays: RadialGradient[],
-  peak: number,
-  extent: number,
-  opts: GlowStackOptions,
-): RadialGradient | null {
-  const { xs, ys, rs, gs, bs, n } = s
-  const cx = xs[peak]
-  const cy = ys[peak]
-  const C: [number, number, number] = [rs[peak], gs[peak], bs[peak]]
-
-  // Per-sample alpha + distance² for the falloff regression.
-  let sw = 0,
-    sX = 0,
-    sY = 0,
-    sXX = 0,
-    sXY = 0 // weighted sums for ln(α) ~ a + b·d²
-  let strong = 0
-  for (let i = 0; i < n; i++) {
-    const [cr, cg, cb] = sampleGlowStack({ base, overlays }, xs[i], ys[i])
-    // remaining error and the available "glow direction" (C − composite).
-    const er = rs[i] - cr,
-      eg = gs[i] - cg,
-      eb = bs[i] - cb
-    const dr = C[0] - cr,
-      dg = C[1] - cg,
-      db = C[2] - cb
-    const denom = dr * dr + dg * dg + db * db
-    if (denom < 1e-6) continue
-    let a = (er * dr + eg * dg + eb * db) / denom
-    if (a > 0.2) strong++
-    if (a < opts.alphaLo || a > opts.alphaHi) continue
-    const d2 = (xs[i] - cx) ** 2 + (ys[i] - cy) ** 2
-    const w = a // weight by alpha so the bright core drives the fit
-    const ln = Math.log(a)
-    sw += w
-    sX += w * d2
-    sY += w * ln
-    sXX += w * d2 * d2
-    sXY += w * d2 * ln
-  }
-  if (strong < 16) return null // not a real blob, just noise
-  const det = sw * sXX - sX * sX
-  if (Math.abs(det) < 1e-9) return null
-  const b = (sw * sXY - sX * sY) / det // slope: −1/(2σ²)
-  const aIntercept = (sY - b * sX) / sw
-  if (b >= -1e-9) return null // no decay ⇒ not a localized glow
-  const sigma2 = -1 / (2 * b)
-  const sigma = Math.sqrt(sigma2)
-  let alpha0 = Math.exp(aIntercept)
-  if (!(alpha0 > 0)) return null
-  if (alpha0 > 1) alpha0 = 1
-  if (alpha0 < 0.05) return null
-  // A blob whose sigma rivals the region is just the base trend, not a glow.
-  if (sigma > 0.6 * extent || !(sigma > 1)) return null
-
-  const r = 3 * sigma
-  const color = channelsToHex(C[0], C[1], C[2])
-  // Sample the truncated Gaussian opacity at fixed offsets; rim forced to 0.
-  const offsets = [0, 0.25, 0.5, 0.75, 1]
-  const k = (r * r) / (2 * sigma2) // = 4.5 for r = 3σ
-  const stops: GradientStop[] = offsets.map((t) => ({
-    offset: t,
-    color,
-    opacity: t >= 1 ? 0 : clamp01(alpha0 * Math.exp(-k * t * t)),
-  }))
-  return { type: 'radial', cx, cy, r, stops }
 }
 
 // ---------------------------------------------------------------------------

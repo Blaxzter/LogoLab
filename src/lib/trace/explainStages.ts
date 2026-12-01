@@ -113,7 +113,10 @@ export async function analyzeStages(imageData: ImageData, options: VectorizeOpti
   const paints = colours.map((c, l) => {
     if (!present[l]) return null
     if (gradientsOn && seg?.regionSamples[l]) {
-      const p = fitPaintLadder(seg.regionSamples[l])
+      // The region's share of the image, as traceImage passes it: without it every region
+      // counts as the whole picture and is tried (and may be reported) as a layered paint
+      // the trace beside it never took.
+      const p = fitPaintLadder(seg.regionSamples[l], undefined, undefined, (seg.counts[l] ?? 0) / (width * height))
       if (p) return { model: p.model, solid: p.solid }
     }
     return { model: 'solid', solid: [c.r, c.g, c.b] as [number, number, number] }
