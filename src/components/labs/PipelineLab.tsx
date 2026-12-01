@@ -77,7 +77,8 @@ async function analyze(c: Case): Promise<Stages> {
   const seg = segmentImage(rgba, DEFAULT_SEGMENT_OPTIONS)
   // Stage 2 — paint-model ladder per region.
   const paints = seg.regionSamples.map((s, label): Paint => {
-    const p = fitPaintLadder(s)
+    // With the region's share of the image, as traceImage passes it (the layered paint's prices).
+    const p = fitPaintLadder(s, undefined, undefined, (seg.counts[label] ?? 0) / (w * h))
     const [r, g, b] = p.solid
     return { hex: hex(r, g, b), model: p.model, px: seg.counts[label] ?? 0, residual: p.residualOklab }
   })

@@ -36,8 +36,14 @@ import type { PaletteColor } from './types'
 import { solveMumfordShah } from './mumfordShah.ts'
 import { srgbToLab, deltaE76 } from './lab.ts'
 import { srgbToOklab, oklabDeltaE, type Oklab } from './oklab.ts'
-import { fitBestGradient, sampleGlowStack, type GlowStack, type RegionSamples } from './gradient.ts'
-import { fitLayers } from './paintLayers.ts'
+import {
+  DEFAULT_PAINT_LADDER,
+  fitBestGradient,
+  fitPaintLadder,
+  sampleGlowStack,
+  type GlowStack,
+  type RegionSamples,
+} from './gradient.ts'
 import {
   DEFAULT_SEGMENT_OPTIONS,
   type SegmentOptions,
@@ -743,6 +749,10 @@ export function segmentImage(
     // because it follows the colour-difference bands. They merge when one layered paint
     // explains EACH of them: scored on the union alone, a small group's misfit is
     // diluted by a large one's. Smallest residual first, to a fixpoint or the fit budget.
+    // The paint is the one the LADDER would give the union at its share of the image, prices
+    // and all: a merge cannot be undone, and one made on the promise of layers the ladder
+    // then refuses leaves the field as a single ramp (a blend at 1.2% of the image: two
+    // regions with a ramp each read 10.5 ΔE, merged and refused 26.9).
     if (opts.layerMergeTol > 0) {
       const pixels = (g: number): number => {
         let c = 0
@@ -773,12 +783,19 @@ export function segmentImage(
             const k = ckey(gi, gj)
             let cand = tried.get(k)
             if (cand === undefined) {
+              // Counted on the smooth pixels, so a little under the region's final share:
+              // the cautious side, the two stay apart.
+              const share = (pixels(gi) + pixels(gj)) / n
+              if (share < DEFAULT_PAINT_LADDER.layerMinShare) {
+                tried.set(k, null)
+                continue
+              }
               if (fits >= LAYER_MERGE_MAX_FITS) continue
               fits++
               cand = null
               const union = strideConcat([samples.get(gi)!, samples.get(gj)!], opts.sampleCap)
-              const single = fitBestGradient(union)
-              const stack = single ? fitLayers(union, single.gradient) : null
+              const paint = fitPaintLadder(union, DEFAULT_PAINT_LADDER, union, share)
+              const stack = paint.model === 'glow' ? paint.glow : undefined
               if (stack) {
                 // And each side must be a piece of such a field: one its own best gradient
                 // leaves at least twice as wrong as the joint paint does. Two shaded shapes that

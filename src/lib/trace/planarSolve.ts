@@ -184,6 +184,11 @@ const LUT_SIZE = 1024
 /** All gradient regions' coverage buffers together, in rasters' worth of cells. Past it a region
  *  stays as drawn: the 2048 px raster's coverage alone is 33 MB a raster. */
 const MAX_GRADIENT_RASTERS = 3
+/** The same for layered regions, on their OWN account. A stack keeps its colours per pixel
+ *  beside the coverage (13 bytes to coverage's 8), so one that spans the frame is 2.6 rasters:
+ *  charged to the gradients' three it never fitted at all (a full-frame glow kept its fitted
+ *  edges), and a large one would have pushed gradient regions out that had a slot before. */
+const MAX_STACK_RASTERS = 3
 
 /** One gradient region in the model: its paint and its coverage over its bounding box. */
 interface GradientSlot {
@@ -767,12 +772,17 @@ function gradientSlots(input: BoundarySolveInput, w: number, h: number): Map<num
   }
   wanted.sort((a, b) => b.w * b.h - a.w * a.h)
   let room = MAX_GRADIENT_RASTERS * w * h
+  let stackRoom = MAX_STACK_RASTERS * w * h
   for (const s of wanted) {
     const cells = (s.w + 2) * s.h
-    // A layered paint keeps its colours per pixel beside the coverage: 13 bytes to coverage's 8.
-    const cost = s.stack ? cells * 3 : cells
-    if (cost > room) continue
-    room -= cost
+    if (s.stack) {
+      const cost = cells + Math.ceil((s.w * s.h * 13) / 8)
+      if (cost > stackRoom) continue
+      stackRoom -= cost
+    } else {
+      if (cells > room) continue
+      room -= cells
+    }
     out.set(s.label, {
       gradient: s.gradient,
       stack: s.stack,

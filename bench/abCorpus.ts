@@ -609,6 +609,10 @@ export interface AbSnapshotManifest {
    *  from an afternoon's work used to sort under an unrelated morning stamp). Absent on
    *  stamps older than 2026-09-06; `date` is the fallback. */
   createdAt?: string
+  /** When a case was last folded into this stamp (`pnpm gen:absnapshot <name> --only <id>`).
+   *  The stamp keeps its own `createdAt` (its place in the dropdown); this is what changes the
+   *  manifest's text on a fold, so /labs/ab's cache key moves with the files (abCacheKey.ts). */
+  foldedAt?: string
   /** The PRIMARY lane resolution (AB_SNAPSHOT_RES at generation). Informational: what each
    *  lane actually traced is recorded per case, so a stamp stays readable after the
    *  constants move. */

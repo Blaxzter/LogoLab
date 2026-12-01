@@ -120,7 +120,6 @@ const onlyArg = argv.includes('--only')
     )
   : null
 const outDir = join(root, AB_SNAPSHOT_DIR, name)
-mkdirSync(outDir, { recursive: true })
 
 // The GALLERY lane, resolved against the filesystem: `--logos all` sweeps the fetched
 // corpus, a comma list picks marks by name, and the default is abCorpus's curated slice.
@@ -175,6 +174,9 @@ if (onlyArg) {
     process.exit(2)
   }
 }
+// Only now: a refused `--only` must not leave an empty directory that reads as a stamp (the
+// pairing note below goes by the directory).
+mkdirSync(outDir, { recursive: true })
 
 const manifest: AbSnapshotManifest = {
   name,
@@ -292,11 +294,14 @@ for (const c of cases) {
 
 if (existing) {
   // The stamp keeps its own name, revision and date; the folded cases take their corpus place.
+  // `foldedAt` is what moves the manifest's text: a case folded in again at the same revision
+  // writes the same entry over new files, and /labs/ab keys its cache on that text (abCacheKey.ts).
   const order = new Map(corpus.map((c, i) => [c.id, i]))
   const byId = new Map(existing.cases.map((c) => [c.id, c]))
   for (const c of manifest.cases) byId.set(c.id, c)
   const merged = [...byId.values()].sort((a, b) => (order.get(a.id) ?? 1e9) - (order.get(b.id) ?? 1e9))
-  writeFileSync(manifestPath, JSON.stringify({ ...existing, cases: merged }, null, 2) + '\n')
+  const folded: AbSnapshotManifest = { ...existing, foldedAt: manifest.createdAt, cases: merged }
+  writeFileSync(manifestPath, JSON.stringify(folded, null, 2) + '\n')
   console.log(
     `\n${manifest.cases.length} case(s) folded into ${AB_SNAPSHOT_DIR}/${name}/ at ${manifest.rev} (the stamp is ${existing.rev}, ${merged.length} cases)`,
   )

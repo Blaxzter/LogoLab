@@ -60,6 +60,9 @@ interface Row {
   lane: AbLaneKey
   base: number
   head: number
+  /** The two lane files are the same bytes (listed only under --all). A file that changed and
+   *  renders the same scores the same too, and is still a changed file. */
+  identical: boolean
 }
 const rows: Row[] = []
 const oneSided: string[] = []
@@ -85,7 +88,7 @@ for (const bc of base.manifest.cases) {
     if (identical && !ALL) continue
     const b = score(base.dir, bf.svg, bf.png)
     const h = identical ? b : score(head.dir, hf.svg, hf.png)
-    rows.push({ id: bc.id, lane: lane.key, base: b, head: h })
+    rows.push({ id: bc.id, lane: lane.key, base: b, head: h, identical })
     await releaseRenders()
   }
 }
@@ -98,12 +101,12 @@ const pad = Math.max(8, ...rows.map((r) => r.id.length))
 console.log(`${baseName} (${base.manifest.rev}) → ${headName} (${head.manifest.rev}), mean ΔE against the input\n`)
 for (const r of rows) {
   const d = r.head - r.base
-  const verdict = Math.abs(d) <= TIE ? (d === 0 ? 'unchanged' : 'tie') : d < 0 ? 'closer' : 'FURTHER'
+  const verdict = r.identical ? 'unchanged' : Math.abs(d) <= TIE ? 'tie' : d < 0 ? 'closer' : 'FURTHER'
   console.log(
     `${r.id.padEnd(pad)}  ${r.lane.padEnd(5)}  ${r.base.toFixed(3)} → ${r.head.toFixed(3)}  ${(d >= 0 ? '+' : '') + d.toFixed(3)}  ${verdict}`,
   )
 }
-const moved = rows.filter((r) => r.head !== r.base || !ALL)
+const moved = rows.filter((r) => !r.identical)
 for (const lane of AB_LANES) {
   const l = moved.filter((r) => r.lane === lane.key)
   if (!l.length) continue

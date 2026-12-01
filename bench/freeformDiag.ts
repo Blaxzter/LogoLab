@@ -13,7 +13,8 @@
 // The score is the shipped one (fidelity() on rasterizeDoc at the trace's own resolution),
 // so it reads like the studio's ΔE, not exactly like the comparison's resvg render.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { ensureImageData } from './nodeHarness.ts'
 import { renderGround } from './compare/render.ts'
@@ -42,8 +43,12 @@ const names = argv.filter(
 )
 for (const kv of (flag('--ladder') ?? '').split(',').filter(Boolean)) {
   const [k, v] = kv.split('=')
-  if (!(k in DEFAULT_PAINT_LADDER) || !Number.isFinite(Number(v))) throw new Error(`--ladder: no numeric option ${kv}`)
-  ;(DEFAULT_PAINT_LADDER as unknown as Record<string, number>)[k] = Number(v)
+  // Numbers only: `layers` is the nested fit's options, and a number written over it breaks the fit.
+  const ladder = DEFAULT_PAINT_LADDER as unknown as Record<string, unknown>
+  if (typeof ladder[k] !== 'number' || v === undefined || v === '' || !Number.isFinite(Number(v))) {
+    throw new Error(`--ladder: no numeric option ${kv}`)
+  }
+  ladder[k] = Number(v)
 }
 const logos = join(DATASETS, 'gilbarbara-logos', LOGOS_COMMIT, 'logos')
 const cases = FILE
@@ -103,7 +108,9 @@ for (const c of cases) {
   if (argv.includes('--auto')) {
     const { traceIcon } = await import('../src/mcp/trace.ts')
     const { loadSource } = await import('../src/mcp/image.ts')
-    const png = join(OUT ?? '.', `${c.name}.src.png`)
+    // Without --out the raster the MCP reads goes to a temp folder, not the working directory:
+    // a logo's PNG left in the repo root is one `git add .` from being committed.
+    const png = join(OUT ?? mkdtempSync(join(tmpdir(), 'freeform-diag-')), `${c.name}.src.png`)
     writeFileSync(png, encodePng(src.data, src.width, src.height))
     const out = await traceIcon(loadSource(png), {})
     console.log(`  auto  ${out.plan.summary}`)

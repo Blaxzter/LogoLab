@@ -448,7 +448,8 @@ export interface PaintLadderOptions {
   layerMinShare: number
   /** What each layer must gain the PICTURE on average: the region's mean CIE76 gain times its
    *  share of the image, over the number of overlays. A fine gain on a small shape with a long
-   *  outline is paid in nodes nobody sees back. */
+   *  outline is paid in nodes nobody sees back. When the whole stack does not pay, the longest
+   *  stack on the way that did is kept. */
   layerMinPictureGain: number
   layers: LayerFitOptions
 }
@@ -474,8 +475,10 @@ export const DEFAULT_PAINT_LADDER: PaintLadderOptions = {
   layerMinShare: 0.01,
   // A Fluent emoji's two shaded face pieces took five overlays, 146 nodes more (past the truth
   // gate's node economy), for 0.23 ΔE over the picture: 0.05 a layer. Gmail's layers gain 0.35
-  // each, Safari's 0.3, Lovable's 2.4.
-  layerMinPictureGain: 0.1,
+  // each, Safari's 0.3, Lovable's 2.4. Not 0.1: since a shorter stack that pays is kept, the
+  // same emoji took ONE overlay for 0.106 ΔE and 37 nodes (5.07 a node, limit 5); at 0.15 it
+  // takes none and none of the issue's six marks moves.
+  layerMinPictureGain: 0.15,
   layers: DEFAULT_LAYER_FIT,
 }
 
@@ -607,34 +610,51 @@ export function fitPaintLadder(
     const paintOf = (g: GradientFill | null): ((x: number, y: number) => [number, number, number]) =>
       g ? (x, y) => sampleGradient(g, x, y) : flat
     const singleLab = meanLabResidual(glowSamples, paintOf(best.gradient))
+    const stackLab = (st: GlowStack): number => meanLabResidual(glowSamples, (x, y) => sampleGlowStack(st, x, y))
+    /** Does a stack of `count` overlays that leaves `lab` pay for its outlines? */
+    const pays = (lab: number, count: number): boolean => {
+      const gain = singleLab - lab
+      return gain >= opts.glowMinGain && gain * Math.min(1, share) >= opts.layerMinPictureGain * count
+    }
     const bases: GradientFill[] = best.gradient ? [best.gradient] : []
     bases.push(plainBase(linear ? linear.gradient : null, s, mx, my, solid))
-    let win: { stack: GlowStack; lab: number } | null = null
+    let win: { stack: GlowStack; lab: number; res: number } | null = null
     for (const base of bases) {
-      let lab = meanLabResidual(glowSamples, paintOf(base))
-      const stack = fitLayers(s, base, opts.layers, (st) => {
-        const now = meanLabResidual(glowSamples, (x, y) => sampleGlowStack(st, x, y))
-        if (lab - now < opts.layerMinImprove) return false
-        lab = now
-        return true
-      })
-      if (stack && (!win || lab < win.lab)) win = { stack, lab }
-    }
-    const gain = win ? singleLab - win.lab : 0
-    if (
-      win &&
-      gain >= opts.glowMinGain &&
-      gain * Math.min(1, share) >= opts.layerMinPictureGain * win.stack.overlays.length
-    ) {
-      const { stack } = win
-      return {
-        model: 'glow',
-        gradient: stack.base,
-        glow: stack,
-        solid,
-        residualOklab: residualOklabOf(s, (x, y) => sampleGlowStack(stack, x, y)),
-        debug,
+      const baseLab = meanLabResidual(glowSamples, paintOf(base))
+      /** The fit with at most `cap` overlays, and the longest stack on the way that paid. */
+      const fit = (cap: number): { stack: GlowStack | null; paid: number } => {
+        let lab = baseLab
+        let paid = 0
+        const layers = cap === opts.layers.maxOverlays ? opts.layers : { ...opts.layers, maxOverlays: cap }
+        const stack = fitLayers(s, base, layers, (st) => {
+          const now = stackLab(st)
+          if (lab - now < opts.layerMinImprove) return false
+          lab = now
+          if (pays(now, st.overlays.length)) paid = st.overlays.length
+          return true
+        })
+        return { stack, paid }
       }
+      let { stack, paid } = fit(opts.layers.maxOverlays)
+      // The price is asked of the stack that is EMITTED: `fitLayers` solves on after the last
+      // overlay went in, so the number `accept` last saw is not the returned stack's.
+      let lab = stack ? stackLab(stack) : Infinity
+      // The last overlays can raise the price past the gain (each adds 0.5 ΔE over the region
+      // and costs 0.1 over the picture). Then the longest stack that did pay is the answer,
+      // fitted to its own end, and not one plain gradient: a field at 1.2% of the image read
+      // 27 ΔE as one ramp, 4.5 with two overlays, and lost both to the price of the fourth.
+      if (stack && !pays(lab, stack.overlays.length) && paid > 0 && paid < stack.overlays.length) {
+        stack = fit(paid).stack
+        lab = stack ? stackLab(stack) : Infinity
+      }
+      if (!stack || !pays(lab, stack.overlays.length) || (win && lab >= win.lab)) continue
+      // The ceiling every gradient passes holds for a stack too: a texture no gradient fits
+      // under it stays solid rather than writing its ragged outline once per layer.
+      const res = residualOklabOf(s, (x, y) => sampleGlowStack(stack!, x, y))
+      if (res <= opts.maxModelResidual) win = { stack, lab, res }
+    }
+    if (win) {
+      return { model: 'glow', gradient: win.stack.base, glow: win.stack, solid, residualOklab: win.res, debug }
     }
   }
 
