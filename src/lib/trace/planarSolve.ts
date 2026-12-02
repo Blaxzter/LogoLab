@@ -34,6 +34,7 @@
 import type { EdgeRef, GradientFill, PathNode, SharedEdge, Vec, Vertex } from '../path/types'
 import { type CrossingSite, crossingSites, type Ear, edgeCrossings, edgeEars } from './edgeCrossings.ts'
 import { gradientLut, gradientParamT } from './gradient.ts'
+import { sampleGlowStack, type GlowStack } from './gradientSample.ts'
 import { EXT } from './planarNetwork.ts'
 
 export interface SolveColor {
@@ -54,12 +55,15 @@ export interface BoundarySolveInput {
   loopsByLabel: ReadonlyMap<number, EdgeRef[][]>
   /** Label → the colour its fill paints. */
   palette: readonly SolveColor[]
-  /** A region whose paint is neither one opaque colour nor a `gradientOf` gradient (a glow stack,
-   *  a translucent fill) has no place in the model: its edges stay where they are and the pixels
-   *  around them are left out of the sum. */
+  /** A region whose paint is none of one opaque colour, a `gradientOf` gradient or a `stackOf`
+   *  layered paint (a translucent fill) has no place in the model: its edges stay where they are
+   *  and the pixels around them are left out of the sum. */
   isFlat: (label: number) => boolean
   /** An opaque gradient's paint: its edges solve too, against that gradient at each pixel. */
   gradientOf?: (label: number) => GradientFill | null
+  /** A layered paint (opaque base, translucent overlays: paintLayers.ts), solved the same way
+   *  against its composite. */
+  stackOf?: (label: number) => GlowStack | null
   image: SolveImage
   /** The label map the graph was traced from: settles which region lies on which side of an
    *  edge where the loops cannot. */
@@ -180,10 +184,21 @@ const LUT_SIZE = 1024
 /** All gradient regions' coverage buffers together, in rasters' worth of cells. Past it a region
  *  stays as drawn: the 2048 px raster's coverage alone is 33 MB a raster. */
 const MAX_GRADIENT_RASTERS = 3
+/** The same for layered regions, on their OWN account. A stack keeps its colours per pixel
+ *  beside the coverage (13 bytes to coverage's 8), so one that spans the frame is 2.6 rasters:
+ *  charged to the gradients' three it never fitted at all (a full-frame glow kept its fitted
+ *  edges), and a large one would have pushed gradient regions out that had a slot before. */
+const MAX_STACK_RASTERS = 3
 
 /** One gradient region in the model: its paint and its coverage over its bounding box. */
 interface GradientSlot {
-  gradient: GradientFill
+  /** The gradient `lut` tabulates along its parameter, or null for a layered paint. */
+  gradient: GradientFill | null
+  /** A layered paint has no one parameter to tabulate: `lut` then holds its composite per pixel
+   *  of the box, filled in as pixels are first read (`seen`); only the band along the region's
+   *  edges ever is. */
+  stack: GlowStack | null
+  seen: Uint8Array | null
   lut: Float32Array
   x0: number
   y0: number
@@ -694,21 +709,42 @@ function restore(input: BoundarySolveInput, origins: Origins, snap: Snapshot): v
   for (const [n, o] of snap.origins) origins.nodes.set(n, { ...o })
 }
 
-/** The colour-table entry of a gradient at a pixel's centre, as an index into `lut`. */
-const lutIndex = (sl: GradientSlot, x: number, y: number): number =>
-  Math.round(gradientParamT(sl.gradient, x + 0.5, y + 0.5) * (LUT_SIZE - 1)) * 3
+/** The colour-table entry of a slot's paint at a pixel's centre, as an index into `lut`. */
+const lutIndex = (sl: GradientSlot, x: number, y: number): number => {
+  if (sl.gradient) return Math.round(gradientParamT(sl.gradient, x + 0.5, y + 0.5) * (LUT_SIZE - 1)) * 3
+  const cx = x < sl.x0 ? 0 : x >= sl.x0 + sl.w ? sl.w - 1 : x - sl.x0
+  const cy = y < sl.y0 ? 0 : y >= sl.y0 + sl.h ? sl.h - 1 : y - sl.y0
+  const i = cy * sl.w + cx
+  if (!sl.seen![i]) {
+    const c = sampleGlowStack(sl.stack!, sl.x0 + cx + 0.5, sl.y0 + cy + 0.5)
+    sl.lut[i * 3] = c[0] / 255
+    sl.lut[i * 3 + 1] = c[1] / 255
+    sl.lut[i * 3 + 2] = c[2] / 255
+    sl.seen![i] = 1
+  }
+  return i * 3
+}
 
 /** A slot for each gradient region, largest first, while the coverage buffers fit the limit. */
 function gradientSlots(input: BoundarySolveInput, w: number, h: number): Map<number, GradientSlot> {
   const out = new Map<number, GradientSlot>()
-  const { gradientOf, edges, loopsByLabel } = input
-  if (!gradientOf) return out
+  const { gradientOf, stackOf, edges, loopsByLabel } = input
+  if (!gradientOf && !stackOf) return out
   const byId = new Map(edges.map((e) => [e.id, e]))
-  const wanted: { label: number; gradient: GradientFill; x0: number; y0: number; w: number; h: number }[] = []
+  const wanted: {
+    label: number
+    gradient: GradientFill | null
+    stack: GlowStack | null
+    x0: number
+    y0: number
+    w: number
+    h: number
+  }[] = []
   for (const [label, loops] of loopsByLabel) {
     if (label === EXT) continue
-    const gradient = gradientOf(label)
-    if (!gradient) continue
+    const gradient = gradientOf?.(label) ?? null
+    const stack = gradient ? null : (stackOf?.(label) ?? null)
+    if (!gradient && !stack) continue
     let x0 = Infinity
     let y0 = Infinity
     let x1 = -Infinity
@@ -732,17 +768,26 @@ function gradientSlots(input: BoundarySolveInput, w: number, h: number): Map<num
     const by0 = Math.max(0, Math.floor(y0) - REACH - 1)
     const bx1 = Math.min(w, Math.ceil(x1) + REACH + 1)
     const by1 = Math.min(h, Math.ceil(y1) + REACH + 1)
-    wanted.push({ label, gradient, x0: bx0, y0: by0, w: bx1 - bx0, h: by1 - by0 })
+    wanted.push({ label, gradient, stack, x0: bx0, y0: by0, w: bx1 - bx0, h: by1 - by0 })
   }
   wanted.sort((a, b) => b.w * b.h - a.w * a.h)
   let room = MAX_GRADIENT_RASTERS * w * h
+  let stackRoom = MAX_STACK_RASTERS * w * h
   for (const s of wanted) {
     const cells = (s.w + 2) * s.h
-    if (cells > room) continue
-    room -= cells
+    if (s.stack) {
+      const cost = cells + Math.ceil((s.w * s.h * 13) / 8)
+      if (cost > stackRoom) continue
+      stackRoom -= cost
+    } else {
+      if (cells > room) continue
+      room -= cells
+    }
     out.set(s.label, {
       gradient: s.gradient,
-      lut: gradientLut(s.gradient, LUT_SIZE),
+      stack: s.stack,
+      seen: s.stack ? new Uint8Array(s.w * s.h) : null,
+      lut: s.gradient ? gradientLut(s.gradient, LUT_SIZE) : new Float32Array(s.w * s.h * 3),
       x0: s.x0,
       y0: s.y0,
       w: s.w,

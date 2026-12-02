@@ -107,7 +107,7 @@ const searchShape = {
     .boolean()
     .optional()
     .describe(
-      'Check the automatic choices instead of trusting them: trace the choices left on auto (mono vs colour, gradients on vs off) each way, score every candidate against the image (mean ΔE), and keep the automatic pick unless another candidate is clearly closer. A forced mode or gradients is kept. About 2.5x slower (one full trace per candidate). The plan reports every candidate’s score. Default on; false keeps the automatic pick untested.',
+      'Check the automatic choices instead of trusting them: trace the choices left on auto (mono vs colour, gradients on vs off) each way, score every candidate against the image (mean ΔE), and keep the automatic pick unless another candidate is clearly closer. A forced mode or gradients is kept. About 2x slower with cores to spare (one full trace per candidate, traced in parallel; on one or two cores, nearer the sum). The plan reports every candidate’s score. Default on; false keeps the automatic pick untested.',
     ),
 }
 

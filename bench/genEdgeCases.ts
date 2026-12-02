@@ -221,6 +221,41 @@ const CASES: { name: string; note: string; make: () => string }[] = [
       ),
   },
   {
+    // A colour field no single SVG gradient holds (issue #65): one shape, a solid base and
+    // three translucent radial layers lit from three sides, the way a "mesh" blend is written
+    // in plain SVG. Every layer is the SAME outline, so the ground truth is one silhouette;
+    // what the case tests is the paint — magenta top-left, amber top-right, cyan at the
+    // bottom, indigo where none of them reaches. One linear or radial ramp gets one of those
+    // directions and loses the other two; traced flat it is contour bands.
+    name: 'freeform-blend',
+    note: 'one shape under three translucent radial layers → a paint in several directions (layered paint, #65)',
+    make: () => {
+      const blob = 'M60 28C110 8 190 20 222 70C250 114 240 190 196 222C150 252 74 244 40 204C10 168 14 60 60 28Z'
+      const fade = (id: string, cx: number, cy: number, r: number, colour: string, peak: number): string =>
+        `<radialGradient id="${id}" gradientUnits="userSpaceOnUse" cx="${cx}" cy="${cy}" r="${r}">` +
+        [
+          [0, 1],
+          [0.3, 0.9],
+          [0.55, 0.5],
+          [0.8, 0.12],
+          [1, 0],
+        ]
+          .map(([o, a]) => `<stop offset="${o}" stop-color="${colour}" stop-opacity="${(a * peak).toFixed(3)}"/>`)
+          .join('') +
+        '</radialGradient>'
+      return svg(
+        `<rect width="${V}" height="${V}" fill="${WHITE}"/>` +
+          `<path d="${blob}" fill="${rgb(58, 48, 160)}"/>` +
+          `<path d="${blob}" fill="url(#ff-a)"/>` +
+          `<path d="${blob}" fill="url(#ff-b)"/>` +
+          `<path d="${blob}" fill="url(#ff-c)"/>`,
+        fade('ff-a', 62, 66, 170, rgb(235, 60, 150), 1) +
+          fade('ff-b', 204, 58, 150, rgb(255, 176, 40), 0.95) +
+          fade('ff-c', 150, 236, 132, rgb(40, 200, 220), 0.9),
+      )
+    },
+  },
+  {
     name: 'gradient-flat',
     note: 'linear gradient bg + crisp flat shapes → render gate (must not absorb)',
     make: () =>

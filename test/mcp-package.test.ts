@@ -20,9 +20,10 @@
 //      cannot leave the published server pinned to the other
 //
 // It reads the graph rather than a list, so it covers dynamic imports (the mono
-// path's `await import(...)` of an optional decoder) and the lazy `createRequire(...)`
-// that loads the optional sharp decoder — the two that a static import list
-// would miss precisely because they are the ones that only fail in production.
+// path's `await import(...)` of an optional decoder), the lazy `createRequire(...)`
+// that loads the optional sharp decoder, and a worker thread's entry
+// (`new URL('./searchWorker.ts', import.meta.url)`) — the ones a static import
+// list would miss precisely because they are the ones that only fail in production.
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -59,6 +60,7 @@ function specifiers(src: string): string[] {
     /\bfrom\s*['"]([^'"]+)['"]/g, // static import/export
     /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g, // dynamic import()
     /\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g, // createRequire(...)(…)
+    /\bnew\s+URL\s*\(\s*['"](\.[^'"]+\.ts)['"]\s*,\s*import\.meta\.url\s*\)/g, // a worker thread's entry
   ]
   for (const re of patterns) {
     let m: RegExpExecArray | null
@@ -157,6 +159,40 @@ test('bin points at what the build actually emits', () => {
     emitted,
     'packages/mcp "bin" does not name the file tsconfig.build.json emits for src/mcp/server.ts.',
   )
+})
+
+// tsc emits what the entry IMPORTS, and a worker thread's entry is imported by nothing — it
+// is named by a URL. It is emitted only because tsconfig.build.json `include`s its
+// directory; move it out and the package ships a server whose search workers fail
+// to load (and fall back to one thread, so nothing else notices).
+test('every worker entry the server names is one the build emits', () => {
+  const tsconfig = readJsonc(join(ROOT, 'packages', 'mcp', 'tsconfig.build.json'))
+  const pkgDir = join(ROOT, 'packages', 'mcp')
+  const roots = (tsconfig.include as string[]).map((g) => {
+    assert.match(g, /\/\*\*\/\*\.ts$/, `include "${g}" is not a <dir>/**/*.ts glob this test can read`)
+    return resolve(pkgDir, g.replace(/\/\*\*\/\*\.ts$/, ''))
+  })
+  const { files } = closure(ENTRY)
+  const workers: string[] = []
+  for (const file of files) {
+    const code = stripComments(readFileSync(file, 'utf8'))
+    // Node's workers only: the tracer's Web Workers (traceOffThread.ts) are the browser's.
+    if (!/['"]node:worker_threads['"]/.test(code)) continue
+    for (const m of code.matchAll(/\bnew\s+URL\s*\(\s*['"](\.[^'"]+\.ts)['"]\s*,\s*import\.meta\.url\s*\)/g)) {
+      workers.push(resolve(dirname(file), m[1]))
+    }
+  }
+  assert.ok(
+    workers.some((w) => w.endsWith(join('src', 'mcp', 'searchWorker.ts'))),
+    'the search worker is reached',
+  )
+  for (const w of workers) {
+    assert.ok(existsSync(w), `${relative(ROOT, w)} does not exist`)
+    assert.ok(
+      roots.some((r) => !relative(r, w).startsWith('..')),
+      `${relative(ROOT, w)} is a worker entry outside tsconfig.build.json's include, so it is never emitted`,
+    )
+  }
 })
 
 test('the tarball ships the build, and nothing else', () => {

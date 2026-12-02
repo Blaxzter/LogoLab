@@ -384,6 +384,57 @@ Stacked completions (`planarStack.ts`) are built after the solve, so neither the
 trim sees them. The pairs: `-boundary-solve`, `-crossing-guard`, `-solve-reach`, `-loop-guard`,
 `-local-guard`, `-ear-trim`.
 
+## A blend in several directions is a LAYERED paint, and every layer has a price
+
+`src/lib/trace/paintLayers.ts` (benchmarks §47, issue #65). SVG has no mesh gradient, so a
+field no single ramp holds (Lovable's freeform blend, a glow on a ramp, two crossed ramps) is
+fitted the way it is authored: an opaque base gradient under translucent gradients of ONE
+colour each, linear or radial, whose opacity runs along the line or radius. With the colour
+constant a layer is linear in its opacity profile, so the fit is a search over geometry only
+(directions and centres, colour and profile solved at each), then every layer solved again
+under the others. `fitPaintLadder` returns it as model `'glow'`; it replaced the Gaussian glow
+stack (same `GlowStack` shape, overlays may now be linear). Gradients on only: the flat lanes
+do not move. Six things that are easy to undo:
+
+* **An overlay is the region's outline again in the file**, so `DEFAULT_PAINT_LADDER` prices
+  it four ways: 0.5 ΔE over the region per overlay, 1.0 for the stack, a region of at least 1%
+  of the image, and 0.15 ΔE over the PICTURE per overlay (region gain × share). At the old
+  glow thresholds a Fluent emoji took five overlays for 0.23 ΔE and failed the truth gate's
+  node economy. `fitPaintLadder`'s fourth argument is the region's share; leave it out and
+  the region counts as the whole picture.
+* **The price is asked of every stack on the way, and of the one that is emitted.** When
+  the finished stack does not pay, the longest shorter one that did is fitted to its own end
+  and kept; asked once at the end, a small field lost all its layers to the price of the
+  fourth. The number is read on the stack `fitLayers` returns (it solves on after the last
+  overlay), and a stack passes `maxModelResidual` like any gradient.
+* **Two starts, the better kept**: the winning single gradient and a plain two-stop ramp on
+  its axis. A many-stop base bent to explain a 2-D field is often the worse one to build on.
+* **Step 3d merges only a FIELD** (`segment.ts`, `layerMergeTol`): two groups with no edge
+  between them, each left under 0.03 by one layered paint AND at most half of what its own
+  best gradient leaves it. Without the second half two shaded shapes that each take a ramp
+  merge into five layers. The edge veto stays on: waived, Meet's glow joined its body and
+  Gmail's legs joined across a real edge (both measured worse). The paint it tests is
+  `fitPaintLadder`'s for the union at its share of the image: a merge cannot be undone, and
+  one the ladder then refuses to layer leaves the field as a single ramp.
+* **The fit measures what it emits.** The opacity profile is simplified before the caller's
+  `accept` sees the stack, radial offsets cover only the radii the region reaches, and
+  `sampleGlowStack` (`gradientSample.ts`) mirrors the rasterizer's alpha-over.
+* **The boundary solve reads a stack** (`stackOf`, a per-pixel colour table filled as pixels
+  are read). A region with layers used to keep its fitted edges. Stacks have their own
+  memory account (`MAX_STACK_RASTERS`): on the gradients' one a full-frame stack never fitted.
+
+`freeform-blend` is the fixture (A/B corpus; not truth tier 0, its p95 is over the paint gate).
+`before-freeform` ⇄ `after-freeform` is the pair, and only the `grad` lane moves.
+`test/paint-layers.test.ts` is the gate; `bench/freeformDiag.ts` the census (`--ladder
+key=value` measures a threshold off and on), `bench/abVsSource.ts <before> <after>` the pair
+against its inputs in a terminal. `pnpm gen:absnapshot <name> --only <id>` folds one case into
+an existing stamp: write the fixture for a defect, add it to the baseline BEFORE touching the
+tracer, and the pair shows it on both sides.
+
+What it does not do (§47.7): the fit stops at a joint local optimum (2.6 to 3.6 ΔE on a field
+built exactly from the model), Google Meet's blurred glow keeps the rim the segmenter draws,
+and an overlay still duplicates its outline (one outline with several paints is a model change).
+
 ## Line art traces as STROKES — the centreline engine, and its own lane
 
 Mono has a second output. `centerline: true` (the **Strokes** toggle under Mono, MCP

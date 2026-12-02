@@ -87,9 +87,9 @@ client-side. The research behind each stage is in
   no gaps, overlaps or hairline seams. Edges are placed with sub-pixel accuracy from the
   anti-aliasing, and corners stay sharp where the pixels show a corner. One-colour art goes
   through the same tracer as an ink / paper map.
-- **Gradients:** detects linear / radial gradients and rebuilds soft "glow" backgrounds as a
-  base paint under translucent radial layers. They are real, editable gradients in place of flat
-  posterized bands.
+- **Gradients:** detects linear / radial gradients, and rebuilds a blend that runs in several
+  directions (a soft glow, a freeform colour blend) as a base paint under translucent gradient
+  layers. They are real, editable gradients in place of flat posterized bands.
 - **Mode: Auto / Color / Mono.** Auto counts the inks: one-ink art traces as a single clean
   mono shape with a measured cut (and **Invert** for light ink on a dark ground), painted in
   the ink's own colour; anything with more inks traces in colour.
@@ -281,8 +281,8 @@ gradient-aware Image Trace.
 | **Structure-first gradient reconstruction** | the overall segment → fit → trace architecture | Chakraborty et al., [*Image Vectorization via Gradient Reconstruction*](https://research.adobe.com/publication/image-vectorization-via-gradient-reconstruction/), Eurographics / CGF **2025** |
 | **Piecewise-smooth Mumford–Shah** | denoise into smooth colour fields + extract the edge / discontinuity map | [Mumford & Shah](https://en.wikipedia.org/wiki/Mumford%E2%80%93Shah_functional) **1989** (the functional); real-time discrete solver: Strekalovskiy & Cremers, [ECCV **2014**](https://link.springer.com/chapter/10.1007/978-3-319-10605-2_9) ([code](https://github.com/tum-vision/fastms)) |
 | **CIELAB & Oklab colour difference** | perceptually-uniform thresholds for region merging and gradient-stop placement | [CIELAB ΔE76](https://en.wikipedia.org/wiki/Color_difference#CIE76); Ottosson, [*Oklab*](https://bottosson.github.io/posts/oklab/) **2020** |
-| **Paint-model ladder (MDL selection)** | pick the cheapest paint that still fits: solid → linear → radial → glow | [Minimum Description Length](https://en.wikipedia.org/wiki/Minimum_description_length), Rissanen **1978** |
-| **Glow-stack decomposition** | rebuild a soft "glow" background as a base paint under translucent radial layers | [ARDECO](https://inria.hal.science/inria-00105620/en/) (Lecot & Lévy, EGSR **2006**); [Photo2ClipArt](https://www-sop.inria.fr/reves/Basilic/2017/FLB17/) (Favreau et al., SIGGRAPH Asia **2017**); [Linear-Gradient Layer Decomposition](https://dl.acm.org/doi/10.1145/3592128) (Du et al., SIGGRAPH **2023**) |
+| **Paint-model ladder (MDL selection)** | pick the cheapest paint that still fits: solid → linear → radial → layers | [Minimum Description Length](https://en.wikipedia.org/wiki/Minimum_description_length), Rissanen **1978** |
+| **Layered-paint decomposition** | rebuild a blend no single gradient holds as a base paint under translucent linear / radial layers | [ARDECO](https://inria.hal.science/inria-00105620/en/) (Lecot & Lévy, EGSR **2006**); [Photo2ClipArt](https://www-sop.inria.fr/reves/Basilic/2017/FLB17/) (Favreau et al., SIGGRAPH Asia **2017**); [Linear-Gradient Layer Decomposition](https://dl.acm.org/doi/10.1145/3592128) (Du et al., SIGGRAPH **2023**) |
 | **Marker-controlled seeded region growing** | the **Mark** tool: each seed grows into its own region along the colour ridge | Adams & Bischof, [*Seeded Region Growing*](https://doi.org/10.1109/34.295913), IEEE TPAMI **1994** |
 | **Ramer–Douglas–Peucker** | reduce dense contours to key vertices | [Ramer 1972 / Douglas & Peucker 1973](https://en.wikipedia.org/wiki/Ramer%E2%80%93Douglas%E2%80%93Peucker_algorithm) |
 | **Schneider Bézier fitting + soft-corner DP** | fit minimal cubic Béziers and keep genuine corners sharp by evidence, not a threshold | Schneider, [*Graphics Gems*](https://github.com/erich666/GraphicsGems) **1990**; corner / DP recipe after Baran et al. (CGF **2010**) and Kopf & Lischinski, [*Depixelizing Pixel Art*](https://johanneskopf.de/publications/pixelart/), SIGGRAPH **2011** |
