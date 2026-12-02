@@ -7,6 +7,7 @@ import { ZoomControls } from '../../ui/ZoomControls'
 import { CheckerToggle } from '../../ui/CheckerToggle'
 import { ActionButton } from '../../ui/ActionButton'
 import { FormatMenu, type MenuToggle } from '../../ui/FormatMenu'
+import { exportsSelectionOnly } from '../../ui/exportToggles'
 import type { VectorFormat } from '../../../lib/export/vectorFormats'
 import { ShapeFlyout } from '../ShapeFlyout'
 import type { EditorTool } from '../tools'
@@ -61,6 +62,7 @@ export function EditorToolbar({
   setTextAs,
   onClose,
 }: EditorToolbarProps) {
+  const selectionOnly = exportsSelectionOnly(exportToggles)
   return (
     // Scrolls rather than wrapping on a phone: it never widens the page.
     <div className="no-scrollbar flex h-12 shrink-0 items-center gap-1 overflow-x-auto border-b border-line bg-surface px-2 [&>*]:shrink-0">
@@ -151,13 +153,17 @@ export function EditorToolbar({
         </ActionButton>
         <div className="flex items-center">
           <ActionButton
-            label="Download SVG"
-            note="Saves the drawing as a file. Hidden layers are left out."
+            label={selectionOnly ? 'Download the selection as SVG' : 'Download SVG'}
+            note={
+              selectionOnly
+                ? 'Only the selected objects, in place on the same canvas. Turn it off under the arrow.'
+                : 'Saves the drawing as a file. Hidden layers are left out.'
+            }
             onClick={() => download()}
             className="btn btn-primary h-8 gap-1.5 rounded-r-none px-2.5 text-xs"
           >
             <Download size={14} />
-            SVG
+            {selectionOnly ? 'Selection' : 'SVG'}
           </ActionButton>
           <FormatMenu
             label="Other formats and download options"

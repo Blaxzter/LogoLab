@@ -377,7 +377,7 @@ export function VectorizeStudio({
   /* ------------------------------------------------------------- derived */
 
   const [exportPrefs, setExportPref] = useExportPrefs()
-  const { derivedDoc, autoPalette, svgText, svgBytes, stats } = useTraceOutput({
+  const { derivedDoc, autoPalette, svgText, svgBytes, svgPaths, stats } = useTraceOutput({
     doc,
     forceColorOn,
     forceColor,
@@ -744,6 +744,7 @@ export function VectorizeStudio({
         <StudioStatusBar
           stats={stats}
           svgBytes={svgBytes}
+          svgPaths={svgPaths}
           score={score}
           setViewMode={setViewMode}
           busy={busy}

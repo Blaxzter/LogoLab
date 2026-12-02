@@ -204,3 +204,23 @@ test('a command touching the viewBox edge is written absolute, so it decodes exa
   const inner: SubPath = { closed: false, nodes: [node(100.25, 100.25), node(140.5, 130.75)] }
   assert.equal(subPathsToD([inner], 2, 'compact', frame), 'M100.25 100.25l40.25 30.5')
 })
+
+test('a dot (a subpath of zero-length segments) keeps one segment, so a round cap still draws it', async () => {
+  const { Resvg } = await import('@resvg/resvg-js')
+  for (const closed of [false, true]) {
+    // blobStrokes draws a dot as a round-capped stroke of length 0.
+    const dot: SubPath = { closed, nodes: [node(10, 10), node(10, 10)] }
+    const d = subPathsToD([dot], 2)
+    assert.equal(d, closed ? 'M10 10h0Z' : 'M10 10h0')
+    const svg = (path: string) =>
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="${path}" fill="none" stroke="#000" stroke-width="6" stroke-linecap="round"/></svg>`
+    const px = (path: string) => new Resvg(svg(path), { fitTo: { mode: 'width', value: 40 } }).render().pixels
+    const compact = px(d)
+    const absolute = px(subPathsToD([dot], 2, 'absolute'))
+    assert.ok(
+      absolute.some((v, i) => i % 4 === 3 && v > 0),
+      'the absolute form draws the dot',
+    )
+    assert.deepEqual(compact, absolute)
+  }
+})

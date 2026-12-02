@@ -192,6 +192,7 @@ function compactD(subPaths: readonly SubPath[], precision: number, frame?: reado
     cx = mx
     cy = my
     prevC2 = null
+    let drawn = false
     const count = segmentCount(sp)
     for (let seg = 0; seg < count; seg++) {
       const a = sp.nodes[seg]
@@ -203,6 +204,7 @@ function compactD(subPaths: readonly SubPath[], precision: number, frame?: reado
         // The closing straight segment is implied by Z, a zero-length one by nothing
         // (and, writing nothing, it leaves S's reflection to the command before it).
         if (closing || (bx === cx && by === cy)) continue
+        drawn = true
         prevC2 = null
         const pts = [bx, by]
         if (by === cy) writeBest(['H', [num(bx)]], ['h', [num(bx - cx)]], pts)
@@ -234,10 +236,14 @@ function compactD(subPaths: readonly SubPath[], precision: number, frame?: reado
           )
         }
         prevC2 = [x2, y2]
+        drawn = true
       }
       cx = bx
       cy = by
     }
+    // A subpath that is all zero-length segments is a DOT (blobStrokes draws one as a
+    // round-capped stroke of length 0). A bare `M` draws nothing, so keep one segment.
+    if (!drawn) writeBest(['H', [num(cx)]], ['h', ['0']], [cx, cy])
     if (sp.closed) {
       out += 'Z'
       last = 'Z'

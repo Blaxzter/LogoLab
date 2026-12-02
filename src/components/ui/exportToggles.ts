@@ -37,3 +37,8 @@ export function vectorExportToggles(
   })
   return out
 }
+
+/** Whether a download made now writes only the selection (the toggle is on AND usable). */
+export function exportsSelectionOnly(toggles: readonly MenuToggle[]): boolean {
+  return toggles.some((t) => t.id === 'selection-only' && t.checked && !t.disabled)
+}

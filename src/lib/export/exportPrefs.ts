@@ -2,6 +2,10 @@
 // localStorage, read synchronously so the first menu already shows the user's
 // choice. Every studio reads the same record, so a toggle set in Vectorize is set in
 // the Editor too.
+//
+// "Selected … only" is the exception: it lasts for the session. Remembered, it turned
+// a plain Download days later into a file holding one path, with nothing on the
+// button to say so.
 
 import { useSyncExternalStore } from 'react'
 import { readLocal, writeLocal } from '../persist/local.ts'
@@ -9,7 +13,7 @@ import { readLocal, writeLocal } from '../persist/local.ts'
 export interface ExportPrefs {
   /** SVG: one `<path>` per shape instead of one per colour (separateShapes.ts). */
   separateShapes: boolean
-  /** SVG / AI / PDF / DXF: only what is selected, when something is. */
+  /** SVG / AI / PDF / DXF: only what is selected, when something is. Session only. */
   selectionOnly: boolean
   /** Cleanup PNG: cut away the transparent margin, keeping the trim padding. */
   cropToContent: boolean
@@ -26,7 +30,7 @@ let current: ExportPrefs | null = null
 const listeners = new Set<() => void>()
 
 export function getExportPrefs(): ExportPrefs {
-  if (!current) current = readLocal(KEY, DEFAULT_EXPORT_PREFS)
+  if (!current) current = { ...readLocal(KEY, DEFAULT_EXPORT_PREFS), selectionOnly: false }
   return current
 }
 
@@ -34,7 +38,8 @@ export function setExportPref<K extends keyof ExportPrefs>(key: K, value: Export
   const prev = getExportPrefs()
   if (prev[key] === value) return
   current = { ...prev, [key]: value }
-  writeLocal(KEY, current)
+  const { selectionOnly: _session, ...kept } = current
+  writeLocal(KEY, kept)
   for (const l of listeners) l()
 }
 

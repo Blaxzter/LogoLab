@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react'
 import { hexToRgb, normalizeHex } from '../../../lib/colorUtils'
-import { docStats, serializeTrace } from '../../../lib/path/model'
+import { docStats, serializeTrace, svgPathCount } from '../../../lib/path/model'
 import type { EditableDoc } from '../../../lib/path/types'
 import { forceColorDoc } from './forceColorDoc'
 
@@ -52,6 +52,9 @@ export function useTraceOutput({
   )
   const svgBytes = useMemo(() => (svgText ? new TextEncoder().encode(svgText).length : 0), [svgText])
   const stats = useMemo(() => (derivedDoc ? docStats(derivedDoc) : null), [derivedDoc])
+  // The file's own count: with Separate shapes a colour is several <path>s. `stats.paths`
+  // stays the doc's (one per colour), which the Paths panel lists.
+  const svgPaths = useMemo(() => (svgText ? svgPathCount(svgText) : 0), [svgText])
 
-  return { derivedDoc, autoPalette, svgText, svgBytes, stats }
+  return { derivedDoc, autoPalette, svgText, svgBytes, svgPaths, stats }
 }

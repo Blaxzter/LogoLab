@@ -18,6 +18,7 @@ function formatBytes(bytes: number): string {
 export function StudioStatusBar({
   stats,
   svgBytes,
+  svgPaths,
   score,
   setViewMode,
   busy,
@@ -29,6 +30,8 @@ export function StudioStatusBar({
 }: {
   stats: { paths: number; nodes: number; colors: number } | null
   svgBytes: number
+  /** `<path>` elements in the file, which the byte size describes too. */
+  svgPaths: number
   score: TraceScore | null
   setViewMode: (v: ViewMode) => void
   busy: boolean
@@ -42,7 +45,7 @@ export function StudioStatusBar({
     <footer className="hidden h-9 shrink-0 items-center gap-4 border-t border-line bg-surface px-3 font-mono text-xs tabular-nums text-muted lg:flex">
       {stats && (
         <span className="shrink-0">
-          {stats.paths} paths · {stats.nodes} nodes · {stats.colors} colors · {formatBytes(svgBytes)}
+          {svgPaths} paths · {stats.nodes} nodes · {stats.colors} colors · {formatBytes(svgBytes)}
         </span>
       )}
       {/* The accuracy readout. A button because it and the Difference view

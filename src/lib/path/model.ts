@@ -1758,6 +1758,23 @@ export function serializeDoc(doc: EditableDoc, precision = 2, opts: SerializeOpt
 }
 
 /**
+ * Whether splitting a path into shapes leaves its stroke as it was. One path paints
+ * its whole fill, then its whole stroke; split, each shape strokes over the fills
+ * before it but under the ones after, and a see-through stroke is painted twice
+ * where two shapes' strokes overlap. A trace has no stroke; an imported SVG may.
+ */
+function splitKeepsStroke(item: PathItem): boolean {
+  const s = item.stroke
+  if (!s || s.width <= 0 || s.color.trim().toLowerCase() === 'none' || s.opacity === 0) return true
+  return item.fill.trim().toLowerCase() === 'none' && !item.gradient && (s.opacity ?? 1) >= 1
+}
+
+/** `<path>` elements in serialized markup: with separate shapes, one per shape, not per colour. */
+export function svgPathCount(svg: string): number {
+  return (svg.match(/<path[\s>]/g) ?? []).length
+}
+
+/**
  * A trace as the product writes it — the studio's export, the icon sheet's tiles,
  * the MCP server: compact path data at the precision its viewBox calls for.
  */
@@ -1812,7 +1829,10 @@ function serializeItems(
       const fill = item.gradient ? `url(#${gradIds.get(item.gradient)})` : escapeAttr(item.fill)
       // Shapes within a pixel of each other at 512 stay one path (separateShapes.ts: conflation seams).
       const touch = frame ? Math.max(Math.abs(frame[2]), Math.abs(frame[3])) / 512 : 0
-      const pieces = opts.separateShapes ? separateShapes(item.subPaths, item.fillRule, item.fill, touch) : null
+      const pieces =
+        opts.separateShapes && splitKeepsStroke(item)
+          ? separateShapes(item.subPaths, item.fillRule, item.fill, touch)
+          : null
       // Separated, the paint goes on a group and each shape is a bare path under it.
       let attrs = ''
       // Only a name someone gave it: the layers list's "Path 12" is never stored.

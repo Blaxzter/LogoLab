@@ -104,13 +104,14 @@ export function IconStudio({ tile, image, background, index, total, onBack, onSt
   /**
    * What goes back to the sheet. A mono trace comes back black; like the batch,
    * repaint it in the ink the probe saw, or a white glyph opened here would
-   * return to the grid black.
+   * return to the grid black. Written one path per colour whatever the studio's
+   * Separate shapes says, like every batch-traced tile (traceTile.ts).
    */
   const keep = useCallback(
     (r: { doc: EditableDoc; svgText: string; stats: SheetIcon['stats'] }) => {
       const repaint = !tile.opts && plan.recolor
       const doc = repaint ? repaintDoc(r.doc, plan.recolor!) : r.doc
-      setTileDoc(tile.id, doc, repaint ? serializeTrace(doc) : r.svgText, r.stats)
+      setTileDoc(tile.id, doc, serializeTrace(doc), r.stats)
     },
     [setTileDoc, tile.id, tile.opts, plan.recolor],
   )

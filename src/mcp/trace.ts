@@ -15,7 +15,7 @@
 // is clearly closer. The candidates, their order and the winner rule are the
 // studio's "Find best settings" (lib/traceInput/bestSettings.ts), run headless.
 
-import { docStats, serializeDoc, serializeTrace } from '../lib/path/model.ts'
+import { docStats, serializeDoc, serializeTrace, svgPathCount } from '../lib/path/model.ts'
 import { defaultInset, normalizeDoc, type NormalizeSpec } from '../lib/path/normalize.ts'
 import { deltaEField, deltaEStats, SCORE_MAX_DIM } from '../lib/render/fidelity.ts'
 import { rasterizeDoc } from '../lib/render/raster.ts'
@@ -133,7 +133,7 @@ export function finishTrace(
     ? serializeDoc(doc, NORMALIZED_PRECISION, { separateShapes })
     : serializeTrace(doc, { separateShapes })
   const stats = docStats(doc)
-  if (separateShapes) stats.paths = (svg.match(/<path[\s>]/g) ?? []).length
+  if (separateShapes) stats.paths = svgPathCount(svg)
   return { doc, svg, stats }
 }
 

@@ -100,6 +100,27 @@ test('a stroke-only path splits into its subpaths, open ones included', () => {
   assert.equal(separateShapes([open, square(60, 60, 10)], 'nonzero', 'none')?.length, 2)
 })
 
+test('a path whose stroke the split would change stays whole', () => {
+  const blobs = [square(5, 5, 20), square(30, 5, 20)] // 5 apart: 8-wide strokes overlap
+  const apart = [square(5, 5, 20), square(60, 60, 20)]
+  const stroke = { color: '#ff0000', width: 8, cap: 'round' as const, join: 'round' as const }
+  const whole = (item: PathItem) => {
+    const d = doc([item])
+    return serializeDoc(d, 2, { separateShapes: true }) === serializeDoc(d, 2)
+  }
+  // Fill AND stroke: split, the second fill would paint over the first one's stroke.
+  assert.ok(whole({ ...pathItem(apart), stroke }))
+  // A see-through stroke, fill none: overlapping strokes would be painted twice.
+  assert.ok(whole({ ...pathItem(blobs, 'nonzero', 'none'), stroke: { ...stroke, opacity: 0.5 } }))
+  // An opaque stroke alone splits, and paints the same.
+  const strokeOnly = doc([{ ...pathItem(apart, 'nonzero', 'none'), stroke }])
+  const split = serializeDoc(strokeOnly, 2, { separateShapes: true })
+  assert.notEqual(split, serializeDoc(strokeOnly, 2))
+  assert.equal(maxDiff(render(serializeDoc(strokeOnly, 2), 200), render(split, 200)), 0)
+  // A plain fill (a trace) still splits.
+  assert.ok(!whole(pathItem(apart)))
+})
+
 test('a real trace renders identically separated (bloom, stacked as the product writes it)', async () => {
   const img = loadPng('test/fixtures/bloom-512.png') as unknown as ImageData
   for (const opts of [DEFAULT_VECTORIZE_OPTIONS, PRODUCT_VECTORIZE_OPTIONS]) {

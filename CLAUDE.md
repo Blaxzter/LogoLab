@@ -525,7 +525,7 @@ handles at the thirds), `S` where the first handle is implied, no leading zeros 
 separators. A trace's precision comes from its viewBox (`serializeTrace`,
 `precisionForViewBox`). Measured on the v9 traces: median 4.09 → 2.91 KB on logos-cc0,
 8.35 → 5.86 KB on svgemoji-v0, ΔE against the source unchanged to the fourth decimal; at
-equal precision the render is pixel-identical. Three things that are easy to undo:
+equal precision the render is pixel-identical. Four things that are easy to undo:
 
 * **A command touching the viewBox edge is ABSOLUTE.** Renderers sum relative deltas in
   f32; a point meant at y = 0 decoded as -1e-7, the path left the pixmap, and resvg
@@ -536,6 +536,9 @@ equal precision the render is pixel-identical. Three things that are easy to und
   stamp would mark every case changed.
 * **The gate is a ROUND TRIP against the absolute form** (`test/path-data.test.ts`): a wrong
   separator still parses, it just draws something else.
+* **A subpath of zero-length segments keeps one (`h0`).** Skipping zero-length segments is
+  right inside a path, but `blobStrokes` draws a DOT as a round-capped stroke of length 0,
+  and a bare `M` draws nothing: every dot vanished from the studio, the export and a re-import.
 
 What is left of the gap to Trazor is the drawing: on svgemoji-v0 the trace writes ~60% more
 numbers (nodes), at about the same characters per number.
@@ -546,7 +549,9 @@ outline-with-its-holes under a `<g>` carrying the paint, so an editor picks one 
 of every blob of that colour. The studio's `svgText` carries it, so the working logo and the
 Editor tab get the same structure. The MCP takes it as `separateShapes` on `trace_icon` and
 `split_icon_sheet`, OFF by default (an agent wants the smallest file); the icon sheet and the
-A/B lab stay one path per colour. Two things that are easy to undo:
+A/B lab stay one path per colour (a tile opened in the sheet's studio too). Changing the
+toggle rewrites the working logo, because `svgText` is what Vectorize publishes. Three things
+that are easy to undo:
 
 * **It splits only when it can show the picture survives**: closed loops, none crossing
   (nesting read from sample points ON each loop), and under nonzero every hole wound against
@@ -556,10 +561,19 @@ A/B lab stay one path per colour. Two things that are easy to undo:
   (conflation; v9 `yarn` lit 100 px at up to 51/255). What remains is pixels two shapes merely
   share; on the v9 traces mean ΔE against the source is unchanged (0.2394 → 0.2393 logos,
   0.0703 emoji). `test/separate-shapes.test.ts` renders both forms with resvg.
+* **A path with a visible stroke stays whole unless the stroke is opaque and there is no
+  fill** (`splitKeepsStroke`). One path paints all its fill, then all its stroke; split, a
+  later shape's fill covers an earlier one's stroke, and a see-through stroke is painted
+  twice where two shapes' strokes overlap. A trace has no stroke; "Clean SVG" input may.
 
 The download menus also carry **Selected … only** (`docWithOnly`, viewBox unchanged) and
-Cleanup's **Crop to content** (`cropToContent`: the alpha bbox plus the trim padding, the
-working image untouched). All three are one localStorage record (`src/lib/export/exportPrefs.ts`).
+Cleanup's **Crop to content** (`cropToContent`: the alpha bbox plus up to the trim padding,
+never past the image's edges, so it never grows the image; the working image untouched).
+They are one localStorage record (`src/lib/export/exportPrefs.ts`), except that
+**Selected … only is session-only** and the Download button says "selection" while it
+applies: remembered, a plain Download days later wrote one path with nothing to say so.
+The studio's status bar counts the FILE's `<path>`s (`svgPathCount`, as the MCP reports
+them); `stats.paths` stays the doc's, one per colour, which the Paths panel lists.
 
 ## The tracer ships TWICE, and only one of them is automatic
 
