@@ -18,6 +18,8 @@ import { usePanZoom } from '../../hooks/usePanZoom'
 import { useIsStudioCompact } from '../../hooks/useIsMobile'
 import { useCleanupCanvas, type CleanupTool, type KeepRemoveMarker } from '../../hooks/useCleanupCanvas'
 import { Sheet } from '../ui/Sheet'
+import type { MenuToggle } from '../ui/FormatMenu'
+import { useExportPrefs } from '../../lib/export/exportPrefs'
 import { CleanupControls, CleanupControlsBody } from './CleanupControls'
 import { CleanupStage, PaintingCanvas } from './CleanupStage'
 import { CleanupToolbar, CleanupTopStrip, type ViewMode } from './CleanupToolbar'
@@ -203,6 +205,19 @@ export function CleanupStudio() {
   const onRecolor = useCallback(() => recolorAll(recolorColor), [recolorAll, recolorColor])
   const onAutoTrim = useCallback(() => autoTrim(trimPad), [autoTrim, trimPad])
 
+  // "Crop to content": the download is cut to the cutout, keeping the trim padding.
+  const [exportPrefs, setExportPref] = useExportPrefs()
+  const download = () => void handleDownload(exportPrefs.cropToContent ? { pad: trimPad } : null)
+  const exportToggles: MenuToggle[] = [
+    {
+      id: 'crop-to-content',
+      label: 'Crop to content',
+      note: `Cut away the transparent margin left by removing the background, keeping ${trimPad}px of padding (set under Trim & padding).`,
+      checked: exportPrefs.cropToContent,
+      onChange: (v) => setExportPref('cropToContent', v),
+    },
+  ]
+
   // ----------------------------------------------------------- matte display
   // The matte is the canvas's backgroundColor; clearing it shows the stage
   // checkerboard. `ready` re-applies it when the canvas remounts.
@@ -280,6 +295,8 @@ export function CleanupStudio() {
     trimPad,
     onTrimPad: setTrimPad,
     onAutoTrim,
+    cropToContent: exportPrefs.cropToContent,
+    onCropToContent: (v: boolean) => setExportPref('cropToContent', v),
     matteOn,
     onMatteOn: setMatteOn,
     matteColor,
@@ -311,7 +328,8 @@ export function CleanupStudio() {
           onGhostOpacity={setGhostOpacity}
           pz={pz}
           ready={ready}
-          onDownload={() => void handleDownload()}
+          onDownload={download}
+          exportToggles={exportToggles}
         />
 
         {/* ------------------------------------------- top strip (mobile) */}
@@ -353,12 +371,7 @@ export function CleanupStudio() {
         <CleanupStatusBar status={status} dims={dims} tool={tool} />
 
         {/* ----------------------------------------- action bar (mobile) */}
-        <CleanupActionBar
-          onTools={() => setToolsOpen(true)}
-          onDownload={() => void handleDownload()}
-          aiBusy={aiBusy}
-          ready={ready}
-        />
+        <CleanupActionBar onTools={() => setToolsOpen(true)} onDownload={download} aiBusy={aiBusy} ready={ready} />
       </div>
 
       {/* Mobile tool sheet — the full rail, in a bottom sheet. */}

@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react'
 import { hexToRgb, normalizeHex } from '../../../lib/colorUtils'
-import { docStats, serializeDoc } from '../../../lib/path/model'
+import { docStats, serializeTrace, svgPathCount } from '../../../lib/path/model'
 import type { EditableDoc } from '../../../lib/path/types'
 import { forceColorDoc } from './forceColorDoc'
 
@@ -10,12 +10,13 @@ export function useTraceOutput({
   doc,
   forceColorOn,
   forceColor,
-  precision,
+  separateShapes,
 }: {
   doc: EditableDoc | null
   forceColorOn: boolean
   forceColor: string
-  precision: number
+  /** One `<path>` per shape rather than per colour (the export menu's "Separate shapes"). */
+  separateShapes: boolean
 }) {
   const derivedDoc = useMemo(() => {
     if (!doc) return null
@@ -43,9 +44,17 @@ export function useTraceOutput({
     return out
   }, [doc])
 
-  const svgText = useMemo(() => (derivedDoc ? serializeDoc(derivedDoc, precision) : null), [derivedDoc, precision])
+  // Compact, at the precision the viewBox calls for (issue #71) — what the export writes,
+  // and what the working logo becomes, so the Editor tab opens the same structure.
+  const svgText = useMemo(
+    () => (derivedDoc ? serializeTrace(derivedDoc, { separateShapes }) : null),
+    [derivedDoc, separateShapes],
+  )
   const svgBytes = useMemo(() => (svgText ? new TextEncoder().encode(svgText).length : 0), [svgText])
   const stats = useMemo(() => (derivedDoc ? docStats(derivedDoc) : null), [derivedDoc])
+  // The file's own count: with Separate shapes a colour is several <path>s. `stats.paths`
+  // stays the doc's (one per colour), which the Paths panel lists.
+  const svgPaths = useMemo(() => (svgText ? svgPathCount(svgText) : 0), [svgText])
 
-  return { derivedDoc, autoPalette, svgText, svgBytes, stats }
+  return { derivedDoc, autoPalette, svgText, svgBytes, svgPaths, stats }
 }

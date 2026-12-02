@@ -29,7 +29,6 @@ import {
   isIdentityAffine,
   itemBounds,
   parseTransformAttr,
-  segmentCount,
   subPathsTightBounds,
   transformSubPaths,
 } from './geometry.ts'
@@ -42,7 +41,11 @@ import {
   resolveGradientFill,
 } from './gradientImport.ts'
 import { parseCssColor, rgbaToHex } from './cssColor.ts'
+import { precisionForViewBox, writePathData, type PathForm } from './pathData.ts'
+import { separateShapes } from './separateShapes.ts'
 import { inlineStylesheets } from './svgStyle.ts'
+
+export { precisionForViewBox, type PathForm } from './pathData.ts'
 
 /** Stable <defs> id for a path's gradient paint server. */
 const gradientId = (itemId: string): string => 'grad-' + itemId
@@ -412,33 +415,18 @@ function isSmoothJoint(node: PathNode): boolean {
 // ---------------------------------------------------------------------------
 
 /**
- * Serialize subpaths back to compact path data: 'L' for straight segments,
- * 'C' otherwise (null handles emit their anchor coords), 'Z' for closed.
- * Subpaths with fewer than 2 nodes are skipped.
+ * Serialize subpaths to path data at `precision` decimals. `compact` (the
+ * default) is the small form — relative where shorter, L/H/V for straight runs,
+ * S where a handle is implied (pathData.ts); `absolute` is the old one, which the
+ * A/B lab's stamps are written in. Subpaths with fewer than 2 nodes are skipped.
  */
-export function subPathsToD(subPaths: SubPath[], precision = 2): string {
-  const fmt = (v: number) => String(Number(v.toFixed(precision)))
-  let out = ''
-  for (const sp of subPaths) {
-    if (sp.nodes.length < 2) continue
-    const first = sp.nodes[0]
-    out += `M${fmt(first.x)} ${fmt(first.y)}`
-    const count = segmentCount(sp)
-    for (let seg = 0; seg < count; seg++) {
-      const a = sp.nodes[seg]
-      const b = sp.nodes[(seg + 1) % sp.nodes.length]
-      if (!a.hOut && !b.hIn) {
-        // The closing straight segment is implied by Z.
-        if (!(sp.closed && seg === count - 1)) out += `L${fmt(b.x)} ${fmt(b.y)}`
-      } else {
-        const c1 = a.hOut ?? a
-        const c2 = b.hIn ?? b
-        out += `C${fmt(c1.x)} ${fmt(c1.y)} ${fmt(c2.x)} ${fmt(c2.y)} ${fmt(b.x)} ${fmt(b.y)}`
-      }
-    }
-    if (sp.closed) out += 'Z'
-  }
-  return out
+export function subPathsToD(
+  subPaths: SubPath[],
+  precision = 2,
+  form: PathForm = 'compact',
+  frame?: readonly number[],
+): string {
+  return writePathData(subPaths, precision, form, frame)
 }
 
 // ---------------------------------------------------------------------------
@@ -1729,6 +1717,20 @@ export interface SerializeOptions {
    * depend on the text engine.
    */
   group?: (group: GroupItem, fmt: (v: number) => string) => { markup: string; defs?: string[] } | null
+  /**
+   * How path data is written (`subPathsToD`). `absolute` is the form before
+   * issue #71: the A/B lab diffs stamps by exact serialization, so it and the
+   * stamps it compares against are written that way. Default `compact`.
+   */
+  pathForm?: PathForm
+  /**
+   * Write a compound path as one `<path>` per shape — an outline with its own
+   * holes — inside a `<g>` carrying the paint (`separateShapes.ts`). The picture
+   * is the same; an editor can then select one blob instead of the whole colour.
+   * A path that is one shape, or cannot be split without changing what it
+   * paints, stays one `<path>`.
+   */
+  separateShapes?: boolean
 }
 
 export function serializeDoc(doc: EditableDoc, precision = 2, opts: SerializeOptions = {}): string {
@@ -1748,11 +1750,36 @@ export function serializeDoc(doc: EditableDoc, precision = 2, opts: SerializeOpt
     }
   }
   const extraDefs: string[] = []
-  const body = serializeItems(doc.items, gradIds, precision, fmt, opts, extraDefs)
+  const body = serializeItems(doc.items, gradIds, precision, fmt, opts, extraDefs, doc.viewBox)
   defs += [...new Set(extraDefs)].join('')
   if (defs) out += `<defs>${defs}</defs>`
   out += body
   return out + '</svg>'
+}
+
+/**
+ * Whether splitting a path into shapes leaves its stroke as it was. One path paints
+ * its whole fill, then its whole stroke; split, each shape strokes over the fills
+ * before it but under the ones after, and a see-through stroke is painted twice
+ * where two shapes' strokes overlap. A trace has no stroke; an imported SVG may.
+ */
+function splitKeepsStroke(item: PathItem): boolean {
+  const s = item.stroke
+  if (!s || s.width <= 0 || s.color.trim().toLowerCase() === 'none' || s.opacity === 0) return true
+  return item.fill.trim().toLowerCase() === 'none' && !item.gradient && (s.opacity ?? 1) >= 1
+}
+
+/** `<path>` elements in serialized markup: with separate shapes, one per shape, not per colour. */
+export function svgPathCount(svg: string): number {
+  return (svg.match(/<path[\s>]/g) ?? []).length
+}
+
+/**
+ * A trace as the product writes it — the studio's export, the icon sheet's tiles,
+ * the MCP server: compact path data at the precision its viewBox calls for.
+ */
+export function serializeTrace(doc: EditableDoc, opts: Pick<SerializeOptions, 'separateShapes'> = {}): string {
+  return serializeDoc(doc, precisionForViewBox(doc.viewBox), opts)
 }
 
 /** Body markup for one level of the item tree; recurses through groups. */
@@ -1763,6 +1790,8 @@ function serializeItems(
   fmt: (v: number) => string,
   opts: SerializeOptions = {},
   extraDefs: string[] = [],
+  /** The viewBox, so compact path data writes its edge points absolute (pathData.ts). */
+  frame?: readonly number[],
 ): string {
   let out = ''
   for (const item of items) {
@@ -1775,7 +1804,7 @@ function serializeItems(
         continue
       }
       // An empty (or fully hidden) group is not emitted.
-      const inner = serializeItems(item.children, gradIds, precision, fmt, opts, extraDefs)
+      const inner = serializeItems(item.children, gradIds, precision, fmt, opts, extraDefs, frame)
       if (!inner) continue
       out += '<g'
       if (item.name) out += ` data-name="${escapeAttr(item.name)}"`
@@ -1789,7 +1818,7 @@ function serializeItems(
           `<clipPath id="${id}">${item.clip
             .map(
               (c) =>
-                `<path${c.rule === 'evenodd' ? ' clip-rule="evenodd"' : ''} d="${subPathsToD(c.subPaths, precision)}"/>`,
+                `<path${c.rule === 'evenodd' ? ' clip-rule="evenodd"' : ''} d="${subPathsToD(c.subPaths, precision, opts.pathForm, frame)}"/>`,
             )
             .join('')}</clipPath>`,
         )
@@ -1798,28 +1827,41 @@ function serializeItems(
       out += `>${inner}</g>`
     } else if (item.kind === 'path') {
       const fill = item.gradient ? `url(#${gradIds.get(item.gradient)})` : escapeAttr(item.fill)
-      out += '<path'
+      // Shapes within a pixel of each other at 512 stay one path (separateShapes.ts: conflation seams).
+      const touch = frame ? Math.max(Math.abs(frame[2]), Math.abs(frame[3])) / 512 : 0
+      const pieces =
+        opts.separateShapes && splitKeepsStroke(item)
+          ? separateShapes(item.subPaths, item.fillRule, item.fill, touch)
+          : null
+      // Separated, the paint goes on a group and each shape is a bare path under it.
+      let attrs = ''
       // Only a name someone gave it: the layers list's "Path 12" is never stored.
-      if (item.name) out += ` data-name="${escapeAttr(item.name)}"`
-      out += ` fill="${fill}"`
+      if (item.name) attrs += ` data-name="${escapeAttr(item.name)}"`
+      attrs += ` fill="${fill}"`
       if (item.fillOpacity !== undefined && item.fillOpacity < 1) {
-        out += ` fill-opacity="${Number(item.fillOpacity.toFixed(4))}"`
+        attrs += ` fill-opacity="${Number(item.fillOpacity.toFixed(4))}"`
       }
-      if (item.fillRule === 'evenodd') out += ' fill-rule="evenodd"'
+      if (item.fillRule === 'evenodd') attrs += ' fill-rule="evenodd"'
       const s = item.stroke
       if (s && s.width > 0) {
-        out += ` stroke="${escapeAttr(s.color)}" stroke-width="${fmt(s.width)}"`
-        if (s.cap !== 'butt') out += ` stroke-linecap="${s.cap}"`
-        if (s.join !== 'miter') out += ` stroke-linejoin="${s.join}"`
-        else if (s.miterLimit !== undefined && s.miterLimit !== 4) out += ` stroke-miterlimit="${fmt(s.miterLimit)}"`
+        attrs += ` stroke="${escapeAttr(s.color)}" stroke-width="${fmt(s.width)}"`
+        if (s.cap !== 'butt') attrs += ` stroke-linecap="${s.cap}"`
+        if (s.join !== 'miter') attrs += ` stroke-linejoin="${s.join}"`
+        else if (s.miterLimit !== undefined && s.miterLimit !== 4) attrs += ` stroke-miterlimit="${fmt(s.miterLimit)}"`
         if (s.dash && s.dash.length > 0) {
-          out += ` stroke-dasharray="${s.dash.map(fmt).join(' ')}"`
+          attrs += ` stroke-dasharray="${s.dash.map(fmt).join(' ')}"`
         }
         if (s.opacity !== undefined && s.opacity < 1) {
-          out += ` stroke-opacity="${Number(s.opacity.toFixed(4))}"`
+          attrs += ` stroke-opacity="${Number(s.opacity.toFixed(4))}"`
         }
       }
-      out += ` d="${subPathsToD(item.subPaths, precision)}"/>`
+      if (pieces) {
+        out += `<g${attrs}>`
+        for (const piece of pieces) out += `<path d="${subPathsToD(piece, precision, opts.pathForm, frame)}"/>`
+        out += '</g>'
+      } else {
+        out += `<path${attrs} d="${subPathsToD(item.subPaths, precision, opts.pathForm, frame)}"/>`
+      }
     } else {
       const inherited = item.inherited ?? {}
       const keys = Object.keys(inherited)

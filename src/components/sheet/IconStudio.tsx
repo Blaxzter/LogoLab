@@ -12,8 +12,8 @@ import { VectorizeStudio, type VectorizeSource } from '../vectorize/VectorizeStu
 import { Tooltip } from '../ui/Tooltip'
 import { canvasToBlob, imageDataToCanvas } from '../../lib/image'
 import { cropTile, exportName, toImageData, type ImageDataLike } from '../../lib/sheet'
-import { planTileTrace, repaintDoc, TILE_PRECISION, tileTraceInput } from '../../lib/sheet/traceTile'
-import { serializeDoc } from '../../lib/path/model'
+import { planTileTrace, repaintDoc, tileTraceInput } from '../../lib/sheet/traceTile'
+import { serializeTrace } from '../../lib/path/model'
 import { useStore } from '../../state/store'
 import { useSheetStore, type SheetIcon } from '../../state/sheetStore'
 import type { EditableDoc } from '../../lib/path/types'
@@ -104,13 +104,14 @@ export function IconStudio({ tile, image, background, index, total, onBack, onSt
   /**
    * What goes back to the sheet. A mono trace comes back black; like the batch,
    * repaint it in the ink the probe saw, or a white glyph opened here would
-   * return to the grid black.
+   * return to the grid black. Written one path per colour whatever the studio's
+   * Separate shapes says, like every batch-traced tile (traceTile.ts).
    */
   const keep = useCallback(
     (r: { doc: EditableDoc; svgText: string; stats: SheetIcon['stats'] }) => {
       const repaint = !tile.opts && plan.recolor
       const doc = repaint ? repaintDoc(r.doc, plan.recolor!) : r.doc
-      setTileDoc(tile.id, doc, repaint ? serializeDoc(doc, TILE_PRECISION) : r.svgText, r.stats)
+      setTileDoc(tile.id, doc, serializeTrace(doc), r.stats)
     },
     [setTileDoc, tile.id, tile.opts, plan.recolor],
   )

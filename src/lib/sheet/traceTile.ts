@@ -6,7 +6,7 @@
 // there is no `Worker`), which is why imports carry the `.ts` extension: Node
 // resolves specifiers literally.
 
-import { serializeDoc, docStats } from '../path/model.ts'
+import { serializeTrace, docStats } from '../path/model.ts'
 import { isPaper } from '../path/paper.ts'
 import { suggestGradients, traceImage } from '../trace/index.ts'
 import { canTraceOffThread, traceImageOffThread } from '../trace/traceOffThread.ts'
@@ -23,9 +23,6 @@ export interface TileTrace {
   svg: string
   stats: { paths: number; nodes: number; colors: number }
 }
-
-/** Coordinate precision of the emitted SVG — matches the studio's (not a knob). */
-export const TILE_PRECISION = 3
 
 /**
  * Seed `gradients` from this tile's own pixels: tiles on one sheet differ (a
@@ -119,5 +116,5 @@ export async function traceTile(
   const run = canTraceOffThread(opts) ? traceImageOffThread : traceImage
   const traced = await run(image, opts, onProgress, signal)
   const doc = recolor ? repaintDoc(traced, recolor) : traced
-  return { doc, svg: serializeDoc(doc, TILE_PRECISION), stats: docStats(doc) }
+  return { doc, svg: serializeTrace(doc), stats: docStats(doc) }
 }

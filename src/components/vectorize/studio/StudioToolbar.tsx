@@ -21,7 +21,8 @@ import {
 import type { PanZoom } from '../../../hooks/usePanZoom'
 import type { VectorizeOptions } from '../../../types'
 import { Button } from '../../ui/Button'
-import { FormatMenu } from '../../ui/FormatMenu'
+import { FormatMenu, type MenuToggle } from '../../ui/FormatMenu'
+import { exportsSelectionOnly } from '../../ui/exportToggles'
 import type { VectorFormat } from '../../../lib/export/vectorFormats'
 import { CheckerToggle } from '../../ui/CheckerToggle'
 import { Segmented } from '../../ui/controls'
@@ -70,6 +71,7 @@ export function StudioToolbar({
   appliedLabel,
   onApply,
   onDownload,
+  exportToggles,
   copied,
   onCopy,
   svgText,
@@ -98,6 +100,8 @@ export function StudioToolbar({
   /** A host's Apply (the icon sheet's "Done"); no button without one. */
   onApply?: () => void
   onDownload: (format?: VectorFormat) => void
+  /** The download menu's options (separate shapes, selected path only). */
+  exportToggles: readonly MenuToggle[]
   copied: boolean
   onCopy: () => Promise<void>
   svgText: string | null
@@ -105,6 +109,7 @@ export function StudioToolbar({
   pathCount: number | null
   onOpenPaths: () => void
 }) {
+  const downloadLabel = exportsSelectionOnly(exportToggles) ? 'Download selection' : 'Download SVG'
   return (
     <StudioDesktopToolbar>
       {leading}
@@ -189,21 +194,22 @@ export function StudioToolbar({
           </Button>
         )}
         <div className="flex items-center">
-          <Tooltip label="Download SVG" side="bottom">
+          <Tooltip label={downloadLabel} side="bottom">
             <Button
               variant="secondary"
               className="h-8 rounded-r-none px-2 text-xs @min-[68rem]:px-3"
               icon={<Download size={14} />}
               onClick={() => onDownload()}
               disabled={!svgText}
-              aria-label="Download SVG"
+              aria-label={downloadLabel}
             >
-              <span className={LABEL}>Download SVG</span>
+              <span className={LABEL}>{downloadLabel}</span>
             </Button>
           </Tooltip>
           <FormatMenu
-            label="Other formats: Illustrator, PDF, DXF"
+            label="Other formats and download options"
             onPick={onDownload}
+            toggles={exportToggles}
             disabled={!svgText}
             className="btn btn-secondary -ml-px h-8 rounded-l-none px-1"
           >

@@ -113,6 +113,8 @@ After an export:
   strokes) — for plotters or stroke-only icon sets.
 - **Mono icons for a set**: `ink=currentColor` so CSS colours them, `normalize=24` so they
   share a viewBox.
+- **An SVG someone will edit by hand** (Illustrator, Inkscape, Figma): `separateShapes=true`
+  writes one path per shape instead of one per colour, so each shape can be picked alone.
 - **Too many nodes / wobbly edges**: raise `smoothing` (default 50). **Lost detail**: lower
   it, or `detail=high`. **Stray specks**: raise `despeckle` (default 25).
 - **A background box you did not want**: `removeBackground=true`.

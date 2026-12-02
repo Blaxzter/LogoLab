@@ -567,6 +567,65 @@ fail only the gates its prefix names.
   butt end into its cap's corner. A round cap has none, and on a curve the same test eats
   the curvature.
 
+## Path data is written COMPACT, and the A/B lab reads the old form
+
+`src/lib/path/pathData.ts` (issue #71) is what `subPathsToD` / `serializeDoc` write by
+default: integer quanta of the precision, the shorter of absolute and relative per command,
+`L`/`H`/`V` for a cubic whose handles lie on its chord (the tracer writes straight runs with
+handles at the thirds), `S` where the first handle is implied, no leading zeros or redundant
+separators. A trace's precision comes from its viewBox (`serializeTrace`,
+`precisionForViewBox`). Measured on the v9 traces: median 4.09 → 2.91 KB on logos-cc0,
+8.35 → 5.86 KB on svgemoji-v0, ΔE against the source unchanged to the fourth decimal; at
+equal precision the render is pixel-identical. Four things that are easy to undo:
+
+* **A command touching the viewBox edge is ABSOLUTE.** Renderers sum relative deltas in
+  f32; a point meant at y = 0 decoded as -1e-7, the path left the pixmap, and resvg
+  anti-aliased a whole edge up to 63/255 differently. `serializeDoc` passes the viewBox as
+  the frame; a bare `subPathsToD` without one cannot know the edge.
+* **The A/B lab and its stamps write `pathForm: 'absolute'`** — the form before #71, byte
+  for byte. "Changed" is an exact-serialization diff, so a compact live trace against an old
+  stamp would mark every case changed.
+* **The gate is a ROUND TRIP against the absolute form** (`test/path-data.test.ts`): a wrong
+  separator still parses, it just draws something else.
+* **A subpath of zero-length segments keeps one (`h0`).** Skipping zero-length segments is
+  right inside a path, but `blobStrokes` draws a DOT as a round-capped stroke of length 0,
+  and a bare `M` draws nothing: every dot vanished from the studio, the export and a re-import.
+
+What is left of the gap to Trazor is the drawing: on svgemoji-v0 the trace writes ~60% more
+numbers (nodes), at about the same characters per number.
+
+**Separate shapes** (`src/lib/path/separateShapes.ts`, `SerializeOptions.separateShapes`, on
+by default in the studio's download menu) writes a compound path as one `<path>` per
+outline-with-its-holes under a `<g>` carrying the paint, so an editor picks one blob instead
+of every blob of that colour. The studio's `svgText` carries it, so the working logo and the
+Editor tab get the same structure. The MCP takes it as `separateShapes` on `trace_icon` and
+`split_icon_sheet`, OFF by default (an agent wants the smallest file); the icon sheet and the
+A/B lab stay one path per colour (a tile opened in the sheet's studio too). Changing the
+toggle rewrites the working logo, because `svgText` is what Vectorize publishes. Three things
+that are easy to undo:
+
+* **It splits only when it can show the picture survives**: closed loops, none crossing
+  (nesting read from sample points ON each loop), and under nonzero every hole wound against
+  its outline. Anything else stays one path.
+* **Shapes within a pixel at 512 stay together** (`touch`). Two paths are anti-aliased one
+  after the other, so where an island lies against the rim of its hole a light line shows
+  (conflation; v9 `yarn` lit 100 px at up to 51/255). What remains is pixels two shapes merely
+  share; on the v9 traces mean ΔE against the source is unchanged (0.2394 → 0.2393 logos,
+  0.0703 emoji). `test/separate-shapes.test.ts` renders both forms with resvg.
+* **A path with a visible stroke stays whole unless the stroke is opaque and there is no
+  fill** (`splitKeepsStroke`). One path paints all its fill, then all its stroke; split, a
+  later shape's fill covers an earlier one's stroke, and a see-through stroke is painted
+  twice where two shapes' strokes overlap. A trace has no stroke; "Clean SVG" input may.
+
+The download menus also carry **Selected … only** (`docWithOnly`, viewBox unchanged) and
+Cleanup's **Crop to content** (`cropToContent`: the alpha bbox plus up to the trim padding,
+never past the image's edges, so it never grows the image; the working image untouched).
+They are one localStorage record (`src/lib/export/exportPrefs.ts`), except that
+**Selected … only is session-only** and the Download button says "selection" while it
+applies: remembered, a plain Download days later wrote one path with nothing to say so.
+The studio's status bar counts the FILE's `<path>`s (`svgPathCount`, as the MCP reports
+them); `stats.paths` stays the doc's, one per colour, which the Paths panel lists.
+
 ## The tracer ships TWICE, and only one of them is automatic
 
 A tracer change reaches the website by itself — Cloudflare Workers Builds is connected to this
@@ -645,7 +704,8 @@ The rules that are easy to undo:
 * **`normalize` is a post-pass on the MODEL** (`src/lib/path/normalize.ts`, ships in the
   package): art bounds (strokes count half their width), one uniform scale, centred; the paper
   becomes the whole box; gradients and the planar topology are transformed too, so the doc stays
-  consistent. Serialized at TWO decimals (`NORMALIZED_PRECISION`), the crop-sized trace keeps three.
+  consistent. Serialized at TWO decimals (`NORMALIZED_PRECISION`); a plain trace takes its viewBox's
+  (`precisionForViewBox`: two from 500px up, three below).
 * **The manifest only ever deletes its own files**: plain names, `.svg`/`.png`, listed by the
   previous run with the same prefix; a `limit`ed run ADDS to the record instead of replacing it
   (a preview between two full runs must not make the second forget the first).

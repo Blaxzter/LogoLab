@@ -250,8 +250,9 @@ export function useEditorModel(initialDoc: EditableDoc, onChange: ((doc: Editabl
   // Text as outlines (the default, renders the same everywhere) or as live
   // <text> another editor can retype — chosen at export.
   const [textAs, setTextAs] = useState<'outlines' | 'live'>('outlines')
+  /** The export markup: the drawing, or `doc` (a part of it) written the same way. */
   const buildSvg = useCallback(
-    () => serializeDoc(previewDoc, 2, textAs === 'live' ? { group: textToSvg } : {}),
+    (doc: EditableDoc = previewDoc) => serializeDoc(doc, 2, textAs === 'live' ? { group: textToSvg } : {}),
     [previewDoc, textAs],
   )
 

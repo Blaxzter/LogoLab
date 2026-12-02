@@ -2,6 +2,7 @@
 
 import {
   alphaBounds,
+  cropPad,
   closeSeams,
   colorAt,
   defringe,
@@ -125,6 +126,23 @@ export function trimBounds(
   if (pad === 0 && bounds.x === 0 && bounds.y === 0 && bounds.w === working.width && bounds.h === working.height)
     return 'tight'
   return bounds
+}
+
+/**
+ * The pixels a "Crop to content" download writes: the cutout's alpha bbox with up to
+ * `pad` pixels round it, never past the image's own edges — a crop only ever makes
+ * the image smaller. The image as is when nothing in it is visible, or when the
+ * padded box already covers it (a crop that cuts nothing must not ADD a margin).
+ */
+export function cropToContent(working: ImageData, pad: number): ImageData {
+  const bounds = alphaBounds(working)
+  if (!bounds) return working
+  const x0 = Math.max(0, bounds.x - pad)
+  const y0 = Math.max(0, bounds.y - pad)
+  const x1 = Math.min(working.width, bounds.x + bounds.w + pad)
+  const y1 = Math.min(working.height, bounds.y + bounds.h + pad)
+  if (x0 === 0 && y0 === 0 && x1 === working.width && y1 === working.height) return working
+  return cropPad(working, { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, 0)
 }
 
 /** One edge-refine op: the in-place edit (returns affected px) plus its status lines. */

@@ -45,6 +45,8 @@ import { useBestSettings } from './studio/useBestSettings'
 import { withCandidate, type Candidate } from '../../lib/traceInput/bestSettings'
 import { useStudioShortcuts } from './studio/useStudioShortcuts'
 import { StudioToolbar } from './studio/StudioToolbar'
+import { useExportPrefs } from '../../lib/export/exportPrefs'
+import { vectorExportToggles } from '../ui/exportToggles'
 import { StudioMobileActionBar, StudioMobileTopBar } from './studio/StudioMobileBars'
 import { StudioStage } from './studio/StudioStage'
 import { StudioStatusBar } from './studio/StudioStatusBar'
@@ -126,8 +128,8 @@ export function VectorizeStudio({
   const isMobile = useIsStudioCompact()
 
   const [opts, setOpts] = useState<VectorizeOptions>(initialOptions ?? session.view?.opts ?? PRODUCT_VECTORIZE_OPTIONS)
-  // Output coordinate precision (decimals). 3dp preserves sub-pixel geometry when
-  // the SVG is scaled past its trace resolution. Not a user knob.
+  // Rounding of a cleaned SVG's markup ("Clean SVG" mode). A trace's export picks its
+  // own precision from its viewBox (serializeTrace). Not a user knob.
   const precision = 3
   const [forceColorOn, setForceColorOn] = useState(session.view?.forceColorOn ?? false)
   const [forceColor, setForceColor] = useState(session.view?.forceColor ?? '#14161c')
@@ -374,11 +376,12 @@ export function VectorizeStudio({
 
   /* ------------------------------------------------------------- derived */
 
-  const { derivedDoc, autoPalette, svgText, svgBytes, stats } = useTraceOutput({
+  const [exportPrefs, setExportPref] = useExportPrefs()
+  const { derivedDoc, autoPalette, svgText, svgBytes, svgPaths, stats } = useTraceOutput({
     doc,
     forceColorOn,
     forceColor,
-    precision,
+    separateShapes: exportPrefs.separateShapes,
   })
 
   // The flat-palette editor (right rail) only applies to color tracing with
@@ -409,7 +412,10 @@ export function VectorizeStudio({
     apply: onApplyProp,
     setError,
     setFailure,
+    onlyId: exportPrefs.selectionOnly ? selectedPathId : null,
+    separateShapes: exportPrefs.separateShapes,
   })
+  const exportToggles = vectorExportToggles(exportPrefs, setExportPref, selectedPathId !== null)
 
   // No host sink: the trace IS the working logo. (The icon sheet passes its own,
   // since replacing the logo would destroy the sheet.)
@@ -684,6 +690,7 @@ export function VectorizeStudio({
           appliedLabel={appliedLabel}
           onApply={onApplyProp && onApply}
           onDownload={onDownload}
+          exportToggles={exportToggles}
           copied={copied}
           onCopy={onCopy}
           svgText={svgText}
@@ -707,6 +714,7 @@ export function VectorizeStudio({
           copied={copied}
           onCopy={onCopy}
           onDownload={onDownload}
+          exportToggles={exportToggles}
           svgText={svgText}
         />
 
@@ -736,6 +744,7 @@ export function VectorizeStudio({
         <StudioStatusBar
           stats={stats}
           svgBytes={svgBytes}
+          svgPaths={svgPaths}
           score={score}
           setViewMode={setViewMode}
           busy={busy}

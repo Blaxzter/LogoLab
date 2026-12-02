@@ -1,13 +1,30 @@
 // The download-format picker: a button that opens SVG / AI / DXF. Studios put
 // it beside their one-click "Download SVG" as a caret, or (on a phone bar with
-// no room for two) as the download button itself.
+// no room for two) as the download button itself. Below the formats it can carry
+// export TOGGLES (separate shapes, selection only, crop): they apply to the
+// one-click download too, so they live where that button's caret opens.
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Tooltip } from './Tooltip'
+import { Check } from './icons'
 import { VECTOR_FORMATS, type VectorFormat } from '../../lib/export/vectorFormats'
 
 const MENU_W = 264
+
+/** An export option shown as a checkbox under the formats. Picking it keeps the menu open. */
+export interface MenuToggle {
+  id: string
+  label: string
+  /** What it does, in a line. */
+  note: string
+  checked: boolean
+  onChange: (checked: boolean) => void
+  /** Greyed out, with the note saying why (e.g. nothing is selected). */
+  disabled?: boolean
+}
+
+type Entry = { kind: 'format'; id: VectorFormat } | { kind: 'toggle'; toggle: MenuToggle }
 
 export function FormatMenu({
   label,
@@ -15,15 +32,21 @@ export function FormatMenu({
   disabled,
   className,
   footnote,
+  toggles = [],
+  formats = true,
   children,
 }: {
   /** Tooltip and accessible name of the trigger. */
   label: string
-  onPick: (format: VectorFormat) => void
+  onPick?: (format: VectorFormat) => void
   disabled?: boolean
   className?: string
   /** A line under the formats — what one of them will leave out. */
   footnote?: string | null
+  /** Export options under the formats. */
+  toggles?: readonly MenuToggle[]
+  /** List the vector formats (off for a raster download that only has options). */
+  formats?: boolean
   children: ReactNode
 }) {
   const [open, setOpen] = useState(false)
@@ -66,17 +89,30 @@ export function FormatMenu({
   const pick = (format: VectorFormat) => {
     setOpen(false)
     triggerRef.current?.focus()
-    onPick(format)
+    onPick?.(format)
+  }
+
+  const entries: Entry[] = [
+    ...(formats ? VECTOR_FORMATS.map((f): Entry => ({ kind: 'format', id: f.id })) : []),
+    ...toggles.map((t): Entry => ({ kind: 'toggle', toggle: t })),
+  ]
+  const entryId = (e: Entry) => (e.kind === 'format' ? `format-${e.id}` : `export-opt-${e.toggle.id}`)
+  const activate = (e: Entry) => {
+    if (e.kind === 'format') pick(e.id)
+    else if (!e.toggle.disabled) e.toggle.onChange(!e.toggle.checked)
   }
 
   const onKeyDown = (e: React.KeyboardEvent) => {
-    const n = VECTOR_FORMATS.length
+    const n = entries.length
+    if (n === 0) return
     if (e.key === 'ArrowDown') setCursor((c) => (c + 1) % n)
     else if (e.key === 'ArrowUp') setCursor((c) => (c - 1 + n) % n)
     else if (e.key === 'Home') setCursor(0)
     else if (e.key === 'End') setCursor(n - 1)
-    else if (e.key === 'Enter' || e.key === ' ') pick(VECTOR_FORMATS[cursor].id)
-    else if (e.key === 'Escape' || e.key === 'Tab') {
+    else if (e.key === 'Enter' || e.key === ' ') {
+      const at = entries[Math.min(cursor, n - 1)]
+      if (at) activate(at)
+    } else if (e.key === 'Escape' || e.key === 'Tab') {
       setOpen(false)
       if (e.key === 'Escape') triggerRef.current?.focus()
       if (e.key === 'Tab') return
@@ -109,13 +145,13 @@ export function FormatMenu({
             ref={menuRef}
             role="menu"
             tabIndex={-1}
-            aria-label="Download format"
-            aria-activedescendant={`format-${VECTOR_FORMATS[cursor].id}`}
+            aria-label={formats ? 'Download format' : 'Download options'}
+            aria-activedescendant={entries[cursor] ? entryId(entries[cursor]) : undefined}
             onKeyDown={onKeyDown}
             className="fixed z-[55] rounded-xl border border-line bg-surface p-1 shadow-lg outline-none"
             style={{ left: pos.left, top: pos.top, width: MENU_W }}
           >
-            {VECTOR_FORMATS.map((f, i) => (
+            {(formats ? VECTOR_FORMATS : []).map((f, i) => (
               <button
                 key={f.id}
                 id={`format-${f.id}`}
@@ -137,6 +173,42 @@ export function FormatMenu({
                 </span>
               </button>
             ))}
+            {toggles.length > 0 && (
+              <div className={formats ? 'mt-1 border-t border-line pt-1' : ''}>
+                {toggles.map((t, k) => {
+                  const i = (formats ? VECTOR_FORMATS.length : 0) + k
+                  return (
+                    <button
+                      key={t.id}
+                      id={`export-opt-${t.id}`}
+                      type="button"
+                      role="menuitemcheckbox"
+                      aria-checked={t.checked}
+                      aria-disabled={t.disabled || undefined}
+                      tabIndex={-1}
+                      onClick={() => !t.disabled && t.onChange(!t.checked)}
+                      onPointerEnter={() => setCursor(i)}
+                      className={`flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors ${
+                        i === cursor ? 'bg-surface-3' : ''
+                      } ${t.disabled ? 'cursor-not-allowed text-faint' : 'text-ink'}`}
+                    >
+                      <span
+                        aria-hidden
+                        className={`mt-px flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${
+                          t.checked && !t.disabled ? 'border-accent bg-accent text-accent-fg' : 'border-line-strong'
+                        }`}
+                      >
+                        {t.checked && !t.disabled && <Check size={10} strokeWidth={3} />}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block">{t.label}</span>
+                        <span className="block text-[0.65rem] leading-tight text-faint">{t.note}</span>
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
             {footnote && (
               <p className="border-t border-line px-2 pt-1.5 pb-1 text-[0.65rem] leading-tight text-faint">
                 {footnote}

@@ -124,6 +124,9 @@ export interface CleanupControlsProps {
   trimPad: number
   onTrimPad: (v: number) => void
   onAutoTrim: () => void
+  /** The download is cut to the cutout (the export menu's "Crop to content"). */
+  cropToContent: boolean
+  onCropToContent: (v: boolean) => void
 
   /** Background-fill matte. */
   matteOn: boolean
@@ -182,6 +185,8 @@ export function CleanupControlsBody({
   trimPad,
   onTrimPad,
   onAutoTrim,
+  cropToContent,
+  onCropToContent,
   matteOn,
   onMatteOn,
   matteColor,
@@ -433,6 +438,13 @@ export function CleanupControlsBody({
           >
             Auto-trim & pad
           </Button>
+          <Field
+            label="Crop the download"
+            hint="Download PNG cuts away the transparent margin and keeps this padding. The image here stays as it is."
+            right={<Toggle checked={cropToContent} onChange={onCropToContent} />}
+          >
+            {null}
+          </Field>
         </Collapsible>
 
         {/* ----------------------------------------------- background fill */}

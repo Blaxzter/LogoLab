@@ -132,6 +132,12 @@ const outputShape = {
     .min(0)
     .optional()
     .describe('With normalize: units kept clear on each side. Default size/12 (2 on a 24 grid, as Lucide draws).'),
+  separateShapes: z
+    .boolean()
+    .optional()
+    .describe(
+      'Write one <path> per shape (an outline with its own holes) under a <g> per colour, instead of one compound path per colour. The picture is the same; in Illustrator, Inkscape or Figma each shape can then be selected alone. Shapes that touch stay together. Default false: the file stays smallest.',
+    ),
   quiet: z
     .boolean()
     .optional()
@@ -246,6 +252,7 @@ function traceRequestFrom(input: Record<string, unknown>): TraceRequest {
     fidelity: input.fidelity as number | undefined,
     ink: input.ink as string | undefined,
     normalize: normalizeSpecFrom(input.normalize, input.inset),
+    separateShapes: input.separateShapes as boolean | undefined,
     search: input.search as boolean | undefined,
   }
 }
@@ -616,6 +623,7 @@ export function createServer(): McpServer {
           fidelity: input.fidelity as number | undefined,
           ink: input.ink as string | undefined,
           normalize: normalizeSpecFrom(input.normalize, input.inset),
+          separateShapes: input.separateShapes as boolean | undefined,
           keepCrops: input.keepCrops as boolean | undefined,
           prefix: input.prefix as string | undefined,
           names: input.names as string[] | undefined,

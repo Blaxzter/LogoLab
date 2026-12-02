@@ -247,6 +247,10 @@ for (const c of cases) {
         ...lane.opts,
         ...lane.resolve?.(r.img),
       }),
+      // ABSOLUTE: the lab diffs stamps by exact serialization, and every stamp frozen
+      // before issue #71 was written this way — so stamps from either side compare.
+      2,
+      { pathForm: 'absolute' },
     )
     timings.push(`${lane.key} @${lane.res} ${((performance.now() - lt0) / 1000).toFixed(1)}s`)
   }

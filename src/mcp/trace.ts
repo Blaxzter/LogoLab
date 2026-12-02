@@ -15,7 +15,7 @@
 // is clearly closer. The candidates, their order and the winner rule are the
 // studio's "Find best settings" (lib/traceInput/bestSettings.ts), run headless.
 
-import { docStats, serializeDoc } from '../lib/path/model.ts'
+import { docStats, serializeDoc, serializeTrace, svgPathCount } from '../lib/path/model.ts'
 import { defaultInset, normalizeDoc, type NormalizeSpec } from '../lib/path/normalize.ts'
 import { deltaEField, deltaEStats, SCORE_MAX_DIM } from '../lib/render/fidelity.ts'
 import { rasterizeDoc } from '../lib/render/raster.ts'
@@ -88,6 +88,11 @@ export interface TraceRequest {
   /** Refit the result into a `size`×`size` viewBox, the art centred inside `inset`. */
   normalize?: NormalizeSpec | null
   /**
+   * One `<path>` per shape instead of one per colour (path/separateShapes.ts), for an
+   * SVG someone will edit by hand. Default off: the file stays as small as it gets.
+   */
+  separateShapes?: boolean
+  /**
    * Trace every way the request leaves open (mode and gradients on auto), score
    * each against the source with the shipped ΔE, and keep the probes' pick unless
    * another candidate beats it by more than `searchMargin`. A forced `mode` or
@@ -116,14 +121,25 @@ export function normalizeSpecFrom(size: unknown, inset: unknown): NormalizeSpec 
 }
 
 /**
- * The SVG and its stats, refitted when asked. The trace itself is already
- * serialized at the studio's precision; a normalized doc is re-serialized at the
- * grid's, and the stats describe the document that was written.
+ * The SVG and its stats, refitted and separated when asked. The trace itself is
+ * already serialized at the studio's precision; a normalized doc is re-serialized at
+ * the grid's, and the stats describe the document that was written — with separate
+ * shapes, `paths` counts the `<path>` elements in the file, which is what a reader of
+ * "N paths" will look for.
  */
-export function finishTrace(traced: TileTrace, normalize: NormalizeSpec | null | undefined): TileTrace {
-  if (!normalize) return traced
-  const doc: EditableDoc = normalizeDoc(traced.doc, normalize)
-  return { doc, svg: serializeDoc(doc, NORMALIZED_PRECISION), stats: docStats(doc) }
+export function finishTrace(
+  traced: TileTrace,
+  normalize: NormalizeSpec | null | undefined,
+  separateShapes = false,
+): TileTrace {
+  if (!normalize && !separateShapes) return traced
+  const doc: EditableDoc = normalize ? normalizeDoc(traced.doc, normalize) : traced.doc
+  const svg = normalize
+    ? serializeDoc(doc, NORMALIZED_PRECISION, { separateShapes })
+    : serializeTrace(doc, { separateShapes })
+  const stats = docStats(doc)
+  if (separateShapes) stats.paths = svgPathCount(svg)
+  return { doc, svg, stats }
 }
 
 /** The decisions, reported so the agent can see why it got this SVG. */
@@ -330,7 +346,7 @@ function req_strokes_note(opts: VectorizeOptions): string {
 export async function traceIcon(src: LoadedSource, req: TraceRequest = {}): Promise<TraceOutcome> {
   const started = Date.now()
   const run = ((req.search ?? SEARCH_BY_DEFAULT) && (await searchTrace(src, req))) || (await planAndTrace(src, req))
-  const traced = finishTrace(run.traced, req.normalize)
+  const traced = finishTrace(run.traced, req.normalize, req.separateShapes)
   return { svg: traced.svg, plan: run.plan, stats: traced.stats, ms: Date.now() - started }
 }
 

@@ -137,7 +137,7 @@ test('serialized at two decimals, the viewBox is the grid', () => {
   const out = normalizeDoc(doc([rect('a', 7, 7, 33, 33)]), { size: 24, inset: 2 })
   const svg = serializeDoc(out, 2)
   assert.match(svg, /viewBox="0 0 24 24"/)
-  assert.match(svg, /d="M2 2L22 2L22 22L2 22Z"/)
+  assert.match(svg, /d="M2 2h20v20H2Z"/)
 })
 
 test('the default inset is a twelfth of the box', () => {

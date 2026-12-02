@@ -403,3 +403,29 @@ function sameOrShared(orig: readonly DocItem[], next: DocItem[]): DocItem[] {
 export function withItems(doc: EditableDoc, items: DocItem[]): EditableDoc {
   return items === doc.items ? doc : { ...doc, items }
 }
+
+/**
+ * The document with only `ids` in it — for exporting a selection. A selected group
+ * keeps everything inside it; a group holding something selected stays, with only
+ * those children; inert items (defs, a stylesheet) stay wherever they are, since a
+ * selected shape may paint with them. The viewBox is unchanged, so an exported part
+ * lands where it was in the whole. Null when nothing selected is in the document.
+ */
+export function docWithOnly(doc: EditableDoc, ids: ReadonlySet<string>): EditableDoc | null {
+  let found = false
+  const keep = (list: readonly DocItem[]): DocItem[] => {
+    const out: DocItem[] = []
+    for (const it of list) {
+      if (ids.has(it.id)) {
+        found = true
+        out.push(it)
+      } else if (isGroup(it) && !it.text) {
+        const kids = keep(it.children)
+        if (kids.length > 0) out.push(withChildren(it, kids))
+      } else if (isInert(it)) out.push(it)
+    }
+    return out
+  }
+  const items = keep(doc.items)
+  return found ? { ...doc, items } : null
+}

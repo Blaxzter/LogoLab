@@ -693,7 +693,8 @@ async function analyzeSnapshot(c: AbCase, snap: SnapEntry): Promise<AbAnalysis> 
       // by code and never by a lane parameter (see AbLane.resolve).
       ...lane.resolve?.(image),
     })
-    const live = serializeDoc(doc, 2)
+    // The stamps' own form (absolute), so an unchanged trace stays byte-identical.
+    const live = serializeDoc(doc, 2, { pathForm: 'absolute' })
     return { lane, f, image, pngUrl, snapSvg, doc, live, changed: live !== snapSvg }
   }
   // Sequential: labTrace hands off to the trace worker, and three lanes racing for it would
