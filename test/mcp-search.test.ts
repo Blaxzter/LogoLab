@@ -29,6 +29,7 @@ import { createServer } from '../src/mcp/server.ts'
 import {
   candidateOf,
   type CandidateRun,
+  type TraceRequest,
   pickSearchWinner,
   runCandidate,
   runCandidates,
@@ -285,6 +286,30 @@ test('a worker that dies costs the speed-up, not the candidate: it is traced her
   assert.deepEqual((await runCandidates(src, {}, ids, undefined, ids.length)).map(outcome), here.map(outcome))
 })
 
+test('a job that cannot be posted is traced here, and its worker is free for the next one', async () => {
+  const src = loadSource(PLATE)
+  const ids = searchCandidates({})
+  const here = await runCandidates(src, {}, ids, undefined, 1)
+  // A function cannot be structured-cloned, so postMessage throws; runCandidate ignores the key.
+  const req = { unclonable: () => 0 } as TraceRequest
+  const said: string[] = []
+  const write = process.stderr.write
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    said.push(String(chunk))
+    return true
+  }) as typeof write
+  let runs: CandidateRun[]
+  try {
+    runs = await runCandidates(src, req, ids, undefined, ids.length)
+  } finally {
+    process.stderr.write = write
+  }
+  assert.deepEqual(runs.map(outcome), here.map(outcome), 'every candidate traced in-thread instead')
+  assert.equal(said.filter((l) => l.includes('could not be posted')).length, ids.length)
+  // Had the throw left the slots busy, every acquire would now wait for ever.
+  assert.deepEqual((await runCandidates(src, {}, ids, undefined, ids.length)).map(outcome), here.map(outcome))
+})
+
 test('an idle worker is let go, a busy one never is, and the pool starts again after', async () => {
   const src = loadSource(PLATE)
   const ids = searchCandidates({})
@@ -318,7 +343,12 @@ test('an idle worker is let go, a busy one never is, and the pool starts again a
     }
     assert.equal(big.length, ids.length)
     assert.ok(Math.max(...big.map((r) => r.ms)) > 150 * 2, 'the slowest candidate outlasted the timeout')
-    assert.deepEqual(said, [], 'no worker was let go while it traced')
+    // Only the pool's own fallback line counts: a worker's Node warnings share this stream.
+    assert.deepEqual(
+      said.filter((l) => l.includes('[logolab]')),
+      [],
+      'no worker was let go while it traced',
+    )
     await new Promise((r) => setTimeout(r, 600))
     assert.equal(searchPoolSize(), 0, 'idle past the timeout: every worker was let go')
     assert.deepEqual((await runCandidates(src, {}, ids, undefined, ids.length)).map(outcome), here.map(outcome))

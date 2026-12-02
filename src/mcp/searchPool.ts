@@ -115,14 +115,18 @@ function spawn(): Slot {
     const p = slot.pending
     if (!p || p.seq !== msg.seq) return
     slot.pending = null
-    slot.busy = false
-    worker.unref()
-    idle(slot)
     if (msg.ok) p.resolve(msg.run)
     else p.reject(new Error(msg.error))
-    waiting.shift()?.()
+    release(slot)
   })
   worker.on('error', (e: Error) => fail(new SearchWorkerDied(`search worker failed: ${e.message}`)))
+  // A reply that cannot be deserialized never arrives as a 'message': without this the
+  // job would wait for ever, holding the process open. The worker is ended, so its
+  // 'exit' finds the slot already let go.
+  worker.on('messageerror', (e: Error) => {
+    fail(new SearchWorkerDied(`search worker's reply could not be read: ${e.message}`))
+    void worker.terminate()
+  })
   worker.on('exit', (code) => fail(new SearchWorkerDied(`search worker exited (code ${code})`)))
   // AFTER the listeners: adding a 'message' listener refs the worker again, and a
   // warmed worker the search ends up not needing would then hold the process open.
@@ -130,6 +134,14 @@ function spawn(): Slot {
   slots.push(slot)
   idle(slot)
   return slot
+}
+
+/** The job is done: the worker no longer holds the process, and the next job may take it. */
+function release(slot: Slot): void {
+  slot.busy = false
+  slot.worker.unref()
+  idle(slot)
+  waiting.shift()?.()
 }
 
 /** The slot is free: let its worker go if nothing takes it within `IDLE_MS`. */
@@ -184,7 +196,15 @@ export async function runCandidateOffThread(
   return new Promise<CandidateRun>((resolve, reject) => {
     slot.pending = { seq, resolve, reject }
     slot.worker.ref()
-    slot.worker.postMessage({ seq, job })
+    try {
+      slot.worker.postMessage({ seq, job })
+    } catch (e) {
+      // The job could not be cloned, so nothing was posted and the worker is free again.
+      // The candidate can still be traced in-thread, where nothing is cloned.
+      slot.pending = null
+      release(slot)
+      reject(new SearchWorkerDied(`search job could not be posted: ${e instanceof Error ? e.message : String(e)}`))
+    }
   })
 }
 

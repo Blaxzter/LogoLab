@@ -12,6 +12,10 @@ ensureImageData()
 const port = parentPort
 if (!port) throw new Error('searchWorker.ts runs as a worker thread (see searchPool.ts)')
 
+// A job that cannot be deserialized has no seq to answer with: end the worker, and the
+// pool sees it exit and traces that candidate in-thread.
+port.on('messageerror', () => process.exit(1))
+
 port.on('message', async ({ seq, job }: { seq: number; job: CandidateJob }) => {
   Object.assign(DEFAULT_PLANAR_FIT, job.fit)
   let reply: JobReply
