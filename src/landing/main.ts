@@ -1,0 +1,612 @@
+// The landing page's moving parts, on top of a page that is complete without them:
+//   - the stage: the hero sits over a faded wall of every trace in public/wall/
+//     (scripts/gen-wall.mjs). Scrolling fades the hero out and brings the wall forward; the
+//     page's own scroll then moves through the wall, which zooms, pans and filters.
+//   - the stack: the hero's picture, one trace exploded into its layers (stack.ts).
+//   - the inspector: one tile, the PNG and the SVG under a draggable split, with its numbers.
+// No framework: this page must paint fast and the app's bundle is not loaded here.
+
+import './landing.css'
+import { stack } from './stack'
+import { wireSvg } from './wire'
+
+type SetKey = 'emoji' | 'line' | 'fluent' | 'shapes' | 'logo'
+interface Tile {
+  id: string
+  set: SetKey
+  title: string
+  source: string
+  vb: [number, number]
+  traced: number
+  shown: number
+  nodes: number
+  paths: number
+  bytes: number
+  gzip: number
+  de: number
+}
+interface Source {
+  name: string
+  licence: string
+  by: string
+}
+interface WallData {
+  run: string
+  sources: Record<string, Source>
+  tiles: Tile[]
+}
+
+const $ = <T extends Element = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches
+const WIRE = '#5b5bd6'
+
+const svgFile = (t: Tile) => `/wall/t/${t.id}.svg`
+const pngFile = (t: Tile) => `/wall/t/${t.id}.webp`
+const blobUrl = (svg: string) => URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }))
+const kb = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} kB`)
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+const svgText = new Map<string, Promise<string>>()
+const loadSvg = (t: Tile) => {
+  let p = svgText.get(t.id)
+  if (!p) {
+    p = fetch(svgFile(t)).then((r) => r.text())
+    svgText.set(t.id, p)
+  }
+  return p
+}
+
+const SET_NAMES: Record<SetKey, string> = {
+  logo: 'Logos',
+  emoji: 'Emoji',
+  line: 'Line icons',
+  fluent: 'Fluent emoji',
+  shapes: 'Test shapes',
+}
+
+const data: Promise<WallData> = fetch('/wall/tiles.json').then((r) => {
+  if (!r.ok) throw new Error(String(r.status))
+  return r.json()
+})
+
+/* -------------------------------------------------------------------- stage */
+
+// The hero's exploded trace: flat art with several shapes and few enough paths to read.
+const SPECIMENS = [
+  'fluent-fluent-baby-bottle-flat',
+  'logo-google-photos-2020',
+  'fluent-fluent-beverage-box-flat',
+  'fluent-fluent-watermelon-flat',
+  'logo-singlestore-icon',
+  'fluent-fluent-moose-flat',
+]
+
+/**
+ * One sticky screen and the page scroll that drives it:
+ *   [0, T)       the hero fades and lifts away, the wall sharpens and zooms in to 1:1
+ *   [T, T + R)   the page scroll moves the wall's rows past (at any zoom, the same range)
+ * then the stage scrolls off like any section. Horizontal position (zoomed) is the wall's
+ * own; vertical is always the page's, so a wheel, a touchpad and a phone all just scroll.
+ */
+function stage(wallData: WallData) {
+  const root = $('#wall')
+  const pin = $('#stage-pin')
+  const view = $('#wall-view')
+  const grid = $('#wall-grid')
+  const pct = $<HTMLOutputElement>('#wall-pct')
+  const chip = $('#wall-chip')
+  if (!root || !pin || !view || !grid) return
+  const open = inspector(wallData)
+  const bar = $('.bar')
+  const touch = matchMedia('(hover: none)').matches
+
+  let cols = 20
+  let fit = 52
+  let z = 1
+  let sx = 0
+  let T = 600
+  let R = 600
+  let start = 0
+  let p = 0
+  let active = false
+  let pad = 64
+
+  const shown = () => [...(grid.children as HTMLCollectionOf<HTMLElement>)].filter((t) => !t.hidden).length
+  const tileAt = (zz: number) => fit * zz
+  const gridW = (zz: number) => cols * (tileAt(zz) + 1) + 1
+  const gridH = (zz: number) => Math.ceil(shown() / cols) * (tileAt(zz) + 1) + 1 + pad + 48
+  const maxSx = () => Math.max(0, gridW(z) - view.clientWidth)
+  const maxSy = (zz = z) => Math.max(0, gridH(zz) - view.clientHeight)
+
+  const measure = () => {
+    const barH = bar?.offsetHeight ?? 56
+    document.documentElement.style.setProperty('--bar-h', `${barH}px`)
+    const w = view.clientWidth
+    cols = Math.min(34, Math.max(7, Math.round(w / (touch ? 46 : 54))))
+    fit = (w - cols - 1) / cols
+    pad = ($('#wall-tools')?.offsetHeight ?? 56) + 8
+    grid.style.setProperty('--pad', `${pad}px`)
+    const h = pin.clientHeight
+    T = Math.round(h * 0.75)
+    R = Math.max(maxSy(1), Math.round(h * 0.6))
+    root.style.height = `${h + T + R}px`
+    start = root.getBoundingClientRect().top + scrollY - barH
+  }
+
+  const layout = () => {
+    grid.style.setProperty('--cols', String(cols))
+    grid.style.setProperty('--tile', `${tileAt(z)}px`)
+    pct.value = `${Math.round(z * 100)}%`
+  }
+
+  const frame = () => {
+    const y = scrollY - start
+    p = Math.min(1, Math.max(0, y / T))
+    const frac = Math.min(1, Math.max(0, (y - T) / R))
+    pin.style.setProperty('--p', p.toFixed(4))
+    sx = Math.min(maxSx(), Math.max(0, sx))
+    view.scrollLeft = sx
+    view.scrollTop = frac * maxSy()
+    const now = p > 0.985 && y < T + R + pin.clientHeight * 0.4
+    if (now !== active) {
+      active = now
+      pin.classList.toggle('is-active', active)
+      chip.classList.toggle('is-on', active)
+    }
+    pin.classList.toggle('is-past', p > 0.45)
+  }
+  let queued = false
+  const schedule = () => {
+    if (queued) return
+    queued = true
+    requestAnimationFrame(() => {
+      queued = false
+      frame()
+    })
+  }
+
+  // The tiles: one <img> per file, loaded when on screen, faded in when it arrives.
+  const frag = document.createDocumentFragment()
+  for (const [i, tile] of wallData.tiles.entries()) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'tile'
+    b.dataset.i = String(i)
+    b.dataset.set = tile.set
+    b.setAttribute('aria-label', `${tile.title}, ${SET_NAMES[tile.set].toLowerCase()}`)
+    const img = document.createElement('img')
+    img.alt = ''
+    img.decoding = 'async'
+    img.loading = 'lazy'
+    img.src = svgFile(tile)
+    img.addEventListener('load', () => b.classList.add('is-in'), { once: true })
+    b.append(img)
+    frag.append(b)
+  }
+  grid.replaceChildren(frag)
+  measure()
+  layout()
+  frame()
+  addEventListener('scroll', schedule, { passive: true })
+  new ResizeObserver(() => {
+    measure()
+    layout()
+    frame()
+  }).observe(pin)
+
+  const wallTop = () => start + T
+  const scrollToY = (top: number) => window.scrollTo({ top, behavior: 'instant' as ScrollBehavior })
+  for (const a of document.querySelectorAll<HTMLAnchorElement>('a[href="#wall"]')) {
+    a.addEventListener('click', (e) => {
+      e.preventDefault()
+      window.scrollTo({ top: wallTop(), behavior: reduceMotion ? 'auto' : 'smooth' })
+    })
+  }
+
+  /** Zoom keeping the point under (cx, cy) of the view where it is. */
+  const zoomTo = (next: number, cx = view.clientWidth / 2, cy = view.clientHeight / 2) => {
+    const zz = Math.min(8, Math.max(1, next))
+    const k = (tileAt(zz) + 1) / (tileAt(z) + 1)
+    const sy = view.scrollTop
+    const nx = (sx + cx) * k - cx
+    const ny = (sy - pad + cy) * k - cy + pad
+    z = zz
+    layout()
+    sx = Math.min(maxSx(), Math.max(0, nx))
+    const my = maxSy()
+    if (my > 0) scrollToY(wallTop() + (Math.min(my, Math.max(0, ny)) / my) * R)
+    frame()
+  }
+
+  // Filter chips, counted from the data.
+  const chips = $('#wall-chips')
+  const counts = new Map<string, number>([['all', wallData.tiles.length]])
+  for (const t of wallData.tiles) counts.set(t.set, (counts.get(t.set) ?? 0) + 1)
+  for (const c of chips.querySelectorAll<HTMLButtonElement>('.chip')) {
+    const n = c.querySelector('span')
+    if (n) n.textContent = String(counts.get(c.dataset.set ?? '') ?? 0)
+    c.addEventListener('click', () => {
+      for (const o of chips.querySelectorAll('.chip')) o.setAttribute('aria-pressed', String(o === c))
+      const set = c.dataset.set
+      for (const t of grid.children as HTMLCollectionOf<HTMLElement>) t.hidden = set !== 'all' && t.dataset.set !== set
+      sx = 0
+      measure()
+      layout()
+      scrollToY(wallTop())
+      frame()
+    })
+  }
+  for (const el of document.querySelectorAll('[data-count]')) el.textContent = String(wallData.tiles.length)
+
+  for (const b of document.querySelectorAll<HTMLButtonElement>('.zoom [data-zoom]')) {
+    b.addEventListener('click', () => {
+      const k = b.dataset.zoom
+      if (k === 'fit') {
+        sx = 0
+        zoomTo(1)
+      } else zoomTo(k === 'in' ? z * 1.5 : z / 1.5)
+    })
+  }
+  view.addEventListener(
+    'wheel',
+    (e) => {
+      if (!active || (!e.ctrlKey && !e.metaKey)) return
+      e.preventDefault()
+      const box = view.getBoundingClientRect()
+      zoomTo(z * Math.exp(-e.deltaY * 0.002), e.clientX - box.left, e.clientY - box.top)
+    },
+    { passive: false },
+  )
+
+  // Drag pans: across is the wall's, down is the page's. Touch keeps its native vertical
+  // scroll and pans across only.
+  let dragged = false
+  view.addEventListener('pointerdown', (e) => {
+    if (!active || e.button !== 0) return
+    if (e.pointerType !== 'mouse' && z <= 1.001) return
+    const x0 = e.clientX
+    const y0 = e.clientY
+    const sx0 = sx
+    const top0 = scrollY
+    dragged = false
+    const move = (ev: PointerEvent) => {
+      const dx = ev.clientX - x0
+      const dy = ev.clientY - y0
+      if (!dragged && Math.hypot(dx, dy) < 5) return
+      if (!dragged) {
+        dragged = true
+        view.setPointerCapture(e.pointerId)
+        view.classList.add('is-panning')
+      }
+      sx = sx0 - dx
+      if (e.pointerType === 'mouse') {
+        const my = maxSy()
+        scrollToY(top0 - (my > 0 ? (dy * R) / my : dy))
+      }
+      frame()
+    }
+    const up = () => {
+      view.removeEventListener('pointermove', move)
+      view.removeEventListener('pointerup', up)
+      view.removeEventListener('pointercancel', up)
+      view.classList.remove('is-panning')
+    }
+    view.addEventListener('pointermove', move)
+    view.addEventListener('pointerup', up)
+    view.addEventListener('pointercancel', up)
+  })
+  grid.addEventListener('click', (e) => {
+    if (dragged) {
+      dragged = false
+      return
+    }
+    if (!active) return
+    const tile = (e.target as HTMLElement).closest<HTMLElement>('.tile')
+    if (tile) void open(wallData.tiles[Number(tile.dataset.i)])
+  })
+}
+
+/* ------------------------------------------------------------------ Compare */
+
+interface CompareData {
+  png: string
+  plain: string
+  wired: string
+  vb: [number, number]
+  left: string
+  right: string
+}
+
+/** The PNG and the SVG under a draggable split, zoomable, for the inspector. */
+class Compare {
+  readonly el: HTMLElement
+  private px = document.createElement('img')
+  private vec = document.createElement('img')
+  private tagL = document.createElement('span')
+  private tagR = document.createElement('span')
+  private knob = document.createElement('button')
+  private data: CompareData | null = null
+  zoom = 1
+  wired = true
+  private focus: [number, number] = [0.5, 0.5]
+  private split = 50
+  onZoom: (z: number) => void = () => {}
+
+  constructor(el: HTMLElement) {
+    this.el = el
+    el.textContent = ''
+    const pxLayer = document.createElement('div')
+    pxLayer.className = 'cmp__layer cmp__px'
+    this.px.alt = ''
+    pxLayer.append(this.px)
+    const vecLayer = document.createElement('div')
+    vecLayer.className = 'cmp__layer cmp__vec'
+    this.vec.alt = ''
+    vecLayer.append(this.vec)
+    this.tagL.className = 'cmp__tag cmp__tag--l'
+    this.tagR.className = 'cmp__tag cmp__tag--r'
+    const bar = document.createElement('div')
+    bar.className = 'cmp__bar'
+    this.knob.type = 'button'
+    this.knob.className = 'cmp__knob'
+    this.knob.setAttribute('role', 'slider')
+    this.knob.setAttribute('aria-label', 'Split between the PNG and the SVG')
+    this.knob.setAttribute('aria-valuemin', '0')
+    this.knob.setAttribute('aria-valuemax', '100')
+    this.knob.textContent = '⇔'
+    bar.append(this.knob)
+    el.append(pxLayer, vecLayer, this.tagL, this.tagR, bar)
+    this.setSplit(50)
+    this.bindSplit()
+    this.bindPan()
+    new ResizeObserver(() => this.layout()).observe(el)
+  }
+
+  set(data: CompareData) {
+    this.data = data
+    this.px.src = data.png
+    this.vec.src = this.wired ? data.wired : data.plain
+    this.tagL.textContent = data.left
+    this.tagR.textContent = data.right
+    this.layout()
+  }
+
+  showWire(on: boolean) {
+    this.wired = on
+    if (this.data) this.vec.src = on ? this.data.wired : this.data.plain
+  }
+
+  setZoom(z: number, at?: [number, number]) {
+    const next = Math.min(12, Math.max(1, z))
+    if (at) {
+      // Keep the point under `at` (fractions of the box) where it is.
+      const s = this.el.clientWidth
+      const [l, t] = this.offset()
+      const [w, h] = this.size(this.zoom)
+      const ux = (at[0] * s - l) / w
+      const uy = (at[1] * s - t) / h
+      const [w2, h2] = this.size(next)
+      this.focus = [(ux * w2 - at[0] * s + s / 2) / w2, (uy * h2 - at[1] * s + s / 2) / h2]
+    }
+    this.zoom = next
+    this.layout()
+    this.onZoom(next)
+  }
+
+  setSplit(pct: number) {
+    this.split = Math.min(100, Math.max(0, pct))
+    this.el.style.setProperty('--split', `${this.split}%`)
+    this.knob.setAttribute('aria-valuenow', String(Math.round(this.split)))
+  }
+
+  /** The picture's size at a zoom: zoom 1 fits the longer side to the box. */
+  private size(z: number): [number, number] {
+    const s = this.el.clientWidth * z
+    const [w, h] = this.data?.vb ?? [1, 1]
+    return w >= h ? [s, (s * h) / w] : [(s * w) / h, s]
+  }
+
+  private offset(): [number, number] {
+    const s = this.el.clientWidth
+    const [w, h] = this.size(this.zoom)
+    const axis = (len: number, f: number) =>
+      len <= s ? (s - len) / 2 : Math.min(0, Math.max(s - len, s / 2 - f * len))
+    return [axis(w, this.focus[0]), axis(h, this.focus[1])]
+  }
+
+  layout() {
+    if (!this.data || !this.el.clientWidth) return
+    const [w, h] = this.size(this.zoom)
+    const [l, t] = this.offset()
+    // Size, not a CSS scale: an <img> of an SVG is rasterized at its LAYOUT size, so a
+    // transform would show a blown-up bitmap of the vector, the one thing this must not do.
+    for (const node of [this.px, this.vec]) {
+      node.style.width = `${w}px`
+      node.style.height = `${h}px`
+      node.style.left = `${l}px`
+      node.style.top = `${t}px`
+    }
+  }
+
+  private bindSplit() {
+    const move = (e: PointerEvent) => {
+      const box = this.el.getBoundingClientRect()
+      this.setSplit(((e.clientX - box.left) / box.width) * 100)
+    }
+    this.knob.addEventListener('pointerdown', (e) => {
+      e.stopPropagation()
+      this.knob.setPointerCapture(e.pointerId)
+      const up = () => {
+        this.knob.removeEventListener('pointermove', move)
+        this.knob.removeEventListener('pointerup', up)
+      }
+      this.knob.addEventListener('pointermove', move)
+      this.knob.addEventListener('pointerup', up)
+    })
+    this.knob.addEventListener('keydown', (e) => {
+      const step = e.shiftKey ? 10 : 2
+      if (e.key === 'ArrowLeft') this.setSplit(this.split - step)
+      else if (e.key === 'ArrowRight') this.setSplit(this.split + step)
+      else return
+      e.preventDefault()
+    })
+  }
+
+  /** Drag the picture to pan; a drag that barely moves is a click that moves the split. */
+  private bindPan() {
+    this.el.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return
+      const box = this.el.getBoundingClientRect()
+      const start = [e.clientX, e.clientY]
+      const f0 = [...this.focus]
+      const [w, h] = this.size(this.zoom)
+      let moved = false
+      this.el.setPointerCapture(e.pointerId)
+      const move = (ev: PointerEvent) => {
+        const dx = ev.clientX - start[0]
+        const dy = ev.clientY - start[1]
+        if (!moved && Math.hypot(dx, dy) < 4) return
+        moved = true
+        if (this.zoom <= 1) return
+        this.el.classList.add('is-panning')
+        // Clamped to what the offset clamp allows, so a pan past the edge does not have to
+        // be undone before the picture moves back.
+        const clamp = (v: number, len: number) => {
+          const lo = Math.min(0.5, box.width / 2 / len)
+          return Math.min(1 - lo, Math.max(lo, v))
+        }
+        this.focus = [clamp(f0[0] - dx / w, w), clamp(f0[1] - dy / h, h)]
+        this.layout()
+      }
+      const up = (ev: PointerEvent) => {
+        this.el.removeEventListener('pointermove', move)
+        this.el.removeEventListener('pointerup', up)
+        this.el.classList.remove('is-panning')
+        if (!moved) this.setSplit(((ev.clientX - box.left) / box.width) * 100)
+      }
+      this.el.addEventListener('pointermove', move)
+      this.el.addEventListener('pointerup', up)
+    })
+    this.el.addEventListener(
+      'wheel',
+      (e) => {
+        if (!e.ctrlKey && !e.metaKey) return
+        e.preventDefault()
+        const box = this.el.getBoundingClientRect()
+        this.setZoom(this.zoom * Math.exp(-e.deltaY * 0.0025), [
+          (e.clientX - box.left) / box.width,
+          (e.clientY - box.top) / box.height,
+        ])
+      },
+      { passive: false },
+    )
+  }
+}
+
+/* ---------------------------------------------------------------- inspector */
+
+function inspector(wall: WallData) {
+  const dialog = $<HTMLDialogElement>('#insp')
+  const cmp = new Compare($('#insp-cmp'))
+  const zoom = $<HTMLInputElement>('#insp-zoom')
+  const zoomOut = $<HTMLOutputElement>('#insp-zoom-out')
+  const nodes = $<HTMLInputElement>('#insp-nodes')
+  const dl = $<HTMLAnchorElement>('#insp-dl')
+  const urls: string[] = []
+
+  const showZoom = (z: number) => {
+    zoom.value = String(z)
+    zoomOut.value = `${z.toFixed(1).replace(/\.0$/, '')}×`
+  }
+  cmp.onZoom = showZoom
+  zoom.addEventListener('input', () => cmp.setZoom(Number(zoom.value)))
+  nodes.addEventListener('change', () => cmp.showWire(nodes.checked))
+  $('#insp-close').addEventListener('click', () => dialog.close())
+  dialog.addEventListener('click', (e) => {
+    if (e.target === dialog) dialog.close()
+  })
+
+  return async (tile: Tile) => {
+    const src = wall.sources[tile.source]
+    $('#insp-set').textContent = tile.set === 'line' ? `Line icon · ${src?.name ?? ''}` : (src?.name ?? '')
+    $('#insp-title').textContent = tile.set === 'emoji' ? tile.title : cap(tile.title)
+    const rows: [string, string][] = [
+      ['Nodes', String(tile.nodes)],
+      ['Paths', String(tile.paths)],
+      ['Size', `${kb(tile.gzip)} gz`],
+      ['Mean ΔE', tile.de.toFixed(3)],
+      ['Uncompressed', kb(tile.bytes)],
+      ['Input', `${tile.traced} px`],
+    ]
+    $('#insp-stats').replaceChildren(
+      ...rows.map(([k, v]) => {
+        const div = document.createElement('div')
+        const dt = document.createElement('dt')
+        const dd = document.createElement('dd')
+        dt.textContent = k
+        dd.textContent = v
+        div.append(dt, dd)
+        return div
+      }),
+    )
+    const shown = tile.shown < tile.traced ? ` The PNG is shown at ${tile.shown} px here.` : ''
+    $('#insp-note').textContent =
+      `Traced from a ${tile.traced} px PNG in benchmark run ${wall.run}, with the settings the benchmark uses for LogoLab.${shown} Mean ΔE is the average colour difference between the rendered SVG and that PNG; 0 is identical.`
+    const mark = tile.set === 'logo' ? ` The mark is a trademark of its owner, shown here as test material only.` : ''
+    $('#insp-credit').textContent = src ? `Source art: ${src.name} © ${src.by}, ${src.licence}.${mark}` : ''
+    dl.href = svgFile(tile)
+    dl.download = `${tile.id}.svg`
+
+    if (!dialog.open) dialog.showModal()
+    cmp.setZoom(1)
+    cmp.setSplit(50)
+    const svg = await loadSvg(tile)
+    for (const u of urls.splice(0)) URL.revokeObjectURL(u)
+    const wired = blobUrl(wireSvg(svg, { fills: 'original', edges: true, nodes: true, handles: true, color: WIRE }))
+    urls.push(wired)
+    cmp.set({
+      png: pngFile(tile),
+      plain: svgFile(tile),
+      wired,
+      vb: tile.vb,
+      left: `PNG · ${tile.traced} px`,
+      right: `SVG · ${tile.nodes} nodes`,
+    })
+  }
+}
+
+/* --------------------------------------------------------------------- copy */
+
+for (const b of document.querySelectorAll<HTMLButtonElement>('.copy')) {
+  b.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(b.dataset.copy ?? '')
+      b.textContent = 'Copied'
+    } catch {
+      b.textContent = 'Select it'
+    }
+    setTimeout(() => {
+      b.textContent = 'Copy'
+    }, 1600)
+  })
+}
+
+data.then(
+  (w) => {
+    stage(w)
+    const host = $('#stack')
+    if (host) {
+      const byId = new Map(w.tiles.map((t) => [t.id, t]))
+      const list = SPECIMENS.map((id) => byId.get(id)).filter((t): t is Tile => !!t)
+      stack(
+        host,
+        list.map((t) => ({ ...t, title: `${cap(t.title)} · ${w.sources[t.source]?.name ?? ''}` })),
+        WIRE,
+        reduceMotion,
+      )
+    }
+  },
+  () => {
+    const cue = $('#stage-cue')
+    if (cue) cue.textContent = 'The wall could not be loaded. Reload to try again.'
+  },
+)

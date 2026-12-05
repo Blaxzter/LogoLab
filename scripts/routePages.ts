@@ -99,6 +99,36 @@ export function sitemapXml(pages: RoutePage[] = ROUTE_PAGES, lastmod: string | n
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`
 }
 
+/**
+ * App routes with no page of their own in ROUTE_PAGES (legal pages, the labs). Cloudflare's SPA
+ * fallback answers an unknown path with index.html, and index.html is the LANDING page now
+ * (landing.html in the source tree), so each of these gets a copy of the app shell under its
+ * own name. test/route-pages.test.ts checks the list against the routes in src/App.tsx.
+ */
+export const APP_ONLY_PATHS = [
+  '/impressum',
+  '/datenschutz',
+  '/labs',
+  '/labs/pipeline',
+  '/labs/ab',
+  '/labs/workbench',
+  '/labs/gallery',
+  '/labs/profiler',
+  '/labs/truth',
+  '/labs/logos',
+  '/labs/eval',
+  '/labs/golden',
+] as const
+
+/** The app shell, as opposed to the landing page served at `/`. src/pwa/sw.js names it too. */
+export const APP_SHELL_FILE = 'app.html'
+
+/** Kept out of the index: the shell is reached through a route, never as itself. */
+export function noindex(html: string): string {
+  if (!html.includes('</head>')) throw new Error('route pages: the shell has no </head>')
+  return html.replace('</head>', '  <meta name="robots" content="noindex" />\n  </head>')
+}
+
 export function routePages(): Plugin {
   return {
     name: 'logolab:route-pages',
@@ -109,13 +139,24 @@ export function routePages(): Plugin {
     generateBundle(_options, bundle) {
       const shell = bundle['index.html']
       if (shell?.type !== 'asset') return this.error('route pages: no index.html in the bundle')
+      const landing = bundle['landing.html']
+      if (landing?.type !== 'asset') return this.error('route pages: no landing.html in the bundle')
       const source = String(shell.source)
       for (const page of ROUTE_PAGES) {
         const html = renderRoutePage(source, page)
-        if (page.path === '/') shell.source = html
-        else this.emitFile({ type: 'asset', fileName: fileFor(page), source: html })
+        // `/` is the landing page. The app's copy of the home head becomes the shell every
+        // other app route falls back to (and src/pwa/sw.js serves offline).
+        if (page.path === '/') {
+          const app = noindex(html)
+          this.emitFile({ type: 'asset', fileName: APP_SHELL_FILE, source: app })
+          for (const path of APP_ONLY_PATHS) {
+            this.emitFile({ type: 'asset', fileName: `${path.slice(1)}.html`, source: app })
+          }
+        } else this.emitFile({ type: 'asset', fileName: fileFor(page), source: html })
         for (const fileName of subpageFiles(page)) this.emitFile({ type: 'asset', fileName, source: html })
       }
+      shell.source = landing.source
+      delete bundle['landing.html']
       this.emitFile({ type: 'asset', fileName: 'sitemap.xml', source: sitemapXml(ROUTE_PAGES, pagesLastModified()) })
     },
   }

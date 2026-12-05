@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f5f4ef" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#121317" />
+
+    <!-- The landing page. The app is NOT this file: it is index.html in the source tree and
+         app.html (plus one HTML per route) in the build; scripts/routePages.ts swaps them.
+         Same theme key as the app (src/theme.ts), so a visitor who picked dark there gets it
+         here too, before the first paint. -->
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem('logolab-theme');
+          var dark =
+            mode === 'dark' ||
+            ((mode === 'system' || !mode) && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        } catch (e) {}
+      })();
+    </script>
+    <link rel="preload" href="/landing/fraunces.woff2" as="font" type="font/woff2" crossorigin />
+
+    <title>LogoLab: free PNG to SVG vectorizer and app icon generator</title>
+    <meta
+      name="description"
+      content="Turn a PNG or JPG logo into a clean, editable SVG in your browser, then export favicons and app icons. Free, open source, no upload, no account, no watermark."
+    />
+    <link rel="canonical" href="https://logolab.fabraham.dev/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://logolab.fabraham.dev/" />
+    <meta property="og:site_name" content="LogoLab" />
+    <meta property="og:title" content="LogoLab: turn a PNG logo into a clean SVG" />
+    <meta
+      property="og:description"
+      content="Real tracing in your browser, then favicons and app icons. Free, open source, nothing uploaded."
+    />
+    <meta property="og:image" content="https://logolab.fabraham.dev/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="LogoLab: turn a PNG logo into a clean SVG" />
+    <meta
+      name="twitter:description"
+      content="Real tracing in your browser, then favicons and app icons. Free, open source, nothing uploaded."
+    />
+    <meta name="twitter:image" content="https://logolab.fabraham.dev/og.png" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebApplication",
+            "name": "LogoLab",
+            "url": "https://logolab.fabraham.dev/",
+            "description": "Free in-browser vectorizer that converts PNG and JPG logos and icons into clean SVG (shared-edge tracing, curve fitting, line art as strokes), with background removal, an SVG editor, logo previews and favicon and PWA icon export. Nothing is uploaded.",
+            "applicationCategory": "DesignApplication",
+            "operatingSystem": "Any (web browser)",
+            "browserRequirements": "Requires JavaScript",
+            "isAccessibleForFree": true,
+            "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+            "license": "https://opensource.org/licenses/MIT",
+            "codeRepository": "https://github.com/Blaxzter/LogoLab",
+            "sameAs": ["https://github.com/Blaxzter/LogoLab", "https://www.npmjs.com/package/logolab"]
+          },
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "Is LogoLab free?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. There is no paid tier, no account and no watermark. The code is MIT licensed and your browser does the work, so it costs almost nothing to run."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Is my image uploaded?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "No. Tracing, background removal and the icon export all run in your browser. The AI background remover downloads its model once; your image never leaves the device."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Is the SVG real vector paths or an embedded image?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Real paths. LogoLab segments the image into regions and fits lines and curves to their edges. Neighbouring shapes share one edge, so there are no hairline gaps, and line art can come back as stroked centrelines."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Which images trace well?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Flat logos and icons, including the PNGs that image models produce. Gradients work. Photos trace too, but the result is rarely what you want."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Can I use it from a coding agent?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. The same tracer is the npm package logolab, an MCP server and CLI that runs locally: claude mcp add logolab -- npx -y logolab."
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="bar">
+      <div class="bar__in">
+        <a class="brand" href="/" aria-label="LogoLab home">
+          <svg viewBox="0 0 64 64" width="28" height="28" aria-hidden="true">
+            <rect x="2" y="2" width="60" height="60" rx="16" fill="#14161c" />
+            <circle cx="32" cy="32" r="15" fill="none" stroke="#fff" stroke-width="3.2" />
+            <circle cx="32" cy="32" r="6" fill="#6366f1" />
+          </svg>
+          <span>LogoLab</span>
+        </a>
+        <nav class="bar__nav" aria-label="Sections">
+          <a href="#wall">Wall</a>
+          <a href="#tools">Tools</a>
+          <a href="#agents">Agents</a>
+          <a href="/labs/bench">Benchmark</a>
+          <a href="https://github.com/Blaxzter/LogoLab" rel="noopener">GitHub</a>
+        </nav>
+        <a class="btn btn--ink btn--sm" href="/preview">Open the app</a>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="stage" id="wall" aria-labelledby="hero-h">
+        <div class="stage__pin" id="stage-pin">
+          <div class="wall__view" id="wall-view" aria-label="Wall of traced icons">
+            <div class="wall__grid" id="wall-grid"></div>
+          </div>
+          <div class="veil" aria-hidden="true"></div>
+
+          <div class="hero">
+            <div class="hero__copy">
+              <h1 id="hero-h">
+                Turn a PNG logo into a clean
+                <span class="sel"
+                  >SVG<i class="h tl"></i><i class="h tr"></i><i class="h bl"></i><i class="h br"></i
+                ></span>
+              </h1>
+              <p class="lede">
+                LogoLab traces the picture into real paths: one shared edge between two colours, sharp corners where the
+                art has them and smooth curves where it doesn't. It runs in your browser, so the file stays on your
+                machine. When the vector looks right, it builds the favicon and the app icons too.
+              </p>
+              <div class="cta">
+                <a class="btn btn--accent" href="/vectorize">Vectorize an image</a>
+                <a class="btn btn--line" href="#wall">See <span data-count>644</span> traces first</a>
+              </div>
+              <ul class="facts" aria-label="At a glance">
+                <li>Free</li>
+                <li>MIT licensed</li>
+                <li>No upload</li>
+                <li>No account</li>
+                <li>No watermark</li>
+                <li>Works offline</li>
+              </ul>
+            </div>
+            <figure class="stk" id="stack" aria-label="A trace taken apart into its layers">
+              <noscript><img src="/wall/t/fluent-fluent-baby-bottle-flat.svg" alt="A traced baby bottle emoji" width="400" height="400" /></noscript>
+            </figure>
+          </div>
+
+          <p class="cue" id="stage-cue">
+            <span class="cue__mouse" aria-hidden="true"></span>
+            Behind this page: <span data-count>644</span> SVGs LogoLab traced for its public benchmark, the good ones
+            and the weak ones. Scroll to explore.
+          </p>
+
+          <div class="wall__tools" id="wall-tools" role="toolbar" aria-label="Wall controls">
+            <h2 class="wall__title"><span data-count>644</span> traces · run v9</h2>
+            <div class="chips" id="wall-chips">
+              <button type="button" class="chip" aria-pressed="true" data-set="all">All <span>644</span></button>
+              <button type="button" class="chip" aria-pressed="false" data-set="logo">Logos <span>300</span></button>
+              <button type="button" class="chip" aria-pressed="false" data-set="emoji">Emoji <span>100</span></button>
+              <button type="button" class="chip" aria-pressed="false" data-set="line">Line icons <span>188</span></button>
+              <button type="button" class="chip" aria-pressed="false" data-set="fluent">Fluent <span>27</span></button>
+              <button type="button" class="chip" aria-pressed="false" data-set="shapes">Test shapes <span>29</span></button>
+            </div>
+            <div class="zoom">
+              <button type="button" class="ibtn" data-zoom="out" aria-label="Zoom out">−</button>
+              <output id="wall-pct" aria-live="polite">100%</output>
+              <button type="button" class="ibtn" data-zoom="in" aria-label="Zoom in">+</button>
+              <button type="button" class="ibtn ibtn--txt" data-zoom="fit">Fit</button>
+            </div>
+          </div>
+        </div>
+      </section>
+      <p class="hint-chip" id="wall-chip" aria-hidden="true">
+        <span class="hint-chip__desk"
+          ><span class="hint-chip__k">Ctrl + scroll</span> zoom <span class="hint-chip__k">Drag</span> pan
+          <span class="hint-chip__k">Click</span> inspect</span
+        ><span class="hint-chip__touch"><span class="hint-chip__k">Tap</span> a tile to inspect it</span>
+      </p>
+
+      <section class="tools" id="tools" aria-labelledby="tools-h">
+        <div class="sec">
+          <p class="kicker">In the app</p>
+          <h2 id="tools-h">From a PNG to a shipped icon set</h2>
+          <ol class="legend">
+            <li>
+              <a href="/cleanup">
+                <span class="n">01</span><span class="t">Clean up</span>
+                <span class="d">Remove a background the image model baked in: flood fill, brushes, or an AI cutout that runs in your browser.</span>
+              </a>
+            </li>
+            <li>
+              <a href="/vectorize">
+                <span class="n">02</span><span class="t">Vectorize</span>
+                <span class="d">Flat colour, one-ink and gradient art become shapes. Line art can come back as strokes with a measured width.</span>
+              </a>
+            </li>
+            <li>
+              <a href="/editor">
+                <span class="n">03</span><span class="t">Edit</span>
+                <span class="d">Fix what the trace got wrong with node editing, booleans and live text.</span>
+              </a>
+            </li>
+            <li>
+              <a href="/preview">
+                <span class="n">04</span><span class="t">Preview</span>
+                <span class="d">Put it on a home screen, a browser tab and a website header, and check it at 16 px on light and dark.</span>
+              </a>
+            </li>
+            <li>
+              <a href="/export">
+                <span class="n">05</span><span class="t">Export</span>
+                <span class="d">favicon.ico, apple-touch, maskable PWA icons, Android icons and the web manifest, rendered from the vector.</span>
+              </a>
+            </li>
+            <li>
+              <a href="/sheet">
+                <span class="n">06</span><span class="t">Split a sheet</span>
+                <span class="d">An image model drew twelve icons on one canvas? Get twelve SVGs, named from their captions.</span>
+              </a>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="spec" id="faq" aria-labelledby="faq-h">
+        <div class="sec sec--two">
+          <div>
+            <p class="kicker">Spec sheet</p>
+            <h2 id="faq-h">The short answers</h2>
+            <dl class="sheet">
+              <div><dt>Price</dt><dd>Free. No paid tier.</dd></div>
+              <div><dt>Upload</dt><dd>None. Everything runs in your browser.</dd></div>
+              <div><dt>Account</dt><dd>None.</dd></div>
+              <div><dt>Watermark</dt><dd>None.</dd></div>
+              <div><dt>In</dt><dd>PNG, JPG, WebP, GIF, BMP, SVG</dd></div>
+              <div><dt>Out</dt><dd>SVG, PNG, ICO, web manifest</dd></div>
+              <div><dt>Offline</dt><dd>Installable; works without a connection after the first visit.</dd></div>
+              <div><dt>Licence</dt><dd><a href="https://github.com/Blaxzter/LogoLab">MIT, source on GitHub</a></dd></div>
+            </dl>
+          </div>
+          <div class="faq">
+            <details>
+              <summary>Is it really free?</summary>
+              <p>
+                Yes. There is no paid tier, no account and no watermark. The code is MIT licensed, and because your
+                browser does the work, the site costs almost nothing to run.
+              </p>
+            </details>
+            <details>
+              <summary>Is my image uploaded?</summary>
+              <p>
+                No. Tracing, background removal and the icon export all run on your device. The AI background
+                remover downloads its model once; your image stays where it is.
+              </p>
+            </details>
+            <details>
+              <summary>Real paths, or a PNG wrapped in an SVG?</summary>
+              <p>
+                Real paths. LogoLab splits the image into regions and fits lines and curves to their edges.
+                Neighbouring shapes share one edge, so no hairline gaps open up when you scale it, and every node
+                can be edited.
+              </p>
+            </details>
+            <details>
+              <summary>Which images trace well?</summary>
+              <p>
+                Flat logos and icons, including the PNGs image models produce. Gradients work. A photo traces too,
+                but you probably won't want the result.
+              </p>
+            </details>
+            <details>
+              <summary>How does it compare to other vectorizers?</summary>
+              <p>
+                It is scored against eight other vectorizers, from Potrace to AI models, in a
+                <a href="/labs/bench">public benchmark</a>. Every SVG and every number is published, including the
+                cases where another tool does better.
+              </p>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <section class="agents" id="agents" aria-labelledby="agents-h">
+        <div class="sec sec--two">
+          <div>
+            <p class="kicker">For coding agents</p>
+            <h2 id="agents-h">The same tracer, in your terminal</h2>
+            <p>
+              LogoLab is also on npm as <code>logolab</code>: an MCP server for Claude Code, Cursor, VS Code and any
+              other client, and a CLI. Your agent generates a PNG, LogoLab traces it and writes the icon set into the
+              project. It runs locally over stdio and never opens a socket.
+            </p>
+            <p class="small">
+              Presets: pwa, favicon, web, tauri, electron, android, ios, extension.
+              <a href="https://www.npmjs.com/package/logolab">npm</a> ·
+              <a href="https://github.com/Blaxzter/LogoLab/tree/main/packages/mcp">docs</a>
+            </p>
+          </div>
+          <div class="term" aria-label="Commands">
+            <div class="term__row">
+              <span class="term__c"># add it to Claude Code</span>
+              <code>claude mcp add logolab -- npx -y logolab</code>
+              <button type="button" class="copy" data-copy="claude mcp add logolab -- npx -y logolab">Copy</button>
+            </div>
+            <div class="term__row">
+              <span class="term__c"># or try it without a client</span>
+              <code>npx -y logolab try ./icon.png ./out</code>
+              <button type="button" class="copy" data-copy="npx -y logolab try ./icon.png ./out">Copy</button>
+            </div>
+            <ul class="term__tools">
+              <li><code>make_app_icons</code> image to traced SVG to a full icon set</li>
+              <li><code>trace_icon</code> just the SVG</li>
+              <li><code>export_icons</code> an existing SVG or PNG to icon sets</li>
+              <li><code>split_icon_sheet</code> a grid of icons to one SVG each</li>
+              <li><code>inspect_icon</code> what the tracer would decide</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="bench" aria-labelledby="bench-h">
+        <div class="sec">
+          <h2 id="bench-h">Measured in public</h2>
+          <p>
+            Pixel scores can't tell a clean SVG from a messy one that looks the same. The benchmark counts nodes,
+            corners and kinks against the authored drawing as well, on emoji, logos and line icons. The data is on
+            Hugging Face.
+          </p>
+          <div class="cta">
+            <a class="btn btn--ink" href="/labs/bench">Read the benchmark</a>
+            <a class="btn btn--line" href="https://huggingface.co/datasets/Blaxzter/logolab-bench">Dataset on Hugging Face</a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <div class="foot__in">
+        <div class="foot__links">
+          <a href="/preview">Open the app</a>
+          <a href="https://github.com/Blaxzter/LogoLab">GitHub</a>
+          <a href="https://www.npmjs.com/package/logolab">npm</a>
+          <a href="/llms.txt">llms.txt</a>
+          <a href="/impressum">Impressum</a>
+          <a href="/datenschutz">Datenschutz</a>
+        </div>
+        <p class="foot__credit">
+          Every picture on this page is a LogoLab trace of a rasterized source: logos from
+          <a href="https://github.com/gilbarbara/logos">SVG Logos</a> by Gil Barbara, CC0 1.0; Twemoji © Twitter,
+          Inc. and other contributors, <a href="https://creativecommons.org/licenses/by/4.0/">CC-BY 4.0</a>; Fluent
+          UI Emoji © Microsoft, MIT; Feather © Cole Bemis, MIT; Lucide © Lucide Icons and Contributors, ISC; Tabler
+          Icons © Paweł Kuna, MIT. The logos are trademarks of their owners, shown only as test material for the
+          tracer; none of them is affiliated with or endorses LogoLab. Headings are set in Fraunces and numbers in
+          JetBrains Mono (SIL OFL).
+        </p>
+      </div>
+    </footer>
+
+    <dialog class="insp" id="insp" aria-labelledby="insp-title">
+      <div class="insp__in">
+        <div class="insp__view">
+          <div class="cmp" id="insp-cmp"></div>
+          <label class="insp__zoom">
+            <span>Zoom</span>
+            <input type="range" id="insp-zoom" min="1" max="10" step="0.1" value="1" />
+            <output id="insp-zoom-out">1×</output>
+          </label>
+          <label class="insp__nodes"><input type="checkbox" id="insp-nodes" checked /> Nodes</label>
+        </div>
+        <div class="insp__info">
+          <button type="button" class="ibtn insp__x" id="insp-close" aria-label="Close">×</button>
+          <p class="kicker" id="insp-set"></p>
+          <h3 id="insp-title"></h3>
+          <dl class="stats" id="insp-stats"></dl>
+          <p class="small" id="insp-note"></p>
+          <div class="cta cta--stack">
+            <a class="btn btn--ink btn--sm" id="insp-dl" download>Download this SVG</a>
+            <a class="btn btn--line btn--sm" href="/labs/bench/cases">See it next to the other tracers</a>
+          </div>
+          <p class="small" id="insp-credit"></p>
+        </div>
+      </div>
+    </dialog>
+
+    <script type="module" src="/src/landing/main.ts"></script>
+  </body>
+</html>

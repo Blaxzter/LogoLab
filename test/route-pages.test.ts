@@ -97,3 +97,23 @@ test("a page's tabs are served its HTML, and only the page is in the sitemap", (
   const locs = sitemapXml()
   for (const s of BENCH_SUBPATHS) assert.ok(!locs.includes(`${BENCH_BASE}/${s}<`), `${s} is in the sitemap`)
 })
+
+test('every app route has an HTML file of its own, because `/` is the landing page', async () => {
+  // Cloudflare answers an unknown path with index.html, which is the landing page, not the app.
+  // A route with neither a page in ROUTE_PAGES nor a shell copy in APP_ONLY_PATHS would open
+  // the landing page instead of the app.
+  const { APP_ONLY_PATHS } = await import('../scripts/routePages.ts')
+  const app = readFileSync(root('src/App.tsx'), 'utf8')
+  const routes = [...app.matchAll(/path="(\/[^"]*)"/g)].map((m) => m[1]).filter((p) => p !== '/' && !p.includes(':'))
+  const served = new Set<string>([...ROUTE_PAGES.map((p) => p.path), ...APP_ONLY_PATHS])
+  for (const path of routes) assert.ok(served.has(path), `${path} has no HTML file: it would show the landing page`)
+})
+
+test('the landing page is a page of its own and links into the app', () => {
+  const landing = readFileSync(root('landing.html'), 'utf8')
+  assert.equal(tag(landing, /<link\s+rel="canonical"\s+href="([^"]*)"/), `${ORIGIN}/`)
+  assert.ok(!landing.includes('src="/src/main.tsx"'), 'the landing page must not boot the whole app')
+  for (const page of ROUTE_PAGES.filter((p) => p.path !== '/' && !p.path.startsWith('/labs/how'))) {
+    assert.ok(landing.includes(`href="${page.path}"`), `the landing page does not link to ${page.path}`)
+  }
+})

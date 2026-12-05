@@ -62,6 +62,7 @@ const PUBLIC_SKIP = [
   'examples/colour-line-art', // …and its several-ink cases — labs only
   'og.png', // link-preview card, never rendered in the app
   'og', // …and one per studio route (scripts/routePages.ts)
+  'wall', // the landing page's wall of traces (~5 MB), fetched when scrolled to
 ]
 
 const normalize = (id: string) => id.replace(/\\/g, '/')
@@ -143,7 +144,8 @@ function publicFiles(root: string): string[] {
  * bundle — is invisible until someone is offline and a tab won't open.
  */
 export function bundlePrecache(bundle: OutputBundle): string[] {
-  const precache = new Set<string>(['/index.html'])
+  // The landing page (served at `/`) and the app shell every other route is answered with.
+  const precache = new Set<string>(['/index.html', '/app.html'])
 
   for (const name of reachableChunks(bundle)) {
     const chunk = bundle[name] as OutputChunk

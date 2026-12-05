@@ -969,6 +969,38 @@ static. Three things that are easy to undo:
 * **Check a port's geometry against lucide before adding it**: animate-ui's `flask` is a
   512-unit custom drawing, not lucide's flask, and would have shipped as a different icon.
 
+## `/` is the LANDING page, and the app shell is `app.html`
+
+`landing.html` (+ `src/landing/`, no React, its own CSS) is a second Vite entry; the build
+(`scripts/routePages.ts`) emits it as `dist/index.html`, and the app's own shell, with the home
+head plus `noindex`, as `app.html`. Three things that are easy to undo:
+
+* **Cloudflare's SPA fallback serves index.html, which is now the landing page.** So every app
+  route needs an HTML file of its own: the studio routes have theirs (ROUTE_PAGES), and every
+  other route (legal pages, labs) gets a copy of the shell from `APP_ONLY_PATHS`. Add a route
+  to `src/App.tsx` without one and it opens the landing page; `test/route-pages.test.ts` fails.
+* **The service worker's SHELL is `/app.html`, not `/index.html`.** It answers every route but
+  `/` from it; `/` itself goes network-first with the cached landing page as the fallback
+  (`test/pwa-shell-redirect.test.ts`). Serve `/index.html` as the shell and every installed
+  user's app routes open the landing page.
+* **The wall is committed data, regenerated from a benchmark run** (`node scripts/gen-wall.mjs`,
+  reads `.bench-tools/results/v9`, writes `public/wall/`, kept out of the precache): a small
+  `tiles.json` of numbers and one `t/<id>.svg` + `t/<id>.webp` per tile, so the page fetches only
+  the tiles on screen. The logo corpus is in it with a trademark notice (footer, inspector);
+  brand icons inside the ICON sets are still filtered out. Tiles are `<img>` of the SVG at their
+  LAYOUT size, and zoom changes that size: a CSS `scale()` would show a blown-up bitmap.
+* **The wall IS the hero's background, and its vertical scroll is the PAGE's** (`stage()` in
+  `src/landing/main.ts`). One sticky screen: the first stretch of page scroll fades the hero and
+  brings the wall forward to 1:1, the next moves through its rows. `.wall__view` owns only the
+  horizontal pan; give it a vertical scroll or `overscroll-behavior` of its own and the page
+  stops scrolling as soon as the pointer is over a tile (the first preview did exactly that).
+* **The node overlay must hide what the art hides** (`src/landing/wire.ts`). Traces are STACKED,
+  so a shape runs on under the shapes in front of it; outlines drawn as one layer on top cross
+  the picture where nothing is visible. Each outline is drawn right after its own path, so later
+  fills cover it, and a node is drawn only if no later filled path contains it.
+
+In dev, the landing page is at `/landing.html`; `/` is the app as before.
+
 ## Offline: the precache list is computed, not globbed
 
 The app is a PWA. The service worker is hand-written (`src/pwa/sw.js`) and its precache list is

@@ -21,8 +21,14 @@ const PRECACHE_URLS = __PRECACHE__
 const PRECACHE = `logolab-precache-${BUILD}`
 const RUNTIME = 'logolab-runtime'
 
-/** The offline shell. Every in-app route is this one document (SPA). */
-const SHELL = '/index.html'
+/**
+ * The offline shell. Every in-app route is this one document (SPA). Not /index.html: that is
+ * the landing page at `/` (scripts/routePages.ts), which is a different document.
+ */
+const SHELL = '/app.html'
+
+/** The landing page. Network first, so a deploy shows at once; the cached copy is the fallback. */
+const LANDING = '/index.html'
 
 /**
  * Runtime-cache ceiling. Larger responses are served but not stored, so one huge
@@ -118,6 +124,26 @@ self.addEventListener('fetch', (event) => {
   // with the shell showed the app instead of the file, so it goes to the network,
   // uncached — the asset cache would keep serving yesterday's sitemap.
   if (request.mode === 'navigate' && /\.[a-z0-9]+$/i.test(url.pathname)) return
+  if (request.mode === 'navigate' && url.pathname === '/') {
+    event.respondWith(
+      (async () => {
+        try {
+          return await fetch(request)
+        } catch {
+          const landing = await caches.match(LANDING, { ...MATCH, cacheName: PRECACHE })
+          if (landing && !landing.redirected) return landing
+          // Offline with no landing page cached: the app itself still works.
+          const shell = await caches.match(SHELL, { ...MATCH, cacheName: PRECACHE })
+          if (shell && !shell.redirected) return shell
+          return new Response('Offline, and this build was never cached.', {
+            status: 503,
+            headers: { 'Content-Type': 'text/plain' },
+          })
+        }
+      })(),
+    )
+    return
+  }
   if (request.mode === 'navigate') {
     event.respondWith(
       (async () => {

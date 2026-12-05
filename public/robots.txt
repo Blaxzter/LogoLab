@@ -1,6 +1,9 @@
 User-agent: *
 Allow: /
-# The research harness: dev tooling, not the product.
+# The research harness: dev tooling, not the product. The benchmark write-up and the
+# how-it-works page ARE for readers (and in the sitemap), so they stay crawlable.
+Allow: /labs/bench
+Allow: /labs/how
 Disallow: /labs
 
 Sitemap: https://logolab.fabraham.dev/sitemap.xml

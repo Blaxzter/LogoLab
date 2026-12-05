@@ -169,10 +169,16 @@ function loadWorker(options: { precache: string[]; fetch: (request: Request) => 
   }
 }
 
-/** Production's behaviour: `/index.html` is normalised to `/` with a 307. */
+/**
+ * Production's behaviour: `/index.html` is normalised to `/` and `/app.html` to `/app` with a
+ * 307. `/` is the landing page; every other route is the app.
+ */
 const cloudflareLike = async (request: Request) => {
   const path = new URL(request.url).pathname
-  if (path === '/index.html') return redirectedTo('https://logolab.test/', '<!doctype html>shell')
+  if (path === '/index.html') return redirectedTo('https://logolab.test/', '<!doctype html>landing')
+  if (path === '/app.html') return redirectedTo('https://logolab.test/app', '<!doctype html>shell')
+  if (path === '/')
+    return new Response('<!doctype html>landing', { status: 200, headers: { 'Content-Type': 'text/html' } })
   return new Response('<!doctype html>shell', {
     status: 200,
     headers: { 'Content-Type': 'text/html' },
@@ -180,10 +186,10 @@ const cloudflareLike = async (request: Request) => {
 }
 
 test('the precached shell is stored without the redirect it followed', async () => {
-  const worker = loadWorker({ precache: ['/index.html'], fetch: cloudflareLike })
+  const worker = loadWorker({ precache: ['/index.html', '/app.html'], fetch: cloudflareLike })
   await worker.install()
 
-  const shell = await worker.cachesApi.match('/index.html', { cacheName: worker.precacheName })
+  const shell = await worker.cachesApi.match('/app.html', { cacheName: worker.precacheName })
   assert.ok(shell, 'the shell was not precached at all')
   assert.equal(shell.status, 200)
   assert.equal(
@@ -194,7 +200,7 @@ test('the precached shell is stored without the redirect it followed', async () 
 })
 
 test('a navigation is answered with a response it is legal to answer with', async () => {
-  const worker = loadWorker({ precache: ['/index.html'], fetch: cloudflareLike })
+  const worker = loadWorker({ precache: ['/index.html', '/app.html'], fetch: cloudflareLike })
   await worker.install()
 
   for (const route of ['/', '/vectorize', '/sheet']) {
@@ -211,7 +217,7 @@ test('a redirected shell cached by an older worker is not served, it is bypassed
   const worker = loadWorker({ precache: [], fetch: cloudflareLike })
   await worker.install()
   const precache = await worker.cachesApi.open(worker.precacheName)
-  await precache.put('/index.html', redirectedTo('https://logolab.test/', '<!doctype html>stale'))
+  await precache.put('/app.html', redirectedTo('https://logolab.test/app', '<!doctype html>stale'))
 
   const response = await worker.navigate('/vectorize')
   assert.ok(response)
@@ -243,11 +249,38 @@ test('an offline navigation with nothing cached still answers, rather than hangi
 test('opening a file directly is not answered with the shell', async () => {
   // /sitemap.xml typed into the address bar is a navigation too. Answered with
   // the shell, it showed the app instead of the file, to anyone who had visited.
-  const worker = loadWorker({ precache: ['/index.html'], fetch: cloudflareLike })
+  const worker = loadWorker({ precache: ['/index.html', '/app.html'], fetch: cloudflareLike })
   await worker.install()
 
   for (const file of ['/sitemap.xml', '/robots.txt', '/llms.txt']) {
     assert.equal(await worker.navigate(file), undefined, `${file} was answered by the worker`)
   }
   assert.ok(await worker.navigate('/vectorize'), 'a route must still get the shell')
+})
+
+test('`/` is the landing page, every other route the app shell', async () => {
+  let online = true
+  const worker = loadWorker({
+    precache: ['/index.html', '/app.html'],
+    fetch: async (request) => {
+      if (!online) throw new TypeError('offline')
+      return cloudflareLike(request)
+    },
+  })
+  await worker.install()
+
+  // Online: straight from the network, so a deploy of the landing page shows at once.
+  assert.equal(await (await worker.navigate('/'))!.text(), '<!doctype html>landing')
+  // An app route is answered from the precached shell, never with the landing page.
+  assert.equal(await (await worker.navigate('/vectorize'))!.text(), '<!doctype html>shell')
+
+  online = false
+  const offline = await worker.navigate('/')
+  assert.ok(offline)
+  assert.equal(offline.redirected, false)
+  assert.equal(
+    await offline.text(),
+    '<!doctype html>landing',
+    'offline, `/` should fall back to the cached landing page',
+  )
 })

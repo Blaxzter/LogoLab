@@ -66,7 +66,8 @@ test('the app shell and the lazy tabs are stored for offline use', () => {
   } as unknown as Bundle
 
   const files = bundlePrecache(bundle)
-  assert.ok(files.includes('/index.html'), 'the SPA shell is what a navigation is answered from')
+  assert.ok(files.includes('/app.html'), 'the SPA shell is what a navigation is answered from')
+  assert.ok(files.includes('/index.html'), 'the landing page at `/` is the offline fallback for `/`')
   assert.ok(files.includes('/assets/index-aaa.js'))
   assert.ok(files.includes('/assets/chunk-bbb.js'))
   assert.ok(
