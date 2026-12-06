@@ -1001,6 +1001,19 @@ head plus `noindex`, as `app.html`. Three things that are easy to undo:
 
 In dev, the landing page is at `/landing.html`; `/` is the app as before.
 
+**The comparison pages** (`/compare`, `/compare/<tool>`) are static too: `compare.html` is their
+template, the build fills it once per page from `src/lib/seo/comparePages.ts` and lists them in
+the sitemap, and `src/pwa/sw.js` answers them from the network (`SITE_PAGE`), never with the app
+shell. Two rules for the copy, both easy to break when a page is added:
+
+* **A claim about another tool is a fact its own site states** (price, upload, colour, formats),
+  linked in `sources`, read on the date in `CHECKED`. Re-check and bump the date when you touch
+  one; prices move.
+* **A quality number only where the benchmark measured that tool on the same images** (Potrace on
+  one-ink art, VTracer on colour), with the disclosure that the benchmark is ours. Vectorizer.AI,
+  Vector Magic and Illustrator are not in it, so their pages say nothing about how well they trace.
+  `test/compare-pages.test.ts` is the gate.
+
 ## Offline: the precache list is computed, not globbed
 
 The app is a PWA. The service worker is hand-written (`src/pwa/sw.js`) and its precache list is

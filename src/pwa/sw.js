@@ -29,6 +29,8 @@ const SHELL = '/app.html'
 
 /** The landing page. Network first, so a deploy shows at once; the cached copy is the fallback. */
 const LANDING = '/index.html'
+/** Paths that are pages of the site, not routes of the app (scripts/routePages.ts writes them). */
+const SITE_PAGE = /^\/(?:compare(?:\/[a-z0-9-]+)?\/?)?$/
 
 /**
  * Runtime-cache ceiling. Larger responses are served but not stored, so one huge
@@ -124,7 +126,10 @@ self.addEventListener('fetch', (event) => {
   // with the shell showed the app instead of the file, so it goes to the network,
   // uncached — the asset cache would keep serving yesterday's sitemap.
   if (request.mode === 'navigate' && /\.[a-z0-9]+$/i.test(url.pathname)) return
-  if (request.mode === 'navigate' && url.pathname === '/') {
+  // The site's own pages (the landing page, the comparison pages) are not the app: network
+  // first, the cached landing page when offline. Answered from the app shell, /compare
+  // would open the app's not-found screen.
+  if (request.mode === 'navigate' && SITE_PAGE.test(url.pathname)) {
     event.respondWith(
       (async () => {
         try {

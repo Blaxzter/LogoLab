@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f5f4ef" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#121317" />
+
+    <!-- The TEMPLATE of the comparison pages (/compare and /compare/<tool>). The build fills
+         the head and <main> from src/lib/seo/comparePages.ts, once per page (scripts/routePages.ts);
+         this file as it stands is never served. Same theme key as the app and the landing page. -->
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem('logolab-theme');
+          var dark =
+            mode === 'dark' ||
+            ((mode === 'system' || !mode) && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        } catch (e) {}
+      })();
+    </script>
+    <link rel="preload" href="/landing/fraunces.woff2" as="font" type="font/woff2" crossorigin />
+
+    <title>LogoLab compared</title>
+    <meta name="description" content="" />
+    <link rel="canonical" href="https://logolab.fabraham.dev/compare" />
+    <meta property="og:type" content="article" />
+    <meta property="og:url" content="https://logolab.fabraham.dev/compare" />
+    <meta property="og:site_name" content="LogoLab" />
+    <meta property="og:title" content="" />
+    <meta property="og:description" content="" />
+    <meta property="og:image" content="https://logolab.fabraham.dev/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="" />
+    <meta name="twitter:description" content="" />
+    <meta name="twitter:image" content="https://logolab.fabraham.dev/og.png" />
+    <script type="application/ld+json" id="ld">{}</script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="bar">
+      <div class="bar__in">
+        <a class="brand" href="/" aria-label="LogoLab home">
+          <svg viewBox="0 0 64 64" width="28" height="28" aria-hidden="true">
+            <rect x="2" y="2" width="60" height="60" rx="16" fill="#14161c" />
+            <circle cx="32" cy="32" r="15" fill="none" stroke="#fff" stroke-width="3.2" />
+            <circle cx="32" cy="32" r="6" fill="#6366f1" />
+          </svg>
+          <span>LogoLab</span>
+        </a>
+        <nav class="bar__nav" aria-label="Sections">
+          <a href="/#wall">Wall</a>
+          <a href="/#tools">Tools</a>
+          <a href="/compare">Compare</a>
+          <a href="/labs/bench">Benchmark</a>
+          <a href="https://github.com/Blaxzter/LogoLab" rel="noopener">GitHub</a>
+        </nav>
+        <a class="btn btn--ink btn--sm" href="/preview">Open the app</a>
+      </div>
+    </header>
+
+    <main id="main" class="cmpx"></main>
+
+    <footer class="foot">
+      <div class="foot__in">
+        <div class="foot__links">
+          <a href="/preview">Open the app</a>
+          <a href="https://github.com/Blaxzter/LogoLab">GitHub</a>
+          <a href="https://www.npmjs.com/package/logolab">npm</a>
+          <a href="/llms.txt">llms.txt</a>
+          <a href="/impressum">Impressum</a>
+          <a href="/datenschutz">Datenschutz</a>
+        </div>
+        <p class="foot__credit">
+          Vectorizer.AI, Vector Magic, Adobe Illustrator, Inkscape and the other names on these pages are trademarks
+          of their owners. None of them is affiliated with or endorses LogoLab. Prices and features are as their own
+          sites listed them on the date shown, with links; tell us on GitHub if one has changed.
+        </p>
+      </div>
+    </footer>
+
+    <script type="module" src="/src/landing/compare.ts"></script>
+  </body>
+</html>

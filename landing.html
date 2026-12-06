@@ -30,7 +30,7 @@
     <title>LogoLab: free PNG to SVG vectorizer and app icon generator</title>
     <meta
       name="description"
-      content="Turn a PNG or JPG logo into a clean, editable SVG in your browser, then export favicons and app icons. Free, open source, no upload, no account, no watermark."
+      content="Turn a PNG or JPG logo into a clean, editable SVG in your browser and export app icons. A free, open-source Vectorizer.AI alternative: no upload, no account, no watermark."
     />
     <link rel="canonical" href="https://logolab.fabraham.dev/" />
     <meta property="og:type" content="website" />
@@ -107,6 +107,14 @@
               },
               {
                 "@type": "Question",
+                "name": "Is there a free alternative to Vectorizer.AI?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. LogoLab traces PNG, JPG and WebP into SVG in your browser for free, with no upload and no account. Vectorizer.AI previews for free and needs a subscription to download. The comparison, with Vector Magic, Illustrator and Inkscape: https://logolab.fabraham.dev/compare"
+                }
+              },
+              {
+                "@type": "Question",
                 "name": "Can I use it from a coding agent?",
                 "acceptedAnswer": {
                   "@type": "Answer",
@@ -137,6 +145,7 @@
           <a href="#tools">Tools</a>
           <a href="#agents">Agents</a>
           <a href="/labs/bench">Benchmark</a>
+          <a href="/compare">Compare</a>
           <a href="https://github.com/Blaxzter/LogoLab" rel="noopener">GitHub</a>
         </nav>
         <a class="btn btn--ink btn--sm" href="/preview">Open the app</a>
@@ -306,11 +315,20 @@
               </p>
             </details>
             <details>
+              <summary>Is there a free alternative to Vectorizer.AI?</summary>
+              <p>
+                Yes, this is one. LogoLab traces PNG, JPG and WebP into SVG in your browser for free, with no upload
+                and no account. Vectorizer.AI previews for free and needs a subscription to download.
+                <a href="/compare/vectorizer-ai">How the two compare</a>.
+              </p>
+            </details>
+            <details>
               <summary>How does it compare to other vectorizers?</summary>
               <p>
                 It is scored against eight other vectorizers, from Potrace to AI models, in a
                 <a href="/labs/bench">public benchmark</a>. Every SVG and every number is published, including the
-                cases where another tool does better.
+                cases where another tool does better. What the others cost and where they run:
+                <a href="/compare">LogoLab compared</a>.
               </p>
             </details>
           </div>
@@ -377,6 +395,7 @@
           <a href="/preview">Open the app</a>
           <a href="https://github.com/Blaxzter/LogoLab">GitHub</a>
           <a href="https://www.npmjs.com/package/logolab">npm</a>
+          <a href="/compare">Compare vectorizers</a>
           <a href="/llms.txt">llms.txt</a>
           <a href="/impressum">Impressum</a>
           <a href="/datenschutz">Datenschutz</a>
@@ -399,7 +418,7 @@
           <div class="cmp" id="insp-cmp"></div>
           <label class="insp__zoom">
             <span>Zoom</span>
-            <input type="range" id="insp-zoom" min="1" max="10" step="0.1" value="1" />
+            <input type="range" id="insp-zoom" min="0" max="5.33" step="0.01" value="0" />
             <output id="insp-zoom-out">1×</output>
           </label>
           <label class="insp__nodes"><input type="checkbox" id="insp-nodes" checked /> Nodes</label>

@@ -17,6 +17,7 @@
 
 import { execFileSync } from 'node:child_process'
 import type { Plugin } from 'vite'
+import { COMPARE_PAGES, compareFile, renderComparePage } from '../src/lib/seo/comparePages.ts'
 import { ORIGIN, ROUTE_PAGES, type RoutePage } from '../src/lib/seo/routeCopy.ts'
 
 export { ORIGIN, ROUTE_PAGES, type RoutePage } from '../src/lib/seo/routeCopy.ts'
@@ -81,9 +82,9 @@ export function renderRoutePage(shell: string, page: RoutePage, pages: RoutePage
  * the build date — Google ignores a lastmod that moves on every deploy. Null
  * (no lastmod) when git can't say, e.g. a shallow clone that doesn't reach it.
  */
-export function pagesLastModified(): string | null {
+export function pagesLastModified(file = 'scripts/routePages.ts'): string | null {
   try {
-    const day = execFileSync('git', ['log', '-1', '--format=%cs', '--', 'scripts/routePages.ts'], {
+    const day = execFileSync('git', ['log', '-1', '--format=%cs', '--', file], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
     }).trim()
@@ -93,9 +94,18 @@ export function pagesLastModified(): string | null {
   }
 }
 
-export function sitemapXml(pages: RoutePage[] = ROUTE_PAGES, lastmod: string | null = null): string {
-  const mod = lastmod ? `\n    <lastmod>${lastmod}</lastmod>` : ''
-  const urls = pages.map((p) => `  <url>\n    <loc>${urlFor(p)}</loc>${mod}\n  </url>`).join('\n')
+/**
+ * `extra` are pages that are not app routes (the comparison pages), each with the lastmod of
+ * the file its copy lives in.
+ */
+export function sitemapXml(
+  pages: RoutePage[] = ROUTE_PAGES,
+  lastmod: string | null = null,
+  extra: { path: string; lastmod: string | null }[] = [],
+): string {
+  const entry = (path: string, mod: string | null) =>
+    `  <url>\n    <loc>${ORIGIN + path}</loc>${mod ? `\n    <lastmod>${mod}</lastmod>` : ''}\n  </url>`
+  const urls = [...pages.map((p) => entry(p.path, lastmod)), ...extra.map((e) => entry(e.path, e.lastmod))].join('\n')
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`
 }
 
@@ -157,7 +167,29 @@ export function routePages(): Plugin {
       }
       shell.source = landing.source
       delete bundle['landing.html']
-      this.emitFile({ type: 'asset', fileName: 'sitemap.xml', source: sitemapXml(ROUTE_PAGES, pagesLastModified()) })
+
+      // The comparison pages: compare.html is their template, never served as it stands.
+      const compare = bundle['compare.html']
+      if (compare?.type !== 'asset') return this.error('route pages: no compare.html in the bundle')
+      const template = String(compare.source)
+      for (const page of COMPARE_PAGES) {
+        const source = renderComparePage(template, page)
+        // The hub's file IS the template's name: rewrite it in place. Deleting it and emitting
+        // a file of the same name loses the file.
+        if (compareFile(page) === 'compare.html') compare.source = source
+        else this.emitFile({ type: 'asset', fileName: compareFile(page), source })
+      }
+
+      const compareMod = pagesLastModified('src/lib/seo/comparePages.ts')
+      this.emitFile({
+        type: 'asset',
+        fileName: 'sitemap.xml',
+        source: sitemapXml(
+          ROUTE_PAGES,
+          pagesLastModified(),
+          COMPARE_PAGES.map((p) => ({ path: p.path, lastmod: compareMod })),
+        ),
+      })
     },
   }
 }

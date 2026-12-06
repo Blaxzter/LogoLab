@@ -39,6 +39,12 @@ interface WallData {
 const $ = <T extends Element = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches
 const WIRE = '#5b5bd6'
+/**
+ * Deep enough to put one source pixel of a 512 px PNG across ~40 screen px, where the PNG's
+ * staircase and the SVG's curve can be told apart. The SVG stays sharp at any depth: it is
+ * laid out at the zoomed size, never scaled as a bitmap.
+ */
+const MAX_INSPECT_ZOOM = 40
 
 const svgFile = (t: Tile) => `/wall/t/${t.id}.svg`
 const pngFile = (t: Tile) => `/wall/t/${t.id}.webp`
@@ -108,6 +114,8 @@ function stage(wallData: WallData) {
   let start = 0
   let p = 0
   let active = false
+  /** Far enough forward to be the thing on screen: tiles click, drag and zoom from here. */
+  let live = false
   let pad = 64
 
   const shown = () => [...(grid.children as HTMLCollectionOf<HTMLElement>)].filter((t) => !t.hidden).length
@@ -152,7 +160,8 @@ function stage(wallData: WallData) {
       pin.classList.toggle('is-active', active)
       chip.classList.toggle('is-on', active)
     }
-    pin.classList.toggle('is-past', p > 0.45)
+    live = p > 0.45
+    pin.classList.toggle('is-past', live)
   }
   let queued = false
   const schedule = () => {
@@ -176,6 +185,8 @@ function stage(wallData: WallData) {
     const img = document.createElement('img')
     img.alt = ''
     img.decoding = 'async'
+    // The tile is dragged to pan; the browser must not start dragging the image file.
+    img.draggable = false
     img.loading = 'lazy'
     img.src = svgFile(tile)
     img.addEventListener('load', () => b.classList.add('is-in'), { once: true })
@@ -249,7 +260,7 @@ function stage(wallData: WallData) {
   view.addEventListener(
     'wheel',
     (e) => {
-      if (!active || (!e.ctrlKey && !e.metaKey)) return
+      if (!live || (!e.ctrlKey && !e.metaKey)) return
       e.preventDefault()
       const box = view.getBoundingClientRect()
       zoomTo(z * Math.exp(-e.deltaY * 0.002), e.clientX - box.left, e.clientY - box.top)
@@ -261,8 +272,10 @@ function stage(wallData: WallData) {
   // scroll and pans across only.
   let dragged = false
   view.addEventListener('pointerdown', (e) => {
-    if (!active || e.button !== 0) return
+    if (!live || e.button !== 0) return
     if (e.pointerType !== 'mouse' && z <= 1.001) return
+    // No text selection, no native drag: the press is the pan's.
+    if (e.pointerType === 'mouse') e.preventDefault()
     const x0 = e.clientX
     const y0 = e.clientY
     const sx0 = sx
@@ -280,7 +293,9 @@ function stage(wallData: WallData) {
       sx = sx0 - dx
       if (e.pointerType === 'mouse') {
         const my = maxSy()
-        scrollToY(top0 - (my > 0 ? (dy * R) / my : dy))
+        // A drag moves through the wall, never past either end of it into the page.
+        const lo = Math.min(top0, wallTop())
+        scrollToY(Math.min(wallTop() + R, Math.max(lo, top0 - (my > 0 ? (dy * R) / my : dy))))
       }
       frame()
     }
@@ -299,7 +314,7 @@ function stage(wallData: WallData) {
       dragged = false
       return
     }
-    if (!active) return
+    if (!live) return
     const tile = (e.target as HTMLElement).closest<HTMLElement>('.tile')
     if (tile) void open(wallData.tiles[Number(tile.dataset.i)])
   })
@@ -376,7 +391,7 @@ class Compare {
   }
 
   setZoom(z: number, at?: [number, number]) {
-    const next = Math.min(12, Math.max(1, z))
+    const next = Math.min(MAX_INSPECT_ZOOM, Math.max(1, z))
     if (at) {
       // Keep the point under `at` (fractions of the box) where it is.
       const s = this.el.clientWidth
@@ -453,8 +468,12 @@ class Compare {
 
   /** Drag the picture to pan; a drag that barely moves is a click that moves the split. */
   private bindPan() {
+    this.px.draggable = false
+    this.vec.draggable = false
     this.el.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return
+      // The press is the pan's: no native image drag, no text selection.
+      if (e.pointerType === 'mouse') e.preventDefault()
       const box = this.el.getBoundingClientRect()
       const start = [e.clientX, e.clientY]
       const f0 = [...this.focus]
@@ -489,10 +508,12 @@ class Compare {
     this.el.addEventListener(
       'wheel',
       (e) => {
-        if (!e.ctrlKey && !e.metaKey) return
+        // The page behind is locked while the inspector is open, so a plain wheel has
+        // nothing else to do: it zooms, like a map. (A pinch arrives as ctrl + wheel.)
         e.preventDefault()
         const box = this.el.getBoundingClientRect()
-        this.setZoom(this.zoom * Math.exp(-e.deltaY * 0.0025), [
+        const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY
+        this.setZoom(this.zoom * Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0025)), [
           (e.clientX - box.left) / box.width,
           (e.clientY - box.top) / box.height,
         ])
@@ -513,12 +534,14 @@ function inspector(wall: WallData) {
   const dl = $<HTMLAnchorElement>('#insp-dl')
   const urls: string[] = []
 
+  // The slider is logarithmic: every step doubles alike, from 1× to the last pixel.
+  zoom.max = String(Math.log2(MAX_INSPECT_ZOOM))
   const showZoom = (z: number) => {
-    zoom.value = String(z)
+    zoom.value = String(Math.log2(z))
     zoomOut.value = `${z.toFixed(1).replace(/\.0$/, '')}×`
   }
   cmp.onZoom = showZoom
-  zoom.addEventListener('input', () => cmp.setZoom(Number(zoom.value)))
+  zoom.addEventListener('input', () => cmp.setZoom(2 ** Number(zoom.value)))
   nodes.addEventListener('change', () => cmp.showWire(nodes.checked))
   $('#insp-close').addEventListener('click', () => dialog.close())
   dialog.addEventListener('click', (e) => {
@@ -589,6 +612,11 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('.copy')) {
     }, 1600)
   })
 }
+
+// Everything here that is dragged pans or splits; none of it is a file to drag out.
+document.addEventListener('dragstart', (e) => {
+  if ((e.target as Element | null)?.closest?.('.cmp, .wall__view, .stk')) e.preventDefault()
+})
 
 data.then(
   (w) => {

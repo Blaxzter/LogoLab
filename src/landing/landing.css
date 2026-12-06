@@ -67,12 +67,18 @@
 html {
   overflow-x: clip;
   scroll-behavior: smooth;
+  /* The scrollbar's room stays when the inspector hides it, so nothing shifts. */
+  scrollbar-gutter: stable;
   -webkit-text-size-adjust: 100%;
 }
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
   }
+}
+/* The inspector is modal: the page behind it holds still. */
+html:has(dialog[open]) {
+  overflow: hidden;
 }
 body {
   margin: 0;
@@ -284,9 +290,10 @@ p {
   position: absolute;
   inset: 0;
   overflow: hidden;
-  filter: blur(calc((1 - var(--p)) * 3px));
+  filter: blur(calc(max(0, 1 - var(--p) * 1.6) * 3px));
+  user-select: none;
 }
-.stage__pin.is-active .wall__view {
+.stage__pin.is-past .wall__view {
   filter: none;
   cursor: grab;
 }
@@ -801,6 +808,9 @@ p {
   position: absolute;
   display: block;
   max-width: none;
+  -webkit-user-drag: none;
+  user-select: none;
+  pointer-events: none;
 }
 .cmp__px > img {
   image-rendering: pixelated;
@@ -915,11 +925,13 @@ p {
   margin: 0;
   background: #fff;
   box-shadow: 0 0 0 1px var(--line);
-  cursor: pointer;
+  cursor: inherit;
   position: relative;
 }
 .tile img {
   display: block;
+  -webkit-user-drag: none;
+  pointer-events: none;
   width: 100%;
   height: 100%;
   /* Breathing room: every trace is drawn edge to edge on its own white paper. */
@@ -931,7 +943,7 @@ p {
 .tile.is-in img {
   opacity: 1;
 }
-.tile:hover {
+.stage__pin.is-past .tile:hover {
   z-index: 1;
   outline: 2px solid var(--accent);
   outline-offset: -1px;
@@ -1309,4 +1321,199 @@ p {
 }
 .insp__nodes input {
   accent-color: var(--accent);
+}
+
+/* ------------------------------------------------------------- compare pages */
+/* /compare and /compare/<tool>: a document, set for reading (src/lib/seo/comparePages.ts). */
+.cmpx {
+  padding: clamp(36px, 6vw, 72px) max(20px, env(safe-area-inset-right, 0px)) clamp(56px, 8vw, 96px) var(--gutter);
+}
+.cmpx__in {
+  max-width: 58rem;
+  margin: 0 auto;
+  display: grid;
+  gap: clamp(40px, 5vw, 56px);
+}
+.crumbs {
+  font: 12px/1.4 var(--mono);
+  color: var(--muted);
+}
+.crumbs a {
+  color: inherit;
+}
+.cmpx__head {
+  display: grid;
+  gap: 0;
+}
+.cmpx__head h1 {
+  margin-top: 14px;
+  font-size: clamp(2.3rem, 5vw, 3.6rem);
+  font-variation-settings: 'opsz' 144;
+  font-weight: 350;
+}
+.cmpx__date {
+  margin-top: 18px;
+  font: 12px/1.5 var(--mono);
+  color: var(--muted);
+}
+.cmpx__sec {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.cmpx__sec h2 {
+  font-size: clamp(1.6rem, 2.6vw, 2.1rem);
+  margin-bottom: 4px;
+}
+.cmpx__sec h3 {
+  font-size: 1.25rem;
+  margin-top: 10px;
+}
+.cmpx__sec p,
+.cmpx__sec li {
+  color: var(--ink-2);
+  line-height: 1.65;
+  max-width: 65ch;
+}
+.cmpx__sec ul,
+.cmpx__sec ol {
+  margin: 0;
+  padding-left: 1.2em;
+  display: grid;
+  gap: 6px;
+}
+.cmpx__sec strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.cmpx__sec .faq {
+  margin-top: 0;
+}
+/* The comparison table scrolls inside its own box on a phone; the page never does. */
+.tbl {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+}
+.tbl table {
+  width: 100%;
+  min-width: 640px;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.tbl th,
+.tbl td {
+  padding: 10px 12px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-2);
+}
+.tbl thead th {
+  font: 600 11px/1.3 var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  background: var(--paper-2);
+}
+.tbl tbody th {
+  color: var(--ink);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.tbl tr:last-child > * {
+  border-bottom: 0;
+}
+.tbl tr.is-us > * {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.tbl .num {
+  font-family: var(--mono);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.tbl caption {
+  caption-side: bottom;
+  padding: 10px 12px;
+  text-align: left;
+  font: 12px/1.5 var(--mono);
+  color: var(--muted);
+  border-top: 1px solid var(--line);
+}
+.cmpx__sources ol {
+  font-size: 13px;
+}
+.cmpx__sources a {
+  word-break: break-word;
+}
+.cmpx__more {
+  border-top: 1px solid var(--line);
+  padding-top: 28px;
+  display: grid;
+  gap: 12px;
+}
+.cmpx__more h2 {
+  font-size: 1.3rem;
+}
+.cmpx__more ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cmpx__more a {
+  display: inline-block;
+  padding: 8px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 14px;
+}
+.cmpx__more a:hover {
+  border-color: var(--accent);
+}
+/* A two-tool table reads as cards on a phone: each question, then both answers, labelled. */
+@media (max-width: 640px) {
+  .tbl--vs table {
+    min-width: 0;
+  }
+  .tbl--vs thead {
+    display: none;
+  }
+  .tbl--vs tr,
+  .tbl--vs th,
+  .tbl--vs td {
+    display: block;
+  }
+  .tbl--vs tr {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .tbl--vs tr:last-child {
+    border-bottom: 0;
+  }
+  .tbl--vs th,
+  .tbl--vs td {
+    padding: 0;
+    border: 0;
+  }
+  .tbl--vs tbody th {
+    margin-bottom: 6px;
+  }
+  .tbl--vs td + td {
+    margin-top: 8px;
+  }
+  .tbl--vs td::before {
+    content: attr(data-label);
+    display: block;
+    font: 600 10.5px/1.4 var(--mono);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
 }

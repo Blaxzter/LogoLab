@@ -2,6 +2,8 @@
 
 > Free, open-source (MIT) online vectorizer: converts PNG, JPG and WebP logos and icons into clean, editable SVG entirely in the browser. No upload, no account, no watermark, no usage limit. Also removes backgrounds, previews a logo in real contexts and exports favicon / PWA / Android icon sets.
 
+A free alternative to paid vectorizers such as Vectorizer.AI and Vector Magic, which trace and preview for free but charge to download the result.
+
 Web app: https://logolab.fabraham.dev/
 
 ## What it does
@@ -21,7 +23,11 @@ Web app: https://logolab.fabraham.dev/
 - [Split icon sheet](https://logolab.fabraham.dev/sheet): one sheet of icons into separate traced SVGs
 - [Favicon & PWA icons](https://logolab.fabraham.dev/export): favicon.ico, apple-touch-icon, maskable and Android icons
 - [Logo preview](https://logolab.fabraham.dev/preview): the logo on devices, sites, tabs and app stores
-- [Vectorizer benchmark](https://logolab.fabraham.dev/labs/bench): LogoLab, VTracer, Potrace and StarVector on 100 held-out SVG-Bench emoji, scored against the authored SVG (colour error, edge error, nodes, kinks) next to DINO, LPIPS and SSIM; why pixel scores can't judge an SVG, with the cases where each tool loses
+- [Vectorizer benchmark](https://logolab.fabraham.dev/labs/bench): LogoLab, VTracer, Potrace, AutoTrace, ImageTracer, Trazor, inkvec, StarVector and OmniSVG on 657 logos, emoji and icons, scored against the authored SVG (colour error, edge error, nodes, kinks) next to DINO, LPIPS and SSIM; why pixel scores can't judge an SVG, with the cases where each tool loses
+- [Vectorizers compared](https://logolab.fabraham.dev/compare): price, upload, colour and output of LogoLab, Vectorizer.AI, Vector Magic, Illustrator Image Trace, Inkscape, SVGcode, VTracer, vectorizer.io and Recraft, from each tool's own site
+- [Free Vectorizer.AI alternative](https://logolab.fabraham.dev/compare/vectorizer-ai): LogoLab next to Vectorizer.AI (and Vector Magic)
+- [Inkscape Trace Bitmap vs LogoLab](https://logolab.fabraham.dev/compare/inkscape-trace-bitmap): with benchmark numbers for Potrace on one-ink art
+- [Free alternative to Illustrator Image Trace](https://logolab.fabraham.dev/compare/illustrator-image-trace): LogoLab next to Image Trace and Adobe Express
 
 ## Privacy
 

@@ -163,7 +163,7 @@ export const ROUTE_PAGES: RoutePage[] = [
     subpaths: ['results', 'compare', 'cases', 'data', 'run'],
     title: 'Why pixel scores can’t judge an SVG: a vectorizer benchmark | LogoLab',
     description:
-      'LogoLab, VTracer, Potrace, AutoTrace, ImageTracer, StarVector and OmniSVG on 100 held-out SVG-Bench emoji, scored against the authored SVG, with the cases where DINO, LPIPS and SSIM get it wrong.',
+      'LogoLab, VTracer, Potrace, Trazor, StarVector and others on 657 logos, emoji and icons, scored against the authored SVG, with the cases where DINO, LPIPS and SSIM get it wrong.',
     h1: 'Pixel scores can’t see the SVG',
     intro:
       'The published image-to-SVG benchmarks render each SVG back to pixels and compare pictures. On flat icons that comparison saturates, so traces with three times the nodes and visibly kinked curves get the same score. This benchmark also scores the drawing, against the vector art that produced the image.',

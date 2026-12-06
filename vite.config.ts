@@ -73,14 +73,15 @@ export default defineConfig(({ command }) => ({
   build: {
     target: 'es2022',
     rollupOptions: {
-      // Two entries: the app (index.html, which the build turns into app.html and one page per
-      // route) and the landing page (landing.html, served as the built index.html at `/`; see
-      // scripts/routePages.ts). The vectorizer's harnesses used to be standalone HTML pages here;
+      // Three entries: the app (index.html, which the build turns into app.html and one page per
+      // route), the landing page (landing.html, served as the built index.html at `/`) and the
+      // template of the comparison pages (compare.html, filled once per page); see
+      // scripts/routePages.ts. The vectorizer's harnesses used to be standalone HTML pages here;
       // they are now lazily-loaded React routes under /labs (LAB_VIEWS in
       // src/components/shell/navItems.tsx, wired up in App.tsx). React.lazy keeps them out of the
       // main bundle just as separate entries did — the corpora, the scoring modules and the
       // fixtures they import all land in their own chunks.
-      input: { index: page('index.html'), landing: page('landing.html') },
+      input: { index: page('index.html'), landing: page('landing.html'), compare: page('compare.html') },
     },
   },
   // Transformers.js is loaded lazily (dynamic import in src/lib/cleanup/aiRemove.ts) and

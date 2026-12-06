@@ -284,3 +284,23 @@ test('`/` is the landing page, every other route the app shell', async () => {
     'offline, `/` should fall back to the cached landing page',
   )
 })
+
+test('a comparison page is a page of the site, not an app route', async () => {
+  // /compare and /compare/<tool> are static pages the build writes (scripts/routePages.ts).
+  // Answered from the app shell, they would open the app's not-found screen.
+  const worker = loadWorker({
+    precache: ['/index.html', '/app.html'],
+    fetch: async (request) => {
+      const path = new URL(request.url).pathname
+      if (path.startsWith('/compare'))
+        return new Response(`<!doctype html>page ${path}`, { status: 200, headers: { 'Content-Type': 'text/html' } })
+      return cloudflareLike(request)
+    },
+  })
+  await worker.install()
+  for (const path of ['/compare', '/compare/vectorizer-ai', '/compare/inkscape-trace-bitmap']) {
+    assert.equal(await (await worker.navigate(path))!.text(), `<!doctype html>page ${path}`)
+  }
+  // Not a prefix match: an app route that merely starts with the word stays the app's.
+  assert.equal(await (await worker.navigate('/comparex'))!.text(), '<!doctype html>shell')
+})
