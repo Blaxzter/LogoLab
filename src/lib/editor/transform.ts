@@ -111,6 +111,7 @@ export function transformItem(item: DocItem, m: Affine): DocItem {
   if (item.kind === 'path') {
     const next: PathItem = { ...item, subPaths: transformSubPaths(item.subPaths, m) }
     if (item.gradient) next.gradient = transformGradient(item.gradient, m)
+    if (item.overlays) next.overlays = item.overlays.map((g) => transformGradient(g, m))
     if (item.stroke) next.stroke = transformStroke(item.stroke, m)
     // Drop the planar link: keeping `loops` would let the next rematerialize
     // from the shared-edge graph silently undo the move.

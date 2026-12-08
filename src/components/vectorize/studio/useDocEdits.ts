@@ -54,7 +54,7 @@ export function useDocEdits({
         items: edited.items.map((it) => {
           if (it.kind !== 'path') return it
           const b = base.get(it.id)
-          return b ? { ...it, fill: b.fill, gradient: b.gradient } : it
+          return b ? { ...it, fill: b.fill, gradient: b.gradient, overlays: b.overlays } : it
         }),
       }
     },
@@ -134,8 +134,8 @@ export function useDocEdits({
           if (isStrokeOnly(it)) {
             return { ...it, stroke: { ...it.stroke!, color: fill } }
           }
-          // Picking a solid swatch color drops any fitted gradient.
-          return { ...it, fill, gradient: undefined }
+          // Picking a solid swatch color drops any fitted gradient, and the layers over it.
+          return { ...it, fill, gradient: undefined, overlays: undefined }
         }),
       }
       if (commit) commitDoc(next)

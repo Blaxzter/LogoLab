@@ -64,7 +64,7 @@ const count = (doc: EditableDoc): { paths: number; nodes: number; grads: number;
   for (const it of items) {
     for (const sp of it.subPaths) nodes += sp.nodes.length
     if (it.gradient) grads++
-    if (it.id.includes('-glow-')) glows++
+    glows += it.overlays?.length ?? 0
   }
   return { paths: items.length, nodes, grads, glows }
 }
