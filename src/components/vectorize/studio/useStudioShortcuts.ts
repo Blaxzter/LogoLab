@@ -1,15 +1,11 @@
 // Window-level keyboard shortcuts: undo/redo, tools, Escape, Delete, arrow nudges.
 
-import { useEffect, type RefObject } from 'react'
+import { useEffect } from 'react'
 import { deleteNodes, moveNodes } from '../../../lib/path/geometry'
+import { deleteSelection, type ShapeSelection } from '../../../lib/path/shapeSelection'
 import { regionProvenance } from '../../../lib/path/topology'
-import {
-  deleteRegionNodes,
-  removeRegionAndHeal,
-  removeRegionSection,
-  translateRegionNodes,
-} from '../../../lib/path/topologyEdit'
-import type { DocItem, EditableDoc, NodeRef, Vec } from '../../../lib/path/types'
+import { deleteRegionNodes, removeRegionSection, translateRegionNodes } from '../../../lib/path/topologyEdit'
+import type { DocItem, EditableDoc, NodeRef } from '../../../lib/path/types'
 import type { VectorizeOptions } from '../../../types'
 import type { Tool } from './types'
 
@@ -28,10 +24,10 @@ function withItem(doc: EditableDoc, item: DocItem): EditableDoc {
 export function useStudioShortcuts({
   active,
   doc,
+  selection,
   selectedPathId,
   selectedNodes,
   setSelectedNodes,
-  seedRef,
   undo,
   redo,
   commitDoc,
@@ -44,10 +40,11 @@ export function useStudioShortcuts({
 }: {
   active: boolean
   doc: EditableDoc | null
+  selection: ShapeSelection
+  /** The one path selected, when only one is: node editing works on it. */
   selectedPathId: string | null
   selectedNodes: ReadonlySet<string>
   setSelectedNodes: (keys: ReadonlySet<string>) => void
-  seedRef: RefObject<{ id: string; pt: Vec } | null>
   undo: () => void
   redo: () => void
   commitDoc: (d: EditableDoc) => void
@@ -65,9 +62,7 @@ export function useStudioShortcuts({
 }) {
   // Window-level, so a studio that is mounted but not in charge must stand down,
   // or two studios would both undo on one Ctrl+Z.
-  // biome-ignore lint/correctness/useExhaustiveDependencies(seedRef.current.pt): a ref, read when the code runs
   // biome-ignore lint/correctness/useExhaustiveDependencies(setSelectedNodes): a state setter, stable
-  // biome-ignore lint/correctness/useExhaustiveDependencies(seedRef.current?.id): a ref, read when the code runs
   // biome-ignore lint/correctness/useExhaustiveDependencies(setTool): a state setter, stable
   useEffect(() => {
     if (!active) return
@@ -113,15 +108,23 @@ export function useStudioShortcuts({
       if (k === 'Escape') {
         // A drag-cancel Escape is consumed by the canvas before reaching here.
         if (selectedNodes.size > 0) setSelectedNodes(new Set())
-        else if (selectedPathId) handleSelectPath(null)
+        else if (selection.size > 0) handleSelectPath(null)
         return
       }
       if (!doc || busy) return
       if (k === 'Delete' || k === 'Backspace') {
-        if (!selectedPathId) return
-        const item = doc.items.find((it) => it.id === selectedPathId)
-        if (!item) return
+        if (selection.size === 0) return
+        const item = selectedPathId ? doc.items.find((it) => it.id === selectedPathId) : undefined
         e.preventDefault()
+        // No nodes picked: delete what is selected — whole paths, and picked shapes
+        // dissolved and healed into their neighbours (shapeSelection.ts).
+        if (!item || item.kind !== 'path' || selectedNodes.size === 0) {
+          const next = deleteSelection(doc, selection)
+          if (next !== doc) commitDoc(next)
+          setSelectedNodes(new Set())
+          handleSelectPath(null)
+          return
+        }
         // Commit a "remove & heal" result and clear selection; drop the path
         // selection too when the whole item went away. Returns whether it
         // actually changed the doc (false ⇒ caller falls back).
@@ -132,50 +135,34 @@ export function useStudioShortcuts({
           if (!next.items.some((it) => it.id === item.id)) handleSelectPath(null)
           return true
         }
-        if (item.kind === 'path' && selectedNodes.size > 0) {
-          const refs = [...selectedNodes].map(parseNodeKey)
-          // Planar region: delete the underlying shared-edge nodes so the
-          // neighbour region loses them too (junctions are kept).
-          if (item.loops) {
-            const prov = regionProvenance(doc, item)
-            if (prov) {
-              const next = deleteRegionNodes(doc, prov, refs)
-              if (next !== doc) {
-                commitDoc(next)
-                setSelectedNodes(new Set())
-                return
-              }
-              // Nothing thinnable (the selection is a blob's junctions, which can't
-              // be deleted without unwelding the graph): dissolve that blob and heal
-              // it instead. The selected nodes' subpath index is the loop.
-              const sub = refs[0]?.sub ?? 0
-              if (applyHeal(removeRegionSection(doc, item.id, sub))) return
-              // Still nothing actionable — leave the doc untouched.
+        const refs = [...selectedNodes].map(parseNodeKey)
+        // Planar region: delete the underlying shared-edge nodes so the
+        // neighbour region loses them too (junctions are kept).
+        if (item.loops) {
+          const prov = regionProvenance(doc, item)
+          if (prov) {
+            const next = deleteRegionNodes(doc, prov, refs)
+            if (next !== doc) {
+              commitDoc(next)
               setSelectedNodes(new Set())
               return
             }
-          }
-          const next = deleteNodes(item, refs)
-          if (next) {
-            commitDoc(withItem(doc, next))
+            // Nothing thinnable (the selection is a blob's junctions, which can't
+            // be deleted without unwelding the graph): dissolve that blob and heal
+            // it instead. The selected nodes' subpath index is the loop.
+            const sub = refs[0]?.sub ?? 0
+            if (applyHeal(removeRegionSection(doc, item.id, sub))) return
+            // Still nothing actionable — leave the doc untouched.
             setSelectedNodes(new Set())
-          } else {
-            // Nothing drawable left — the whole path goes.
-            commitDoc({
-              ...doc,
-              items: doc.items.filter((it) => it.id !== item.id),
-            })
-            setSelectedNodes(new Set())
-            handleSelectPath(null)
+            return
           }
+        }
+        const next = deleteNodes(item, refs)
+        if (next) {
+          commitDoc(withItem(doc, next))
+          setSelectedNodes(new Set())
         } else {
-          // Planar region, no nodes selected: dissolve the one section the user
-          // clicked and heal the gap into its neighbour, instead of deleting every
-          // blob of that colour. Needs the seed from the selecting click; falls back
-          // to deleting the whole item when the region is non-planar or the seed is
-          // stale.
-          const seed = seedRef.current?.id === item.id ? seedRef.current.pt : null
-          if (item.kind === 'path' && item.loops && seed && applyHeal(removeRegionAndHeal(doc, item.id, seed))) return
+          // Nothing drawable left — the whole path goes.
           commitDoc({
             ...doc,
             items: doc.items.filter((it) => it.id !== item.id),
@@ -214,6 +201,7 @@ export function useStudioShortcuts({
   }, [
     active,
     doc,
+    selection,
     selectedPathId,
     selectedNodes,
     undo,

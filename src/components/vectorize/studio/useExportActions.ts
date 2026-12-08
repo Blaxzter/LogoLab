@@ -3,8 +3,8 @@
 import { useEffect, useState } from 'react'
 import { downloadVector } from '../../../lib/export/download'
 import type { VectorFormat } from '../../../lib/export/vectorFormats'
-import { docWithOnly } from '../../../lib/path/docTree'
 import { serializeTrace } from '../../../lib/path/model'
+import { docWithSelection, type ShapeSelection } from '../../../lib/path/shapeSelection'
 import type { EditableDoc } from '../../../lib/path/types'
 
 export function useExportActions({
@@ -14,13 +14,13 @@ export function useExportActions({
   apply,
   setError,
   setFailure,
-  onlyId,
+  only,
   separateShapes,
 }: {
   svgText: string | null
   derivedDoc: EditableDoc | null
-  /** Export only this path (the menu's "Selected path only"), or everything when null. */
-  onlyId: string | null
+  /** Export only these paths and shapes (the menu's "Selected shapes only"), or everything when null. */
+  only: ShapeSelection | null
   separateShapes: boolean
   fileName: string | null
   /** Where a host's Apply sends the SVG; absent when the trace is published as it changes. */
@@ -36,10 +36,10 @@ export function useExportActions({
     setApplied(false)
   }, [svgText])
 
-  /** What Download and Copy write: the whole trace, or the selected path alone. */
+  /** What Download and Copy write: the whole trace, or the selection alone. */
   const exported = (): { doc: EditableDoc; svg: string } | null => {
     if (!svgText || !derivedDoc) return null
-    const part = onlyId ? docWithOnly(derivedDoc, new Set([onlyId])) : null
+    const part = only ? docWithSelection(derivedDoc, only) : null
     return part ? { doc: part, svg: serializeTrace(part, { separateShapes }) } : { doc: derivedDoc, svg: svgText }
   }
 

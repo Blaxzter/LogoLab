@@ -161,14 +161,15 @@ export function VectorizeStudio({
   } = history
 
   const {
+    selection,
     selectedPathId,
     selectedNodes,
     setSelectedNodes,
-    selectedPathRef,
-    seedRef,
     handleSelectPath,
+    handlePickItem,
+    handlePickShape,
+    forgetPath,
     handleSelectNodes,
-    handleRegionSeed,
   } = useSelection()
   // Manual edits win over the auto-run: while dirty, parameter changes only
   // arm the "re-trace discards edits" notice instead of re-tracing.
@@ -262,8 +263,7 @@ export function VectorizeStudio({
     docRef,
     skipRetraceRef,
     setOpts,
-    selectedPathRef,
-    handleSelectPath,
+    forgetPath,
   })
 
   /* ------------------------------------------------------------ effects */
@@ -412,10 +412,10 @@ export function VectorizeStudio({
     apply: onApplyProp,
     setError,
     setFailure,
-    onlyId: exportPrefs.selectionOnly ? selectedPathId : null,
+    only: exportPrefs.selectionOnly && selection.size > 0 ? selection : null,
     separateShapes: exportPrefs.separateShapes,
   })
-  const exportToggles = vectorExportToggles(exportPrefs, setExportPref, selectedPathId !== null)
+  const exportToggles = vectorExportToggles(exportPrefs, setExportPref, selection.size > 0, { selectionNoun: 'shapes' })
 
   // No host sink: the trace IS the working logo. (The icon sheet passes its own,
   // since replacing the logo would destroy the sheet.)
@@ -523,10 +523,10 @@ export function VectorizeStudio({
   useStudioShortcuts({
     active,
     doc,
+    selection,
     selectedPathId,
     selectedNodes,
     setSelectedNodes,
-    seedRef,
     undo,
     redo,
     commitDoc,
@@ -546,6 +546,7 @@ export function VectorizeStudio({
     pz,
     tool,
     editable: !busy,
+    selection,
     selectedPathId,
     selectedNodes,
     markers,
@@ -554,7 +555,7 @@ export function VectorizeStudio({
     highlight,
     onSelectPath: handleSelectPath,
     onSelectNodes: handleSelectNodes,
-    onRegionSeed: handleRegionSeed,
+    onPickShape: handlePickShape,
     onDocChange: handleCanvasChange,
     onDocCommit: handleCanvasCommit,
     onAddMarker: addMarker,
@@ -650,8 +651,9 @@ export function VectorizeStudio({
   // One prop bag feeds the right rail, the slide-over and the bottom sheet.
   const pathsProps = derivedDoc && {
     doc: derivedDoc,
-    selectedPathId,
-    onSelectPath: handleSelectPath,
+    selection,
+    onPickItem: handlePickItem,
+    onClearSelection: () => handleSelectPath(null),
     onRecolor: handleRecolor,
     onToggleVisible: handleToggleVisible,
     onDelete: handleDeleteItem,

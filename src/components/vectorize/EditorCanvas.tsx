@@ -10,15 +10,17 @@
 // is already baked into that rect). All gestures compute from a pointerdown
 // snapshot with cumulative deltas, so previews never accumulate drift.
 
+import { useMemo } from 'react'
 import { ZoomSurface } from '../ui/ZoomSurface'
 import { useFitBox } from './useFitBox'
 import type { PanZoom } from '../../hooks/usePanZoom'
-import type { EditableDoc, PathItem, Vec } from '../../lib/path/types'
+import type { EditableDoc, PathItem } from '../../lib/path/types'
+import { pathWithShapes, type ShapeSelection } from '../../lib/path/shapeSelection'
 import { representativePaint } from '../../lib/path/model'
 import { HitPath, ItemsView, visiblePaths } from '../vector/DocRender'
 import { ACCENT, REMOVE_MARKER } from './editorCanvas/constants'
 import { NodeOverlay } from './editorCanvas/NodeOverlay'
-import { GhostMarker, HighlightOverlay, MarkerPins } from './editorCanvas/overlays'
+import { GhostMarker, HighlightOverlay, MarkerPins, SelectionOverlay } from './editorCanvas/overlays'
 import { useCanvasInteraction } from './editorCanvas/useCanvasInteraction'
 
 /** What the canvas lights up on hover: every path of one colour (a palette
@@ -32,6 +34,9 @@ export interface EditorCanvasProps {
   tool: 'pan' | 'node' | 'mark'
   /** False while tracing — render only, no editing. */
   editable: boolean
+  /** Whole paths and picked shapes, several at once (lib/path/shapeSelection.ts). */
+  selection: ShapeSelection
+  /** The one path selected, when only one is: its nodes are shown and edited. */
   selectedPathId: string | null
   /** Selected node keys, 'sub:idx'. */
   selectedNodes: ReadonlySet<string>
@@ -48,9 +53,8 @@ export interface EditorCanvasProps {
   highlight?: CanvasHighlight
   onSelectPath: (id: string | null) => void
   onSelectNodes: (keys: Set<string>) => void
-  /** Records the in-region click point that selected a path — the seed for a
-   *  "remove & heal" delete (which blob of a multi-blob region to dissolve). */
-  onRegionSeed?: (id: string, pt: Vec) => void
+  /** A click picked shape `shape` of path `id`; `additive` with Shift / Ctrl / ⌘. */
+  onPickShape: (id: string, shape: number, additive: boolean) => void
   /** Live preview during drags (no history commit). */
   onDocChange: (doc: EditableDoc) => void
   /** History-committing final state (pointerup, double-click edits). */
@@ -68,6 +72,7 @@ export function EditorCanvas({
   pz,
   tool,
   editable,
+  selection,
   selectedPathId,
   selectedNodes,
   underlay,
@@ -77,7 +82,7 @@ export function EditorCanvas({
   highlight,
   onSelectPath,
   onSelectNodes,
-  onRegionSeed,
+  onPickShape,
   onDocChange,
   onDocCommit,
   onAddMarker,
@@ -87,6 +92,7 @@ export function EditorCanvas({
   const [vbX, vbY, vbW, vbH] = doc.viewBox
   const fit = useFitBox(vbW, vbH)
   const {
+    handleStagePointerDown,
     boxRef,
     svgRef,
     interactive,
@@ -110,13 +116,14 @@ export function EditorCanvas({
     tool,
     editable,
     selectedPathId,
+    hasSelection: selection.size > 0,
     selectedNodes,
     markers,
     markMode,
     preMerge,
     onSelectPath,
     onSelectNodes,
-    onRegionSeed,
+    onPickShape,
     onDocChange,
     onDocCommit,
     onAddMarker,
@@ -142,9 +149,25 @@ export function EditorCanvas({
 
   const r = (px: number) => px / screenScale
 
+  // What is selected, as paths to outline: a picked shape is its part of the path.
+  const selectedItems = useMemo(() => {
+    const out: PathItem[] = []
+    for (const it of doc.items) {
+      const pick = it.kind === 'path' && it.visible ? selection.get(it.id) : undefined
+      if (!pick || it.kind !== 'path') continue
+      const part = pick === 'all' ? it : pathWithShapes(it, pick, doc.viewBox)
+      if (part) out.push(part)
+    }
+    return out
+  }, [doc, selection])
+
   return (
     <ZoomSurface pz={pz} primary={primary} className="h-full w-full">
-      <div ref={fit.parentRef} className="flex h-full w-full items-center justify-center p-[6%]">
+      <div
+        ref={fit.parentRef}
+        className="flex h-full w-full items-center justify-center p-[6%]"
+        onPointerDown={handleStagePointerDown}
+      >
         <div ref={boxRef} className="relative" style={{ width: fit.width, height: fit.height }}>
           {underlay && (
             <img
@@ -202,6 +225,9 @@ export function EditorCanvas({
 
             {/* Locator highlight for the hovered path row / palette colour. */}
             {highlightItems.length > 0 && fit.width > 0 && <HighlightOverlay items={highlightItems} r={r} />}
+
+            {/* The selected paths and shapes, outlined. */}
+            {selectedItems.length > 0 && fit.width > 0 && <SelectionOverlay items={selectedItems} r={r} />}
 
             {/* Selection overlay, drawn as a few batched paths (see
                             nodeOverlay.ts) because one element per node doesn't scale

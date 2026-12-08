@@ -625,8 +625,9 @@ export function TraceControlsBody({
 
         <div className="mt-auto border-t border-line pt-4">
           <p className="text-[0.7rem] leading-relaxed text-faint">
-            V pan · A edit nodes · M mark regions · ⌫ delete nodes (with none selected, removes the clicked region and
-            fills it from its neighbour) · double-click a segment to add a node.
+            Click a shape to select it, Shift-click to add more · V pan · A edit nodes · M mark regions · ⌫ delete the
+            selected nodes, or with none selected the selected shapes (each filled from its neighbour) · double-click a
+            segment to add a node.
           </p>
         </div>
       </div>

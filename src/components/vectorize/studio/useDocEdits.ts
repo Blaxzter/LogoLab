@@ -17,8 +17,7 @@ export function useDocEdits({
   docRef,
   skipRetraceRef,
   setOpts,
-  selectedPathRef,
-  handleSelectPath,
+  forgetPath,
 }: {
   doc: EditableDoc | null
   forceColorOn: boolean
@@ -29,8 +28,8 @@ export function useDocEdits({
   docRef: RefObject<EditableDoc | null>
   skipRetraceRef: RefObject<boolean>
   setOpts: SetOpts
-  selectedPathRef: RefObject<string | null>
-  handleSelectPath: (id: string | null) => void
+  /** Take a deleted path out of the selection. */
+  forgetPath: (id: string) => void
 }) {
   // biome-ignore lint/correctness/useExhaustiveDependencies(dirtyRef): a ref, read when the code runs
   const commitDoc = useCallback(
@@ -155,7 +154,6 @@ export function useDocEdits({
     [doc, commitDoc],
   )
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies(selectedPathRef.current): a ref, read when the code runs
   const handleDeleteItem = useCallback(
     (id: string) => {
       if (!doc) return
@@ -163,9 +161,9 @@ export function useDocEdits({
         ...doc,
         items: doc.items.filter((it) => it.id !== id),
       })
-      if (selectedPathRef.current === id) handleSelectPath(null)
+      forgetPath(id)
     },
-    [doc, commitDoc, handleSelectPath],
+    [doc, commitDoc, forgetPath],
   )
 
   return {

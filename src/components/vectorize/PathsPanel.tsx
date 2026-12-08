@@ -8,6 +8,7 @@ import { AlertTriangle, Eye, EyeOff, Info, Trash2, X } from '../ui/icons'
 import type { DocItem, EditableDoc, PathItem, RawItem } from '../../lib/path/types'
 import { normalizeHex } from '../../lib/colorUtils'
 import { isStrokeOnly, representativePaint } from '../../lib/path/model'
+import { primaryPath, selectedShapeCount, type ShapeSelection, shapePieces } from '../../lib/path/shapeSelection'
 import { Tooltip } from '../ui/Tooltip'
 import type { CanvasHighlight } from './EditorCanvas'
 import { PaletteEditor } from './PaletteEditor'
@@ -117,8 +118,11 @@ function RawNotices({ items, pathCount }: { items: DocItem[]; pathCount: number 
 
 export interface PathsPanelProps {
   doc: EditableDoc
-  selectedPathId: string | null
-  onSelectPath: (id: string | null) => void
+  /** Whole paths and single shapes, several at once (lib/path/shapeSelection.ts). */
+  selection: ShapeSelection
+  /** A row click: the whole path; `additive` (Shift / Ctrl / ⌘) adds it to the selection or takes it out. */
+  onPickItem: (id: string, additive: boolean) => void
+  onClearSelection: () => void
   /** Recolor a path; `commit` pushes a history entry (live preview otherwise). */
   onRecolor: (id: string, fill: string, commit: boolean) => void
   onToggleVisible: (id: string) => void
@@ -153,8 +157,9 @@ export function PathsPanel(props: PathsPanelProps) {
 
 export function PathsPanelBody({
   doc,
-  selectedPathId,
-  onSelectPath,
+  selection,
+  onPickItem,
+  onClearSelection,
   onRecolor,
   onToggleVisible,
   onDelete,
@@ -166,6 +171,7 @@ export function PathsPanelBody({
   readOnly = false,
 }: PathsPanelProps) {
   const rowRefs = useRef(new Map<string, HTMLDivElement>())
+  const selectedPathId = primaryPath(selection)
 
   // Keep the canvas and list selections visually in sync.
   useEffect(() => {
@@ -180,6 +186,14 @@ export function PathsPanelBody({
     if (item.kind !== 'path') continue
     pathCount++
     for (const sp of item.subPaths) nodeCount += sp.nodes.length
+  }
+
+  /** Some shapes of a path picked on the canvas, not the whole path. */
+  const partOf = (item: PathItem): { picked: number; total: number } | undefined => {
+    const pick = selection.get(item.id)
+    if (!pick || pick === 'all') return undefined
+    const total = shapePieces(item, doc.viewBox).length
+    return pick.size < total ? { picked: pick.size, total } : undefined
   }
 
   let pathIndex = 0
@@ -202,12 +216,13 @@ export function PathsPanelBody({
               key={item.id}
               item={item}
               index={++pathIndex}
-              selected={item.id === selectedPathId}
+              selected={selection.has(item.id)}
+              part={partOf(item)}
               rowRef={(el) => {
                 if (el) rowRefs.current.set(item.id, el)
                 else rowRefs.current.delete(item.id)
               }}
-              onSelect={() => onSelectPath(item.id === selectedPathId ? null : item.id)}
+              onSelect={(additive) => onPickItem(item.id, additive)}
               onRecolor={(fill, commit) => onRecolor(item.id, fill, commit)}
               onToggleVisible={() => onToggleVisible(item.id)}
               onDelete={() => onDelete(item.id)}
@@ -226,15 +241,20 @@ export function PathsPanelBody({
           ) : null,
         )}
 
-        {selectedPathId && (
-          <button
-            type="button"
-            onClick={() => onSelectPath(null)}
-            className="mt-1 flex items-center justify-center gap-1.5 rounded-md border border-line px-2 py-1.5 text-xs text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink"
-          >
-            <X size={13} />
-            Clear selection
-          </button>
+        {selection.size > 0 && (
+          <>
+            <button
+              type="button"
+              onClick={onClearSelection}
+              className="mt-1 flex items-center justify-center gap-1.5 rounded-md border border-line px-2 py-1.5 text-xs text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink"
+            >
+              <X size={13} />
+              Clear selection
+            </button>
+            <p className="px-1 pt-1 text-center text-[11px] text-muted">
+              {selectionSummary(doc, selection)} · Shift-click adds more
+            </p>
+          </>
         )}
       </div>
 
@@ -266,6 +286,7 @@ function PathRow({
   item,
   index,
   selected,
+  part,
   rowRef,
   onSelect,
   onRecolor,
@@ -277,8 +298,10 @@ function PathRow({
   item: PathItem
   index: number
   selected: boolean
+  /** Only some of its shapes are selected. */
+  part?: { picked: number; total: number }
   rowRef: (el: HTMLDivElement | null) => void
-  onSelect: () => void
+  onSelect: (additive: boolean) => void
   onRecolor: (fill: string, commit: boolean) => void
   onToggleVisible: () => void
   onDelete: () => void
@@ -293,14 +316,14 @@ function PathRow({
       ref={rowRef}
       role="button"
       tabIndex={0}
-      onClick={onSelect}
+      onClick={(e) => onSelect(e.shiftKey || e.ctrlKey || e.metaKey)}
       // Hovering the row locates THIS path on the canvas (and clears on leave).
       onPointerEnter={() => onHighlight?.({ id: item.id })}
       onPointerLeave={() => onHighlight?.(null)}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault()
-          onSelect()
+          onSelect(e.shiftKey || e.ctrlKey || e.metaKey)
         }
       }}
       className={`flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 transition-colors ${
@@ -351,6 +374,11 @@ function PathRow({
       })()}
 
       <span className={`truncate text-xs ${item.visible ? 'text-ink' : 'text-faint'}`}>Path {index}</span>
+      {part && (
+        <span className="shrink-0 text-[10px] tabular-nums text-accent">
+          {part.picked} of {part.total} {part.total === 1 ? 'shape' : 'shapes'}
+        </span>
+      )}
       <span className="ml-auto shrink-0 font-mono text-[10px] tabular-nums text-muted">{nodes}</span>
 
       <RowIconBtn
@@ -365,6 +393,14 @@ function PathRow({
       </RowIconBtn>
     </div>
   )
+}
+
+/** "3 shapes selected", or "2 paths selected" when only whole paths are. */
+function selectionSummary(doc: EditableDoc, selection: ShapeSelection): string {
+  const whole = [...selection.values()].every((pick) => pick === 'all')
+  const n = whole ? selection.size : selectedShapeCount(doc, selection)
+  const noun = whole ? 'path' : 'shape'
+  return `${n} ${noun}${n === 1 ? '' : 's'} selected`
 }
 
 function RawRow({

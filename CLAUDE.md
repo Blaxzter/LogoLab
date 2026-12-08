@@ -626,6 +626,25 @@ applies: remembered, a plain Download days later wrote one path with nothing to 
 The studio's status bar counts the FILE's `<path>`s (`svgPathCount`, as the MCP reports
 them); `stats.paths` stays the doc's, one per colour, which the Paths panel lists.
 
+**Vectorize selects SHAPES, several at once** (`src/lib/path/shapeSelection.ts`). A click
+picks the shape under it, Shift / Ctrl / ⌘ adds or takes out, a row in the Paths list is
+the whole colour; Download / Copy with "Selected shapes only" write exactly those
+(`docWithSelection`), and ⌫ removes them. Node editing stays on ONE path (`primaryPath`).
+Four things that are easy to undo:
+
+* **A shape is a Separate-shapes piece** (`shapePieces`: `separateShapes` with the
+  serializer's `touch`), named by its index. So one picked shape is one `<path>` in the
+  exported file, and two shapes that touch are picked together, as they are written.
+* **The Pan tool picks too.** In Pan the drawing takes no pointer events (a drag pans), so a
+  click is hit-tested geometrically (`shapeUnder`) on the stage; `ZoomSurface` captures the
+  pointer, so the release is read on the window. Until this, selecting needed the Edit tool.
+* **⌫ heals each picked shape from a seed INSIDE its outline and inside no smaller loop**
+  (`shapeSeeds`). `removeRegionAndHeal` dissolves the smallest outer ring around its seed;
+  a seed in a hole's island removes the island.
+* **Selecting the path that is already the only one is a no-op** (`handleSelectPath`). Node
+  edits (a marquee, a double-click insert) call it, and must not widen a picked shape to
+  its whole colour.
+
 ## The tracer ships TWICE, and only one of them is automatic
 
 A tracer change reaches the website by itself — Cloudflare Workers Builds is connected to this
