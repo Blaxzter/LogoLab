@@ -8581,10 +8581,8 @@ nebula and petals stay inside their tolerances and were not re-blessed.
   not noise: resvg's green is one to four levels higher across the shape, which points at its
   8-bit blend rounding once per translucent layer (not checked in its source). The comparison
   scores resvg, so its numbers carry that; a browser's compositor was not measured.
-- **An overlay duplicates its region's outline** as a path item, as the glow stack did. One
-  outline with several paints (`<use>`, or overlays on the item) would make a layer cost a
-  gradient definition instead of the nodes again; it touches the model, both renderers, the
-  serializer and the importer.
+- **An overlay duplicated its region's outline** as a path item, as the glow stack did.
+  Closed in §47.8: the layers are fills of one path and the outline is written once.
 - **Google Meet's glow keeps its hard rim** (§47.4): the segmenter draws an edge the art does
   not have, and the two paints meeting there differ by a visible step.
 - **nodejs-icon-alt's facets** are fused by Step 3c into two regions; the layers blur the
@@ -8594,3 +8592,51 @@ Gate: `test/paint-layers.test.ts` (the fit on synthetic fields, what it emits, t
 veto, and the fixture end to end: one shape, layered, under 3 ΔE and closer than bands).
 Census: `bench/freeformDiag.ts` (`--ladder key=value` measures a threshold off and on);
 `bench/abVsSource.ts` scores two stamps against their inputs in a terminal.
+
+### 47.8 The layers are fills of one path (2026-12-09)
+
+A layered paint wrote its region once per layer: the base as one path and every overlay as a
+copy of the same outline with its own gradient. A face with four layers was four identical
+shapes in the editor, and the file carried the outline four times.
+
+`PathItem.overlays` is a fill list on one path, painted bottom to top over `fill` / `gradient`
+on the same outline. In the file the outline is written once with an id and no fill, the base
+fill sits on a `<g>` around it, and each overlay is `<use href="#shape-…" fill="url(#…)"/>`.
+A `<use>` clone takes its fill from the `<use>` only where the element it copies sets none,
+which is why the base fill moved to the group. `parseSvg` folds that form back into one path
+with overlays (`foldRepeat`), so a traced file re-imports as it was traced. A path without
+overlays is written as before, byte for byte.
+
+The tracer's paint is the same: the fit, the prices and the boundary solve did not change. The
+A/B pair `before-multi-fill` ⇄ `after-multi-fill` differs in five `grad` lane files and no
+other (255 lane files byte-identical). Rendered with resvg at 1024 px the five are identical
+to the pixel, and their ΔE against the source is unchanged to three decimals.
+
+| grad lane file | `<path>` before | after | bytes before | after |
+|---|---|---|---|---|
+| freeform-blend | 6 | 2 + 4 `<use>` | 13581 | 7127 |
+| logo-firefox | 14 | 10 + 4 | 26876 | 17186 |
+| logo-instagram | 4 | 3 + 1 | 15579 | 13923 |
+| nebula | 3 | 2 + 1 | 3535 | 2771 |
+| radial-glow | 4 | 3 + 1 | 11790 | 10109 |
+
+The comparison's own scoring (`bench/compare/run.ts`, `logolab-auto`, resvg render; a local
+measurement, not a published run) against the #65 tracer: on the 300 logos-cc0 marks no case
+moves by more than 0.005 ΔE, and the nodes in the files go from 38,791 to 37,721. Fourteen
+marks with layers write fewer nodes (1,066 fewer together) and none writes more. The largest:
+safari 1265 → 747, clion 212 → 116, lovable-icon 140 → 48, aix 152 → 80, oxc-dark 76 → 22.
+Two marks without a gradient read 2 nodes fewer each; main moved between the two runs (#74),
+so that is not this change. svgemoji-v0 and the flat Fluent set
+carry almost no layers and do not move (18,854 → 18,851 and 1,738 → 1,738 nodes).
+
+The bench reads a trace back through `svgGround`, which refuses `<use>` as unmodelled, so
+`bench/compare/traceSvg.ts` drops a `<use>` that repeats a shape in place before the read. The
+copy repeats an outline that is already counted, so the node count is what the file wrote.
+
+What this changes for the prices (§47.3): they were set while a layer cost its outline again.
+A layer now costs a gradient definition and one `<use>`, so the node argument for them is
+gone. They were left as they are in this change, which moves no picture.
+
+Gate: `test/path-overlays.test.ts` (the rasterizer against the copies form, the PDF export,
+transforms, the eyedropper, recolouring) and the overlay cases in `test/svg-import.test.ts`
+(the file form, the fold in every import mode, a stroke, a `<use>` that is a real copy).
