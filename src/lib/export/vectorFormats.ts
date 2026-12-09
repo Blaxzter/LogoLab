@@ -400,34 +400,61 @@ export function docToPdf(doc: EditableDoc, title = 'logo'): Uint8Array {
     const filled = !isNone(item.fill)
     const s = item.stroke && item.stroke.width > 0 ? item.stroke : null
     if (!filled && !s) continue
-    ops.push('q')
-    // Each enclosing clip intersects the clipping region, outermost first. One whose
-    // union has no single-path form is left out (see `pdfClip`) rather than guessed.
-    for (const clip of clips) {
-      const one = pdfClip(clip)
-      if (!one) continue
-      for (const sp of one.subPaths) pathOps(sp)
-      ops.push(one.rule === 'evenodd' ? 'W* n' : 'W n')
+    // Fills over the base (PathItem.overlays) paint the same outline again; a stroke then
+    // goes over all of them, as the SVG writes it.
+    const overlays = filled ? (item.overlays ?? []) : []
+    const strokeNow = s && overlays.length === 0 ? s : null
+    /** Open a graphics state clipped to every enclosing clip, outermost first. One whose
+     *  union has no single-path form is left out (see `pdfClip`) rather than guessed. */
+    const begin = () => {
+      ops.push('q')
+      for (const clip of clips) {
+        const one = pdfClip(clip)
+        if (!one) continue
+        for (const sp of one.subPaths) pathOps(sp)
+        ops.push(one.rule === 'evenodd' ? 'W* n' : 'W n')
+      }
     }
-    const fillA = opacity * (item.fillOpacity ?? 1)
-    const strokeA = opacity * (s?.opacity ?? 1)
-    if (fillA < 1 || strokeA < 1) ops.push(`/${alphaGs(fillA, strokeA)} gs`)
-    if (filled) {
-      if (item.gradient) {
-        if (item.gradient.stops.some((st) => (st.opacity ?? 1) < 1)) ops.push(`/${softMask(item.gradient)} gs`)
-        ops.push(`/Pattern cs /${pattern(item.gradient)} scn`)
-      } else ops.push(`${rgb(item.fill)} rg`)
-    }
-    if (s) {
-      ops.push(`${rgb(s.color)} RG`, `${fmt(s.width)} w`)
-      ops.push(`${{ butt: 0, round: 1, square: 2 }[s.cap]} J`, `${{ miter: 0, round: 1, bevel: 2 }[s.join]} j`)
-      // PDF's default miter limit is 10, SVG's 4: always say which.
-      if (s.join === 'miter') ops.push(`${fmt(s.miterLimit ?? 4)} M`)
-      if (s.dash && s.dash.length > 0) ops.push(`[${s.dash.map(fmt).join(' ')}] 0 d`)
-    }
-    for (const sp of item.subPaths) pathOps(sp)
     const even = item.fillRule === 'evenodd' ? '*' : ''
-    ops.push(filled && s ? `B${even}` : filled ? `f${even}` : 'S', 'Q')
+    const gradientPaint = (g: GradientFill) => {
+      if (g.stops.some((st) => (st.opacity ?? 1) < 1)) ops.push(`/${softMask(g)} gs`)
+      ops.push(`/Pattern cs /${pattern(g)} scn`)
+    }
+    const strokePaint = (st: NonNullable<typeof s>) => {
+      ops.push(`${rgb(st.color)} RG`, `${fmt(st.width)} w`)
+      ops.push(`${{ butt: 0, round: 1, square: 2 }[st.cap]} J`, `${{ miter: 0, round: 1, bevel: 2 }[st.join]} j`)
+      // PDF's default miter limit is 10, SVG's 4: always say which.
+      if (st.join === 'miter') ops.push(`${fmt(st.miterLimit ?? 4)} M`)
+      if (st.dash && st.dash.length > 0) ops.push(`[${st.dash.map(fmt).join(' ')}] 0 d`)
+    }
+    if (filled || strokeNow) {
+      begin()
+      const fillA = opacity * (item.fillOpacity ?? 1)
+      const strokeA = opacity * (strokeNow?.opacity ?? 1)
+      if (fillA < 1 || strokeA < 1) ops.push(`/${alphaGs(fillA, strokeA)} gs`)
+      if (filled) {
+        if (item.gradient) gradientPaint(item.gradient)
+        else ops.push(`${rgb(item.fill)} rg`)
+      }
+      if (strokeNow) strokePaint(strokeNow)
+      for (const sp of item.subPaths) pathOps(sp)
+      ops.push(filled && strokeNow ? `B${even}` : filled ? `f${even}` : 'S', 'Q')
+    }
+    for (const ov of overlays) {
+      begin()
+      if (opacity < 1) ops.push(`/${alphaGs(opacity, 1)} gs`)
+      gradientPaint(ov)
+      for (const sp of item.subPaths) pathOps(sp)
+      ops.push(`f${even}`, 'Q')
+    }
+    if (s && !strokeNow) {
+      begin()
+      const strokeA = opacity * (s.opacity ?? 1)
+      if (strokeA < 1) ops.push(`/${alphaGs(1, strokeA)} gs`)
+      strokePaint(s)
+      for (const sp of item.subPaths) pathOps(sp)
+      ops.push('S', 'Q')
+    }
   }
   const stream = ops.join('\n')
 

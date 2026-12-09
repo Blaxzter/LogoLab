@@ -4,19 +4,19 @@
     "width": 512,
     "height": 512,
     "gradients": true,
-    "paths": 3,
-    "nodes": 56,
-    "gradientCount": 2,
-    "meanDeltaE": 3.084,
-    "p95DeltaE": 8.08,
-    "ssim": 0.9801,
-    "seamMax": 13.48,
+    "paths": 2,
+    "nodes": 40,
+    "gradientCount": 1,
+    "meanDeltaE": 1.182,
+    "p95DeltaE": 2.99,
+    "ssim": 0.9863,
+    "seamMax": 5.22,
     "junctions": 0,
     "junctionClusters": 0,
     "clusterSpanMax": 0,
-    "jaggedness": 0.408,
-    "hash": "293ed9aa",
-    "geomSig": "166fa0f6"
+    "jaggedness": 0.417,
+    "hash": "4782b9c9",
+    "geomSig": "add7b2e0"
   },
   "petals": {
     "name": "petals",
@@ -34,7 +34,7 @@
     "junctionClusters": 0,
     "clusterSpanMax": 0,
     "jaggedness": 0.348,
-    "hash": "810b7a79",
+    "hash": "2a6cad93",
     "geomSig": "8c90679e"
   },
   "schild-flat": {
@@ -53,7 +53,7 @@
     "junctionClusters": 0,
     "clusterSpanMax": 0,
     "jaggedness": 0.693,
-    "hash": "67f3d50e",
+    "hash": "46de5aa1",
     "geomSig": "6f3459b4"
   },
   "headphones-grad": {
@@ -62,18 +62,18 @@
     "height": 512,
     "gradients": true,
     "paths": 58,
-    "nodes": 880,
-    "gradientCount": 34,
-    "meanDeltaE": 3.481,
-    "p95DeltaE": 13.56,
-    "ssim": 0.7989,
-    "seamMax": 67.25,
+    "nodes": 882,
+    "gradientCount": 35,
+    "meanDeltaE": 2.964,
+    "p95DeltaE": 12.51,
+    "ssim": 0.8164,
+    "seamMax": 68.39,
     "junctions": 108,
-    "junctionClusters": 10,
+    "junctionClusters": 11,
     "clusterSpanMax": 2.99,
-    "jaggedness": 3.464,
-    "hash": "31277c44",
-    "geomSig": "94a7ad30"
+    "jaggedness": 3.457,
+    "hash": "c241f38e",
+    "geomSig": "c5d7d6ab"
   },
   "bloom-flat": {
     "name": "bloom-flat",
@@ -91,7 +91,7 @@
     "junctionClusters": 4,
     "clusterSpanMax": 2.76,
     "jaggedness": 0.512,
-    "hash": "18596de5",
+    "hash": "66c20a38",
     "geomSig": "0d4b4085"
   },
   "aurora-flat": {
@@ -110,7 +110,7 @@
     "junctionClusters": 0,
     "clusterSpanMax": 0,
     "jaggedness": 0.414,
-    "hash": "07cec9db",
+    "hash": "f435e558",
     "geomSig": "bcfbfe6e"
   }
 }

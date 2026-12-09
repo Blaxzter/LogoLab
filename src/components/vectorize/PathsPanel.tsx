@@ -5,7 +5,7 @@
 import type { CSSProperties } from 'react'
 import { useEffect, useRef } from 'react'
 import { AlertTriangle, Eye, EyeOff, Info, Trash2, X } from '../ui/icons'
-import type { DocItem, EditableDoc, PathItem, RawItem } from '../../lib/path/types'
+import type { DocItem, EditableDoc, GradientFill, PathItem, RawItem } from '../../lib/path/types'
 import { normalizeHex } from '../../lib/colorUtils'
 import { isStrokeOnly, representativePaint } from '../../lib/path/model'
 import { primaryPath, selectedShapeCount, type ShapeSelection, shapePieces } from '../../lib/path/shapeSelection'
@@ -26,13 +26,28 @@ function swatchStyle(item: PathItem): CSSProperties {
       boxShadow: `inset 0 0 0 4px ${item.stroke?.color ?? '#000'}`,
     }
   }
-  if (!g) return { backgroundColor: item.fill }
-  const stops = g.stops.map((s) => `${s.color} ${Math.round(s.offset * 100)}%`).join(', ')
+  // Fills over the base (the layered paint) go on top, as CSS stacks its first image on top.
+  const over = [...(item.overlays ?? [])].reverse().map((ov) => cssGradient(ov, true))
+  if (!g)
+    return over.length > 0
+      ? { backgroundColor: item.fill, backgroundImage: over.join(', ') }
+      : { backgroundColor: item.fill }
+  return { backgroundImage: [...over, cssGradient(g, false)].join(', ') }
+}
+
+/** A gradient as a CSS image; `alpha` reads the stops' opacity (an overlay is mostly see-through). */
+function cssGradient(g: GradientFill, alpha: boolean): string {
+  const colour = (c: string, a: number) => {
+    if (!alpha || a >= 1) return c
+    const n = Number.parseInt(c.slice(1, 7), 16)
+    return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`
+  }
+  const stops = g.stops.map((s) => `${colour(s.color, s.opacity ?? 1)} ${Math.round(s.offset * 100)}%`).join(', ')
   if (g.type === 'linear') {
     const angle = Math.round((Math.atan2(g.y2 - g.y1, g.x2 - g.x1) * 180) / Math.PI + 90)
-    return { backgroundImage: `linear-gradient(${angle}deg, ${stops})` }
+    return `linear-gradient(${angle}deg, ${stops})`
   }
-  return { backgroundImage: `radial-gradient(circle, ${stops})` }
+  return `radial-gradient(circle, ${stops})`
 }
 
 /* ------------------------------------------------------- raw-item classifier */

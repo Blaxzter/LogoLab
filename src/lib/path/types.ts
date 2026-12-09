@@ -145,6 +145,16 @@ export interface PathItem {
    * code paths that only read `fill` keep working unchanged.
    */
   gradient?: GradientFill
+  /**
+   * More fills painted over this one, bottom to top, on the SAME outline — a fill
+   * list, as in Figma or Illustrator. The tracer's layered paint (paintLayers.ts:
+   * translucent one-colour gradients over a base, issue #65) lives here, so a shape
+   * with three layers is one shape whose outline is written once (the SVG writes
+   * the path once and each overlay as a `<use>` of it). `fillOpacity` is the base
+   * fill's alone; an overlay's alpha is in its stops. Recolouring to a solid drops
+   * them with `gradient`. Absent or empty ⇒ one fill.
+   */
+  overlays?: GradientFill[]
   /** 0–1; omitted means 1. */
   fillOpacity?: number
   /** Only 'evenodd' is ever serialized; nonzero is the SVG default. */

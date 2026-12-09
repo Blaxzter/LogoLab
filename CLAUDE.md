@@ -396,11 +396,12 @@ under the others. `fitPaintLadder` returns it as model `'glow'`; it replaced the
 stack (same `GlowStack` shape, overlays may now be linear). Gradients on only: the flat lanes
 do not move. Six things that are easy to undo:
 
-* **An overlay is the region's outline again in the file**, so `DEFAULT_PAINT_LADDER` prices
-  it four ways: 0.5 ΔE over the region per overlay, 1.0 for the stack, a region of at least 1%
+* **Every overlay is priced**, by `DEFAULT_PAINT_LADDER`, four ways: 0.5 ΔE over the region per overlay, 1.0 for the stack, a region of at least 1%
   of the image, and 0.15 ΔE over the PICTURE per overlay (region gain × share). At the old
   glow thresholds a Fluent emoji took five overlays for 0.23 ΔE and failed the truth gate's
-  node economy. `fitPaintLadder`'s fourth argument is the region's share; leave it out and
+  node economy. The prices were set while each overlay was a copy of the region's outline;
+  it is not any more (below), so they are now stricter than the file needs.
+  `fitPaintLadder`'s fourth argument is the region's share; leave it out and
   the region counts as the whole picture.
 * **The price is asked of every stack on the way, and of the one that is emitted.** When
   the finished stack does not pay, the longest shorter one that did is fitted to its own end
@@ -432,8 +433,43 @@ an existing stamp: write the fixture for a defect, add it to the baseline BEFORE
 tracer, and the pair shows it on both sides.
 
 What it does not do (§47.7): the fit stops at a joint local optimum (2.6 to 3.6 ΔE on a field
-built exactly from the model), Google Meet's blurred glow keeps the rim the segmenter draws,
-and an overlay still duplicates its outline (one outline with several paints is a model change).
+built exactly from the model), and Google Meet's blurred glow keeps the rim the segmenter draws.
+
+### The layers are FILLS of one path, and the outline is written once
+
+`PathItem.overlays` (§47.8): a fill list on one shape, as in Figma or Illustrator, painted bottom
+to top over `fill` / `gradient` on the same outline. The tracer puts a region's layers there
+instead of emitting a copy of the region per layer, so a face with four layers is one shape in
+the editor and one outline in the file. The picture is the same to the pixel (resvg and the
+shipped rasterizer). Five things that are easy to undo:
+
+* **The file form is the one SVG can override paint on.** A `<use>` clone inherits its fill
+  from the `<use>` only where the element it copies sets none, so the outline carries an id
+  (`shape-<item id>`) and NO fill, the base fill sits on a `<g>` around it, and each overlay is
+  `<use href fill="url(…)">`. A stroke (editor-made: the tracer draws none) is a last `<use>`
+  with `fill="none"`, so it paints over every fill. A path with no overlays is written exactly
+  as before, byte for byte. A renderer that ignores `<use>` still shows the base.
+* **`parseSvg` folds it back** (`foldRepeat`): a `<use>` that repeats, in place, exactly the
+  shape(s) just before it and adds only a gradient fill (or only a stroke) becomes their next
+  overlay (their stroke). Anything else stays a copy, as before: moved, out of paint order,
+  another outline. The wrapper group of one path is unwrapped, and the name the writer's id
+  alone gave the shape is dropped. Without the fold, the editor re-imports four stacked copies
+  of the face, and the node count the bench reads doubles back.
+* **Every painter paints them**: `rasterizeDoc` (so the studio's ΔE and the fidelity gate),
+  `DocRender` (overlays are never a pointer target; a stroke goes last), the PDF/AI export
+  (a pattern + soft mask per fill, the stroke after), the paths panel's swatch. An exporter
+  that forgets them shows the base gradient alone, which is a plausible picture: compare
+  against the source, not by eye.
+* **Recolouring to a solid drops them with `gradient`** (`setFill`, the studio's swatch,
+  `forceColorDoc`); moving or scaling moves them (`transformItem`, `normalize`); the eyedropper
+  copies them refitted like the gradient; `sameFill` compares them.
+* **The bench's trace reader drops an in-place `<use>`** (`bench/compare/traceSvg.ts`). It
+  refuses `<use>` as unmodelled otherwise, and every gradient row would lose its geometry
+  scores. The copy repeats an outline already counted, so the file cost reads what was written.
+
+`test/path-overlays.test.ts` and the overlay cases in `test/svg-import.test.ts` are the gate;
+`before-multi-fill` ⇄ `after-multi-fill` is the pair (only the `grad` lane's files change, and
+not one pixel of them).
 
 ## Line art traces as STROKES — the centreline engine, and its own lane
 

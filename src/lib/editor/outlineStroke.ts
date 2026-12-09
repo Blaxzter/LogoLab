@@ -93,7 +93,15 @@ export function outlinePath(item: PathItem, nextId: () => string): DocItem | nul
   const s = paintedStroke(item)
   if (!s) return null
   const subPaths = strokeOutline(item)
-  const { stroke: _stroke, loops: _loops, gradient: _gradient, fillOpacity: _fo, name, ...rest } = item
+  const {
+    stroke: _stroke,
+    loops: _loops,
+    gradient: _gradient,
+    overlays: _overlays,
+    fillOpacity: _fo,
+    name,
+    ...rest
+  } = item
   const outline: PathItem = {
     ...rest,
     fill: s.color,
