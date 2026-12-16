@@ -33,6 +33,7 @@
 // Design notes and measurements: docs/vectorization-benchmarks.md.
 
 import type { PaletteColor } from './types'
+import type { GradientFill } from '../path/types'
 import { solveMumfordShah } from './mumfordShah.ts'
 import { srgbToLab, deltaE76 } from './lab.ts'
 import { srgbToOklab, oklabDeltaE, type Oklab } from './oklab.ts'
