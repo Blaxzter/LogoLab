@@ -52,6 +52,32 @@ test('a smooth gradient field collapses to ONE region', () => {
   assert.equal(macroCount(seg), 1, 'a continuous ramp is one macro-region (bands reunited)')
 })
 
+test("a merged region's samples are its pixels in scan order, however its bands were merged", () => {
+  // The merge hands on a union of unions, each strided again: how densely a band was sampled
+  // depended on when it joined, and the region's paint on the order of the merges.
+  const W = 160
+  const H = 96
+  const seg = segmentImage(
+    img(W, H, (x, y) => {
+      const v = Math.round((255 * (x + y)) / (W + H - 2))
+      return [v, Math.round(v / 2), 255 - v]
+    }),
+  )
+  assert.equal(macroCount(seg), 1, 'one field')
+  const s = seg.regionSamples[0]
+  assert.ok(s.n > 1000 && s.n <= DEFAULT_SEGMENT_OPTIONS.sampleCap, `${s.n} samples`)
+  let last = -1
+  for (let k = 0; k < s.n; k++) {
+    const i = s.ys[k] * W + s.xs[k]
+    assert.ok(i > last, `sample ${k} is out of scan order`)
+    last = i
+  }
+  // Even over the field: each quarter of the width holds about a quarter of the samples.
+  const quarter = [0, 0, 0, 0]
+  for (let k = 0; k < s.n; k++) quarter[Math.min(3, Math.floor((4 * s.xs[k]) / W))]++
+  for (const q of quarter) assert.ok(Math.abs(q / s.n - 0.25) < 0.05, `quarters ${quarter.join(' / ')}`)
+})
+
 test('same-colour non-adjacent blobs merge into one region', () => {
   // White field with two separate black squares far apart.
   const W = 80

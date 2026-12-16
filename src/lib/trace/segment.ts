@@ -558,23 +558,32 @@ export function segmentImage(
       else if (pairVetoed(gi, gj)) reached = 'edge-veto'
       else {
         union = strideConcat([samples.get(gi)!, samples.get(gj)!], opts.sampleCap)
-        fit = fitBestGradient(union)
+        fit = fitBestGradient(union, opts.mergeTol)
         if (!fit) reached = 'no-fit'
       }
       if (fit && union) {
         // Two pieces that meet with no edge between them are the field's own steps: the jump a
         // fit reads between two flat columns of a steep ramp is the ramp, not an edge.
         const flows = flowAdj.get(gi)!.has(gj)
+        // Flat-flank condition: an unwitnessed jump is fatal only when one side is a near-flat
+        // colour block, which has no interior trend that could bridge the gap. When both sides
+        // carry interior spread they are pieces of a smooth field, and vetoing them would only
+        // reorder the merges. That holds up to the jump a field's own steps may make
+        // (`maxUnwitnessedJumpFlow`): past it the fit is a step between two shapes whatever
+        // their shading, and a many-stop gradient drew a tear into a face and three stripes of
+        // a flag into one region.
+        const jumpOk = (g: GradientFill, u: RegionSamples): boolean => {
+          const jump = unwitnessedJump(g, u)
+          return (
+            jump <= (flows ? opts.maxUnwitnessedJumpFlow : opts.maxUnwitnessedJump) ||
+            (jump <= opts.maxUnwitnessedJumpFlow &&
+              Math.min(solidResidual(samples.get(gi)!), solidResidual(samples.get(gj)!)) > FLAT_FLANK_RES)
+          )
+        }
         if (
           fit.oklabResidual <= (flows ? opts.mergeTolFlow : opts.mergeTol) &&
           profileGap(fit.gradient, union) <= opts.maxProfileGap &&
-          (unwitnessedJump(fit.gradient, union) <= (flows ? opts.maxUnwitnessedJumpFlow : opts.maxUnwitnessedJump) ||
-            // Flat-flank condition: an unwitnessed jump is fatal only when one side
-            // is a near-flat colour block, which has no interior trend that could
-            // bridge the gap. When both sides carry interior spread they are pieces
-            // of a smooth field, and vetoing them would only reorder the merges,
-            // perturbing the strided samples and thus the fitted paint.
-            Math.min(solidResidual(samples.get(gi)!), solidResidual(samples.get(gj)!)) > FLAT_FLANK_RES)
+          jumpOk(fit.gradient, union)
         ) {
           result = { res: fit.oklabResidual, samples: union }
         }
@@ -1027,6 +1036,54 @@ export function segmentImage(
   const cntOf = (gi: number): number => (gi < G ? gCnt[gi] : extra[gi - G].cnt)
   const sumOf = (gi: number): [number, number, number] =>
     gi < G ? [gSumR[gi], gSumG[gi], gSumB[gi]] : [extra[gi - G].sumR, extra[gi - G].sumG, extra[gi - G].sumB]
+  const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b))
+  // A merged group's samples are re-read from the group: its smooth pixels in scan order,
+  // strided once. The merge carries a union of unions, each strided again, so how densely a
+  // piece is sampled depended on when it joined: a region's paint changed with the ORDER of
+  // the merges, and a fit that weighs a late small piece like an early large one is not the
+  // fit of the region. (A Fluent disc read 0.74 or 1.18 ΔE on the same pixels, by order.)
+  // A group of one segment already has exactly these samples, so the flat lanes do not move.
+  {
+    const size = new Int32Array(G)
+    for (let i = 0; i < n; i++) {
+      const g = groupId[i]
+      if (g >= 0 && g < G && smooth[i]) size[g]++
+    }
+    const lists: Int32Array[] = []
+    for (let g = 0; g < G; g++) lists.push(new Int32Array(members.get(alive[g])!.length > 1 ? size[g] : 0))
+    const fill = new Int32Array(G)
+    for (let i = 0; i < n; i++) {
+      const g = groupId[i]
+      if (g >= 0 && g < G && smooth[i] && lists[g].length > 0) lists[g][fill[g]++] = i
+    }
+    for (let g = 0; g < G; g++) {
+      const ix = lists[g]
+      if (ix.length === 0) continue
+      // A stride that shares a factor with the width walks a full-width region down a few
+      // columns only (1024 px wide, every 256th pixel: four columns, and a background ramp
+      // fitted on four colours). The next stride coprime with the width covers every column.
+      let stride = ix.length > opts.sampleCap ? Math.ceil(ix.length / opts.sampleCap) : 1
+      while (stride > 1 && gcd(stride, w) > 1) stride++
+      const m = Math.ceil(ix.length / stride)
+      const out: RegionSamples = {
+        xs: new Float64Array(m),
+        ys: new Float64Array(m),
+        rs: new Float64Array(m),
+        gs: new Float64Array(m),
+        bs: new Float64Array(m),
+        n: m,
+      }
+      for (let k = 0, j = 0; k < m; k++, j += stride) {
+        const i = ix[j]
+        out.xs[k] = i % w
+        out.ys[k] = (i / w) | 0
+        out.rs[k] = data[i * 4]
+        out.gs[k] = data[i * 4 + 1]
+        out.bs[k] = data[i * 4 + 2]
+      }
+      groupSampleList[g] = out
+    }
+  }
   const samplesOf = (gi: number): RegionSamples =>
     gi < G
       ? groupSampleList[gi]

@@ -38,11 +38,13 @@ export interface SegmentOptions {
    * The jump is measured between adjacent samples at sample resolution; binning t
    * would miss a step placed inside one bin.
    *
-   * The veto fires only when one of the two groups is itself near-flat (see
-   * FLAT_FLANK_RES): pieces of a smooth field may jump across a gap their own
-   * trend explains, and blocking those only reorders the merge sequence, which
-   * perturbs the strided samples and thus the fitted paint. Values ≥ 1.2 (the
-   * Oklab ΔE ceiling) disable it.
+   * Up to `maxUnwitnessedJumpFlow` the veto fires only when one of the two groups
+   * is itself near-flat (see FLAT_FLANK_RES): pieces of a smooth field may jump
+   * across a gap their own trend explains, and blocking those only reorders the
+   * merge sequence. Past it the veto fires whatever the two sides look like: two
+   * SHADED shapes are stepped between just as well, and with the escape open a
+   * radial of nine stops joined a face to the tear on it. Values ≥ 1.2 (the Oklab
+   * ΔE ceiling) disable it.
    */
   maxUnwitnessedJump: number
   /** The same for two regions that meet with no edge between them (`mergeTolFlow`). */

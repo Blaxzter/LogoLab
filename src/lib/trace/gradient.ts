@@ -92,6 +92,29 @@ export function concatSamples(list: RegionSamples[]): RegionSamples {
   return { xs, ys, rs, gs, bs, n }
 }
 
+/** Every k-th sample, k chosen so at most `cap` are left; the samples themselves when they are no more. */
+function strideOf(s: RegionSamples, cap: number): RegionSamples {
+  if (s.n <= cap) return s
+  const k = Math.ceil(s.n / cap)
+  const n = Math.ceil(s.n / k)
+  const out = {
+    xs: new Float64Array(n),
+    ys: new Float64Array(n),
+    rs: new Float64Array(n),
+    gs: new Float64Array(n),
+    bs: new Float64Array(n),
+    n,
+  }
+  for (let j = 0, i = 0; j < n; j++, i += k) {
+    out.xs[j] = s.xs[i]
+    out.ys[j] = s.ys[i]
+    out.rs[j] = s.rs[i]
+    out.gs[j] = s.gs[i]
+    out.bs[j] = s.bs[i]
+  }
+  return out
+}
+
 const luma = (r: number, g: number, b: number): number => 0.2126 * r + 0.7152 * g + 0.0722 * b
 
 // ---------------------------------------------------------------------------
@@ -378,9 +401,14 @@ const LINEAR_SETTLES = 0.004
  * samples, ranked by Oklab ΔE. Used by the union-refit merge to decide whether a
  * single gradient explains the combined samples of several regions. Unlike
  * fitRegionFill it applies no solid-vs-gradient test; the caller applies the ΔE
- * threshold.
+ * threshold. A radial its candidate centres already fit under `settles` is not searched
+ * further: the merge asks whether a union is one gradient, and four in five unions answer
+ * that before the search would start (Safari: 2,937 of them, 9.8 s of a 19 s trace).
  */
-export function fitBestGradient(s: RegionSamples): { gradient: GradientFill; oklabResidual: number } | null {
+export function fitBestGradient(
+  s: RegionSamples,
+  settles = 0,
+): { gradient: GradientFill; oklabResidual: number } | null {
   const { xs, ys, rs, gs, bs, n } = s
   if (n < 2) return null
   let mr = 0
@@ -406,7 +434,8 @@ export function fitBestGradient(s: RegionSamples): { gradient: GradientFill; okl
   if (lin) best = { gradient: lin.gradient, oklabResidual: modelResidualOklab(lin.gradient, s) }
   // A union this well explained is settled, and a radial costs four more fits.
   if (best && best.oklabResidual <= LINEAR_SETTLES) return best
-  const rad = fitRadial(s, mx, my)
+  const settled = best ? best.oklabResidual : Infinity
+  const rad = fitRadial(s, mx, my, (c) => Math.min(settled, c ? modelResidualOklab(c.gradient, s) : Infinity) > settles)
   if (rad) {
     const o = modelResidualOklab(rad.gradient, s)
     if (!best || o < best.oklabResidual) best = { gradient: rad.gradient, oklabResidual: o }
@@ -437,19 +466,21 @@ export interface PaintLadderOptions {
   glowTrigger: number
   /** A layered paint must beat the best single model by this CIE76 ΔE margin to win. */
   glowMinGain: number
-  /** …and every overlay in it must cut the region's mean CIE76 ΔE by this much: a layer is
-   *  the region's whole outline again in the file. */
+  /** …and by this much per overlay, on average over the stack: a layer is a gradient more in
+   *  the file and a fill more on the shape. */
   layerMinImprove: number
+  /** What one overlay must gain the region to be tried at all; whether the stack it ends pays
+   *  is asked of the stack (`layerMinImprove` per overlay on average). */
+  layerMinStep: number
   /** Fewer full-region samples than this and the region keeps its single model: on a small
-   *  shape one ramp is not told from a blend by eye, and the layers would be paid in paths. */
+   *  shape one ramp is not told from a blend by eye. */
   layerMinSamples: number
   /** …and so does a region under this share of the image: what its layers could gain the
-   *  picture is a rounding error, what they cost is its outline once more per layer. */
+   *  picture is a rounding error. */
   layerMinShare: number
   /** What each layer must gain the PICTURE on average: the region's mean CIE76 gain times its
-   *  share of the image, over the number of overlays. A fine gain on a small shape with a long
-   *  outline is paid in nodes nobody sees back. When the whole stack does not pay, the longest
-   *  stack on the way that did is kept. */
+   *  share of the image, over the number of overlays. When the whole stack does not pay, the
+   *  longest stack on the way that did is kept. */
   layerMinPictureGain: number
   layers: LayerFitOptions
 }
@@ -464,20 +495,23 @@ export const DEFAULT_PAINT_LADDER: PaintLadderOptions = {
   // to prefer the simpler model on a near-tie but never to overrule a real fit.
   mdlLambda: 0.0015,
   anisotropy2D: 0.12,
-  glowTrigger: 0.012,
-  // A layer is the region's outline once more in the file, so it has to buy something seen:
-  // half a ΔE over its region each, one ΔE for the stack. At 0.3 / 0.5 (the old glow stack's
-  // numbers) Safari took 7 overlays for 1.35 ΔE against 5 for 1.62, and a Fluent emoji went
-  // past the truth gate's node economy (5.36 nodes per authored node, limit 5).
-  glowMinGain: 1,
-  layerMinImprove: 0.5,
+  // Low, so the prices below decide and not this trigger: at 0.012 a radial whose centre was
+  // searched for left kraken just under it, and the stack that rendered clearly closer was
+  // never tried (0.81 → 1.24 ΔE).
+  glowTrigger: 0.006,
+  // Until §47.8 a layer was the region's outline once more in the file, and these read 1.0
+  // for the stack and 0.5 for every overlay. A layer is now a gradient and a `<use>`, so the
+  // stack has to buy half a ΔE over its region and 0.2 per overlay on average; one overlay is
+  // tried when it gains 0.1, and whether the stack it ends pays is asked of the stack.
+  glowMinGain: 0.5,
+  layerMinImprove: 0.2,
+  layerMinStep: 0.1,
   layerMinSamples: 600,
   layerMinShare: 0.01,
-  // A Fluent emoji's two shaded face pieces took five overlays, 146 nodes more (past the truth
-  // gate's node economy), for 0.23 ΔE over the picture: 0.05 a layer. Gmail's layers gain 0.35
-  // each, Safari's 0.3, Lovable's 2.4. Not 0.1: since a shorter stack that pays is kept, the
-  // same emoji took ONE overlay for 0.106 ΔE and 37 nodes (5.07 a node, limit 5); at 0.15 it
-  // takes none and none of the issue's six marks moves.
+  // Set while a layer copied its outline (a Fluent emoji's two face pieces took five overlays
+  // and 146 nodes for 0.23 ΔE over the picture). The nodes are gone (§47.8); what a layer
+  // costs now is a fill more on the shape. On the 109 colour Fluent emoji 0.15 keeps 257
+  // overlays at 1.00 ΔE, 0.05 keeps 474 at 0.89 and 0 keeps 900 at 0.84 (§47.9).
   layerMinPictureGain: 0.15,
   layers: DEFAULT_LAYER_FIT,
 }
@@ -614,7 +648,11 @@ export function fitPaintLadder(
     /** Does a stack of `count` overlays that leaves `lab` pay for its outlines? */
     const pays = (lab: number, count: number): boolean => {
       const gain = singleLab - lab
-      return gain >= opts.glowMinGain && gain * Math.min(1, share) >= opts.layerMinPictureGain * count
+      return (
+        gain >= opts.glowMinGain &&
+        gain >= opts.layerMinImprove * count &&
+        gain * Math.min(1, share) >= opts.layerMinPictureGain * count
+      )
     }
     const bases: GradientFill[] = best.gradient ? [best.gradient] : []
     bases.push(plainBase(linear ? linear.gradient : null, s, mx, my, solid))
@@ -628,7 +666,7 @@ export function fitPaintLadder(
         const layers = cap === opts.layers.maxOverlays ? opts.layers : { ...opts.layers, maxOverlays: cap }
         const stack = fitLayers(s, base, layers, (st) => {
           const now = stackLab(st)
-          if (lab - now < opts.layerMinImprove) return false
+          if (lab - now < opts.layerMinStep) return false
           lab = now
           if (pays(now, st.overlays.length)) paid = st.overlays.length
           return true
@@ -818,6 +856,193 @@ interface RadialFit {
   residual: number
 }
 
+/** The radial centre search (`radialCentre`): the samples it reads, the radius bins its
+ *  criterion pools them in, the grid it starts from (per axis, over the samples' box widened by
+ *  one box size on every side), and where its compass search stops. */
+const CENTRE_SAMPLES = 512
+const CENTRE_KNOTS = 24
+const CENTRE_GRID = 9
+const CENTRE_GRID_EVERY = 4
+const CENTRE_STARTS = 2
+const CENTRE_POLISH_FITS = 12
+const CENTRE_POLISH_FIRST = 2
+const CENTRE_POLISH_SAMPLES = 2048
+const CENTRE_STEP_FLOOR = 0.25
+const CENTRE_SEARCH_FLOOR = 1
+const CENTRE_EVALS = 60
+const COMPASS: readonly (readonly [number, number])[] = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+  [1, 1],
+  [1, -1],
+  [-1, 1],
+  [-1, -1],
+]
+
+/**
+ * Where a radial's centre is: the point from which the colour is a function of the distance
+ * alone. The criterion is what a profile of any shape leaves of the colours around the point
+ * (a linear spline of `CENTRE_KNOTS` knots over the radii the samples span, fitted by least
+ * squares), so it needs no stops and costs one pass over a subsample. A grid over the box and
+ * one box size beyond it ranks the starts; each start and the caller's best guess then runs a
+ * compass search whose step doubles after a move and halves after none. The full fit (stops,
+ * residual) is made by the caller, at the point this returns.
+ */
+function radialCentre(
+  s: RegionSamples,
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number,
+  guesses: readonly (readonly [number, number])[],
+): [number, number] {
+  const stride = Math.max(1, Math.floor(s.n / CENTRE_SAMPLES))
+  const m = Math.ceil(s.n / stride)
+  const xs = new Float64Array(m)
+  const ys = new Float64Array(m)
+  const cs = new Float64Array(m * 3)
+  for (let j = 0, i = 0; j < m; j++, i += stride) {
+    xs[j] = s.xs[i]
+    ys[j] = s.ys[i]
+    cs[3 * j] = s.rs[i]
+    cs[3 * j + 1] = s.gs[i]
+    cs[3 * j + 2] = s.bs[i]
+  }
+  // The profile is a linear spline over the radii the samples span, `CENTRE_KNOTS` knots, fitted
+  // by least squares (hat basis: a tridiagonal system per channel); the criterion is what it
+  // leaves. Piecewise-constant bins would charge a steep profile its slope across every bin.
+  const K = CENTRE_KNOTS
+  const d = new Float64Array(m)
+  const diag = new Float64Array(K)
+  const off = new Float64Array(K)
+  const rhs = new Float64Array(K * 3)
+  const cp = new Float64Array(K)
+  const dp = new Float64Array(K)
+  // `every` reads every k-th sample: the grid ranks its nodes on a quarter of them.
+  const totals = [0, 0, 0, 0, 0]
+  for (const every of [1, CENTRE_GRID_EVERY]) {
+    for (let j = 0; j < m; j += every) {
+      for (let c = 0; c < 3; c++) totals[every] += cs[3 * j + c] * cs[3 * j + c]
+    }
+  }
+  const spread = (cx: number, cy: number, every = 1): number => {
+    let lo = Infinity
+    let hi = -Infinity
+    for (let j = 0; j < m; j += every) {
+      const dx = xs[j] - cx
+      const dy = ys[j] - cy
+      const v = Math.sqrt(dx * dx + dy * dy)
+      d[j] = v
+      if (v < lo) lo = v
+      if (v > hi) hi = v
+    }
+    diag.fill(1e-6)
+    off.fill(0)
+    rhs.fill(0)
+    const k = (K - 1 - 1e-9) / (hi - lo || 1)
+    for (let j = 0; j < m; j += every) {
+      const t = (d[j] - lo) * k
+      const a = Math.floor(t)
+      const f = t - a
+      const g = 1 - f
+      diag[a] += g * g
+      diag[a + 1] += f * f
+      off[a] += g * f
+      for (let c = 0; c < 3; c++) {
+        const v = cs[3 * j + c]
+        rhs[3 * a + c] += g * v
+        rhs[3 * (a + 1) + c] += f * v
+      }
+    }
+    // Thomas: the least-squares fit leaves Σy² − bᵀx.
+    let explained = 0
+    for (let c = 0; c < 3; c++) {
+      cp[0] = off[0] / diag[0]
+      dp[0] = rhs[c] / diag[0]
+      for (let q = 1; q < K; q++) {
+        const den = diag[q] - off[q - 1] * cp[q - 1]
+        cp[q] = off[q] / den
+        dp[q] = (rhs[3 * q + c] - off[q - 1] * dp[q - 1]) / den
+      }
+      let x = dp[K - 1]
+      explained += rhs[3 * (K - 1) + c] * x
+      for (let q = K - 2; q >= 0; q--) {
+        x = dp[q] - cp[q] * x
+        explained += rhs[3 * q + c] * x
+      }
+    }
+    return (totals[every] - explained) / Math.ceil(m / every)
+  }
+
+  const w = Math.max(maxX - minX, 4)
+  const h = Math.max(maxY - minY, 4)
+  const x0 = minX - w
+  const y0 = minY - h
+  const gx = (3 * w) / (CENTRE_GRID - 1)
+  const gy = (3 * h) / (CENTRE_GRID - 1)
+  // The best few grid nodes and the caller's own guesses each start a search: the criterion
+  // has a long curved valley for a ring the region holds only a slice of, and one start in
+  // the wrong valley stays there.
+  const starts: { x: number; y: number; v: number }[] = []
+  const offer = (x: number, y: number): void => {
+    const v = spread(x, y, CENTRE_GRID_EVERY)
+    if (starts.length < CENTRE_STARTS || v < starts[starts.length - 1].v) {
+      starts.push({ x, y, v })
+      starts.sort((a, b) => a.v - b.v)
+      if (starts.length > CENTRE_STARTS) starts.pop()
+    }
+  }
+  for (let a = 0; a < CENTRE_GRID; a++) for (let b = 0; b < CENTRE_GRID; b++) offer(x0 + a * gx, y0 + b * gy)
+  let guess = { x: guesses[0][0], y: guesses[0][1], v: spread(guesses[0][0], guesses[0][1]) }
+  for (const [x, y] of guesses.slice(1)) {
+    const v = spread(x, y)
+    if (v < guess.v) guess = { x, y, v }
+  }
+  const seeds = [...starts.map(({ x, y }) => ({ x, y, v: spread(x, y) })), guess]
+  let cx = seeds[0].x
+  let cy = seeds[0].y
+  let best = seeds[0].v
+  for (const seed of seeds) {
+    let px = seed.x
+    let py = seed.y
+    let pv = seed.v
+    // A pattern search that doubles its step after a move and halves it after none, so it
+    // can follow the valley instead of crawling along it at the step it last shrank to.
+    let sx = gx / 2
+    let sy = gy / 2
+    let evals = 0
+    while (Math.max(sx, sy) > CENTRE_SEARCH_FLOOR && evals < CENTRE_EVALS) {
+      let moved = false
+      for (const [dx, dy] of COMPASS) {
+        evals++
+        const v = spread(px + dx * sx, py + dy * sy)
+        if (v < pv) {
+          pv = v
+          px += dx * sx
+          py += dy * sy
+          moved = true
+          break
+        }
+      }
+      if (moved) {
+        sx = Math.min(sx * 2, gx)
+        sy = Math.min(sy * 2, gy)
+      } else {
+        sx /= 2
+        sy /= 2
+      }
+    }
+    if (pv < best) {
+      best = pv
+      cx = px
+      cy = py
+    }
+  }
+  return [cx, cy]
+}
+
 /**
  * Try a handful of candidate centers (centroid, bbox center, the extreme-luma
  * pixels), fit color as a 1-D linear function of distance-from-center at each,
@@ -825,7 +1050,12 @@ interface RadialFit {
  * away, so this also catches near-linear cases — model selection picks whichever
  * residual is lower.
  */
-function fitRadial(s: RegionSamples, mx: number, my: number): RadialFit | null {
+function fitRadial(
+  s: RegionSamples,
+  mx: number,
+  my: number,
+  search: (candidate: RadialFit | null) => boolean = () => true,
+): RadialFit | null {
   const { xs, ys, rs, gs, bs, n } = s
 
   let minLuma = Infinity
@@ -868,9 +1098,37 @@ function fitRadial(s: RegionSamples, mx: number, my: number): RadialFit | null {
     const fit = fitRadialAt(s, cx, cy)
     if (fit && (!best || fit.residual < best.residual)) best = fit
   }
+  if (!search(best)) return best
+  // None of those is the centre of a ring the frame cuts off, or of a field whose brightest
+  // sample sits on a plateau: radial-glow (one authored radial on a rect) fitted its rings at
+  // (196, 379) against an authored (430, 430), left 0.08 Oklab on every union, and came back as
+  // three regions and a layer where one rect and one gradient were drawn. So the centre is also
+  // searched for, and kept when its full fit is the better one.
+  const [sx, sy] = radialCentre(s, bbMinX, bbMaxX, bbMinY, bbMaxY, centers)
+  const sub = strideOf(s, CENTRE_POLISH_SAMPLES)
+  let searched = fitRadialAt(sub, sx, sy)
+  // The search's criterion pools the profile in bins, so its optimum can sit a few pixels off
+  // the full fit's; the last pixels are walked on the full fit itself.
+  let fits = 0
+  for (let step = CENTRE_POLISH_FIRST; searched && step >= CENTRE_STEP_FLOOR && fits < CENTRE_POLISH_FITS; ) {
+    let moved = false
+    for (const [dx, dy] of COMPASS.slice(0, 4)) {
+      fits++
+      const f = fitRadialAt(sub, searched.gradient.cx + dx * step, searched.gradient.cy + dy * step)
+      if (f && f.residual < searched.residual) {
+        searched = f
+        moved = true
+        break
+      }
+    }
+    if (!moved) step /= 2
+  }
+  if (searched && sub !== s) searched = fitRadialAt(s, searched.gradient.cx, searched.gradient.cy)
+  if (searched && (!best || searched.residual < best.residual)) best = searched
   return best
 
   function fitRadialAt(samples: RegionSamples, cx: number, cy: number): RadialFit | null {
+    const n = samples.n
     let maxD = 0
     for (let i = 0; i < n; i++) {
       const d = Math.hypot(samples.xs[i] - cx, samples.ys[i] - cy)
@@ -883,7 +1141,7 @@ function fitRadial(s: RegionSamples, mx: number, my: number): RadialFit | null {
     for (let i = 0; i < n; i++) {
       param[i] = clamp01(Math.hypot(samples.xs[i] - cx, samples.ys[i] - cy) / maxD)
     }
-    const stops = stopsAlong(param, rs, gs, bs, n)
+    const stops = stopsAlong(param, samples.rs, samples.gs, samples.bs, n)
     const gradient: RadialGradient = { type: 'radial', cx, cy, r: maxD, stops }
     return { gradient, residual: modelResidualRgb(gradient, samples) }
   }
