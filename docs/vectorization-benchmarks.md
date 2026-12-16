@@ -8640,3 +8640,136 @@ gone. They were left as they are in this change, which moves no picture.
 Gate: `test/path-overlays.test.ts` (the rasterizer against the copies form, the PDF export,
 transforms, the eyedropper, recolouring) and the overlay cases in `test/svg-import.test.ts`
 (the file form, the fold in every import mode, a stroke, a `<use>` that is a real copy).
+
+### 47.9 A radial's centre is searched for, and the two causes that hid behind it (2026-12-16)
+
+`radial-glow` is one rectangle with one radial gradient, its centre off the middle at
+(430, 430) of 1024. It traced as three regions and a layer, 0.90 ΔE from its source. Three
+causes, found in this order.
+
+**The centre was guessed.** `fitRadial` tried the centroid, the box centre and the brightest
+and darkest pixel. Two shapes defeat all four: a glow the frame cuts off (no sample is near its
+centre, and the fit answered "linear"), and a glow with a flat core (every pixel of the core is
+the brightest, and the first of them lies on its rim). `radialCentre` (`gradient.ts`) searches
+for the point from which the colour depends on the distance alone. For a trial centre it sorts
+at most 512 samples by radius, fits a linear spline of 24 knots per channel by least squares,
+and scores what the spline leaves, so a trial needs no stops and costs one pass. A 9 × 9 grid
+over the region's box and one box size around it ranks the starts. The best two and the best of
+the old guesses each run a compass search (the step doubles after a move and halves after
+none), and the caller fits the stops at the point it returns. In the merge tests
+(`fitBestGradient(union, settles)`) the search is skipped when a guessed centre already fits
+under the merge tolerance.
+
+**A region's samples depended on the order of its merges.** A merged group carried the union of
+its members' samples, strided again at every merge, so a band that joined early was sampled
+more thinly than one that joined late. With the search on, the same Fluent disc read 0.74 or
+1.18 ΔE depending on the order, because the layer fit landed in a different optimum. The final
+assembly now re-reads every merged group's samples from its own smooth pixels in scan order
+with one stride. The stride is the next one coprime with the image width: at 1024 px a stride
+of 256 walked a full-width background down four columns, and `bg-ramp` was fitted on four
+colours (0.077 → 0.153 until the stride was fixed).
+
+**A many-stop gradient stepped between two shapes.** Step 3c refuses a union fit whose colour
+jumps where no sample witnesses it (`maxUnwitnessedJump`), and waives that when both sides
+carry interior shading, as two pieces of one smooth field do. The waiver had no ceiling. A
+radial of nine stops joined a yellow face to the blue tear on it and three stripes of a flag
+into one region, on `main` as well. A better radial fit triggers it more often. The waiver now
+holds up to `maxUnwitnessedJumpFlow` (0.12 in Oklab), the jump a field's own steps may make.
+
+The three were measured one at a time on the 109 colour Fluent emoji (`bench/freeformDiag.ts`,
+grad lane at 512, the shipped scorer). The first five rows are from before the coprime
+stride, the last is the code as committed. Moves are counted from 0.02 ΔE.
+
+| tracer | mean ΔE | closer / further | nodes | layers |
+|---|---|---|---|---|
+| §47.8 | 1.218 | | 13,483 | 264 |
+| + centre search, new prices | 1.163 | 59 / 29 | 13,651 | 299 |
+| scan-order samples alone | 1.141 | 45 / 28 | 13,479 | 214 |
+| + centre search | 1.041 | 71 / 19 | 13,645 | 276 |
+| + jump ceiling | 1.002 | 76 / 14 | 12,530 | 257 |
+| + coprime stride (committed) | 0.996 | 79 / 14 | 12,552 | 262 |
+
+The search alone made 29 emoji worse. Most of that was the sample order, and the rest the
+waiver. smiling-face-with-tear went from 2.12 to 1.68 ΔE with 250 → 80 nodes once its tear
+stayed a shape; rainbow-flag keeps six stripes at 0.96 → 0.89. The largest losses left:
+transgender-flag 1.01 → 1.19, heavy-equals-sign 0.57 → 0.74, brown-circle 0.59 → 0.75,
+hair-pick 1.64 → 1.80.
+
+**The prices.** §47.8 took the outline copies out of a layer's cost, so three of the four
+prices in §47.3 drop: `glowTrigger` 0.012 → 0.006 (at 0.012 kraken's field never reached the
+ladder: 0.81 against 1.24), `glowMinGain` 1.0 → 0.5, `layerMinImprove` 0.5 → 0.2, asked of the
+stack on average, with a new floor of 0.1 for trying one more layer (`layerMinStep`). At the
+old prices the committed code reads 1.090 on the Fluent set with 191 layers (58 closer, 35
+further). `layerMinPictureGain` stays at 0.15. It is the one price that still decides how many
+layers a file carries, and on this set it trades as follows, nodes unchanged in all three:
+
+| `layerMinPictureGain` | mean ΔE | layers |
+|---|---|---|
+| 0.15 (kept) | 1.00 | 257 |
+| 0.05 | 0.89 | 474 |
+| 0 | 0.84 | 900 |
+
+(Measured before the coprime stride, which moved the first row to 0.996 and 262.)
+
+Pair `before-radial-centre` ⇄ `after-radial-centre` (84 cases, 6 lanes): 15 `grad` lane files
+change and 245 lane files are byte-identical. Mean ΔE against the input over the fifteen
+0.992 → 0.809; 10 closer, 2 further, 3 ties.
+
+| grad lane | ΔE before | after | paths + `<use>` before | after |
+|---|---|---|---|---|
+| freeform-blend | 2.447 | 1.249 | 2 + 4 | 2 + 4 |
+| petals | 1.372 | 0.817 | 4 | 4 |
+| radial-glow | 0.896 | 0.484 | 3 + 1 | 1 |
+| logo-firefox | 1.647 | 1.317 | 10 + 4 | 10 + 5 |
+| aurora | 0.537 | 0.433 | 3 | 3 |
+| seam-corner | 0.450 | 0.390 | 3 | 3 |
+| gradient-flat | 0.117 | 0.063 | 3 | 3 |
+| shaded-ink | 0.330 | 0.286 | 6 | 6 |
+| logo-mercedes-benz | 0.973 | 0.941 | 18 | 18 |
+| logo-instagram | 0.319 | 0.300 | 3 + 1 | 3 + 1 |
+| bg-ramp-twin | 0.090 | 0.088 | 3 | 3 |
+| bg-ramp | 0.077 | 0.078 | 1 | 1 |
+| logo-affinity-designer | 0.414 | 0.417 | 3 | 3 |
+| bloom | 3.909 | 3.914 | 3 | 3 |
+| nebula | 1.300 | 1.357 | 2 + 1 | 2 + 3 |
+
+`radial-glow` is one rectangle with one radial at (430, 430), 477 bytes against 10,109.
+`nebula` takes two more layers and reads 0.06 further (below).
+
+The comparison's own scoring (`logolab-auto`, resvg render, a local run) against §47.8:
+
+| corpus | mean ΔE | moved > 0.005 | closer / further | nodes | tangent breaks |
+|---|---|---|---|---|---|
+| logos-cc0 (300) | 0.213 → 0.200 | 57 | 41 / 16 | 37,721 → 37,610 | 1507 → 1497 |
+| svgemoji-v0 (100) | 0.070 → 0.068 | 1 | 1 / 0 | 18,851 → 18,852 | 804 → 802 |
+| Fluent flat (27) | 0.042 → 0.042 | 0 | | 1,738 → 1,738 | |
+
+Closer on the logos: headlessui-icon 1.07 → 0.61, clion 0.74 → 0.32, lovable-icon
+1.69 → 1.29, lighthouse 1.08 → 0.76, google-gmail 1.04 → 0.72 with 110 → 90 nodes, linux-tux
+1.46 → 1.20, google-meet 1.30 → 1.09. Further: astronomer 0.42 → 0.55, mint-lang
+0.45 → 0.56, stability-ai 0.49 → 0.59, oxc-dark 0.36 → 0.44, million 0.38 → 0.45.
+
+`fluent-olive` leaves `KNOWN_DEFECTS` (chamfer 7.0 px, interior edges invented across a
+three-gradient stack): it passes every gate.
+
+Time, traced back to back with gradients on: twelve gradient logos 62 → 77 s, four flat
+Twemoji 21 → 26 s, so about a quarter more. A profile of two of the emoji: `gradient.ts`
+0.9 → 1.2 s, the boundary solve 3.3 → 5.5 s, the Mumford-Shah sweep 1.6 → 1.0 s. The search is
+the small part. In the solve it is `paint` and the gradient lookups that grow, which fits more
+regions carrying a gradient; that was not taken further. The Fluent census took the same time
+before and after (756 → 759 s). The `ms` column of two benchmark runs made on different days
+is not comparable.
+
+What is left. The sixteen logos and fourteen emoji that read further were not taken apart.
+Two that show a pattern: nebula takes three layers where it took one and reads 0.06 further,
+and heavy-equals-sign loses all eight of its layers and reads 0.17 further. In both the layer
+fit starts from other samples; why it ends worse was not traced, and §47.7's first item (the
+fit stops at a joint local optimum) is the likely place. The search runs again for every merge
+test no guessed centre settles, with nothing cached between them. The file form of §47.8 was
+checked in resvg and the shipped rasterizer only.
+
+Gate: `test/gradient-fit.test.ts` (a centre outside the region, a centre on a flat core; both
+answer "linear" without the search), `test/segment.test.ts` (a merged region's samples in scan
+order, even across the width) and `test/merge-step.test.ts` (the flag's six stripes, the tear;
+the second also traces with the ceiling lifted and expects the tear gone, so it fails if
+another rule starts doing the work).
