@@ -396,13 +396,14 @@ under the others. `fitPaintLadder` returns it as model `'glow'`; it replaced the
 stack (same `GlowStack` shape, overlays may now be linear). Gradients on only: the flat lanes
 do not move. Six things that are easy to undo:
 
-* **Every overlay is priced**, by `DEFAULT_PAINT_LADDER`, four ways: 0.5 ΔE over the region per overlay, 1.0 for the stack, a region of at least 1%
-  of the image, and 0.15 ΔE over the PICTURE per overlay (region gain × share). At the old
-  glow thresholds a Fluent emoji took five overlays for 0.23 ΔE and failed the truth gate's
-  node economy. The prices were set while each overlay was a copy of the region's outline;
-  it is not any more (below), so they are now stricter than the file needs.
-  `fitPaintLadder`'s fourth argument is the region's share; leave it out and
-  the region counts as the whole picture.
+* **Every overlay is priced**, by `DEFAULT_PAINT_LADDER`, four ways: 0.2 ΔE over the region
+  per overlay on average (0.1 to try one more), 0.5 for the stack, a region of at least 1% of
+  the image, and 0.15 ΔE over the PICTURE per overlay (region gain × share). The first two
+  were 0.5 and 1.0 while each overlay was a copy of the region's outline; it is not any more
+  (below), and they dropped in §47.9. The picture price is the one that still decides how many
+  layers a file carries: on the 109 colour Fluent emoji 0.15 keeps about 260 at 1.00 ΔE, 0.05
+  keeps 474 at 0.89, 0 keeps 900 at 0.84, nodes unchanged. `fitPaintLadder`'s fourth argument
+  is the region's share; leave it out and the region counts as the whole picture.
 * **The price is asked of every stack on the way, and of the one that is emitted.** When
   the finished stack does not pay, the longest shorter one that did is fitted to its own end
   and kept; asked once at the end, a small field lost all its layers to the price of the
@@ -470,6 +471,33 @@ shipped rasterizer). Five things that are easy to undo:
 `test/path-overlays.test.ts` and the overlay cases in `test/svg-import.test.ts` are the gate;
 `before-multi-fill` ⇄ `after-multi-fill` is the pair (only the `grad` lane's files change, and
 not one pixel of them).
+
+### A radial's centre is SEARCHED for, and a step between two shapes is not a gradient
+
+§47.9. `radial-glow` (one rect, one radial, centre off the middle) traced as three regions and
+a layer; it is one path with one radial at the authored centre now. Three changes, all in the
+gradient path (the flat lanes do not move), and each is easy to undo:
+
+* **The centre is searched for** (`radialCentre`, `gradient.ts`): the point from which the
+  colour depends on the distance alone, scored by what a 24-knot spline over the radius leaves
+  on 512 samples. The guessed centres (centroid, box centre, extreme-luma pixels) miss a glow
+  the frame cuts off and one with a flat core; both answered "linear". Merge tests pass
+  `settles` and skip the search when a guess already fits under the merge tolerance.
+* **A merged region's samples are re-read from the region**: its smooth pixels in scan order,
+  one stride. The merge hands on a union of unions, each strided again, so the paint depended
+  on the ORDER of the merges (a Fluent disc read 0.74 or 1.18 ΔE on the same pixels). The
+  stride is made coprime with the width: at 1024 px a stride of 256 read four columns of a
+  full-width background.
+* **Step 3c's flat-flank waiver has a ceiling** (`maxUnwitnessedJumpFlow`). Two shaded sides
+  waive the unwitnessed-jump veto as pieces of one field; open-ended, a nine-stop radial joined
+  a face to the tear on it and three stripes of a flag. `test/merge-step.test.ts` traces the
+  tear with the ceiling lifted too, so it fails if another rule starts doing the work.
+
+Judge a change here on the 109 colour Fluent emoji as well as the logos
+(`bench/freeformDiag.ts` over `public/corpus/fluent/color`): the centre search alone made 29
+of them worse, and only that census showed the other two causes. With gradients on a trace
+takes about a quarter longer, most of it in the boundary solve. `before-radial-centre` ⇄
+`after-radial-centre` is the pair (15 `grad` files, nothing else).
 
 ## Line art traces as STROKES — the centreline engine, and its own lane
 

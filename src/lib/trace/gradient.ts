@@ -510,8 +510,8 @@ export const DEFAULT_PAINT_LADDER: PaintLadderOptions = {
   layerMinShare: 0.01,
   // Set while a layer copied its outline (a Fluent emoji's two face pieces took five overlays
   // and 146 nodes for 0.23 ΔE over the picture). The nodes are gone (§47.8); what a layer
-  // costs now is a fill more on the shape. On the 109 colour Fluent emoji 0.15 keeps 257
-  // overlays at 1.00 ΔE, 0.05 keeps 474 at 0.89 and 0 keeps 900 at 0.84 (§47.9).
+  // costs now is a fill more on the shape. On the 109 colour Fluent emoji 0.15 keeps about
+  // 260 overlays at 1.00 ΔE, 0.05 keeps 474 at 0.89 and 0 keeps 900 at 0.84 (§47.9).
   layerMinPictureGain: 0.15,
   layers: DEFAULT_LAYER_FIT,
 }
