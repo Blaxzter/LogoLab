@@ -1,17 +1,16 @@
 // The studio's top bar: tools, undo/redo, snapping and grid, then view and export actions.
 
-import { ChevronDown, Copy, Download, Grid3x3, Layers, Magnet, Redo, Type, Undo, X } from '../../ui/icons'
+import { Check, Copy, Grid3x3, Layers, Magnet, Redo, Type, Undo, X } from '../../ui/icons'
 import type { SnapConfig } from '../../../lib/editor/snapping'
 import type { PanZoom } from '../../../hooks/usePanZoom'
 import { ZoomControls } from '../../ui/ZoomControls'
 import { CheckerToggle } from '../../ui/CheckerToggle'
 import { ActionButton } from '../../ui/ActionButton'
-import { FormatMenu, type MenuToggle } from '../../ui/FormatMenu'
-import { exportsSelectionOnly } from '../../ui/exportToggles'
-import type { VectorFormat } from '../../../lib/export/vectorFormats'
+import { StudioTopBar } from '../../studio/StudioBar'
 import { ShapeFlyout } from '../ShapeFlyout'
 import type { EditorTool } from '../tools'
 import type { ActionReasons } from './actionReasons'
+import { DownloadButton, type DownloadButtonProps } from './DownloadButton'
 import { BarBtn, Divider, ToolBtn, ToolPill } from './EditorButtons'
 
 export interface EditorToolbarProps {
@@ -28,11 +27,12 @@ export interface EditorToolbarProps {
   setEnteredGroupId: (id: string | null) => void
   pz: PanZoom
   copy: () => void
-  download: (format?: VectorFormat) => void
-  /** The download menu's options (selected objects only). */
-  exportToggles: readonly MenuToggle[]
-  /** Visible items only the SVG can carry (imported text, images…). */
-  svgOnlyItems: number
+  /** The markup has just gone to the clipboard. */
+  copied: boolean
+  /** Null where the action bar below the canvas carries it. */
+  download: DownloadButtonProps | null
+  /** Below `lg`, where the bar scrolls sideways. */
+  compact: boolean
   /** The drawing has live text, so the SVG can carry it either way. */
   hasText: boolean
   textAs: 'outlines' | 'live'
@@ -54,18 +54,16 @@ export function EditorToolbar({
   setEnteredGroupId,
   pz,
   copy,
+  copied,
   download,
-  exportToggles,
-  svgOnlyItems,
+  compact,
   hasText,
   textAs,
   setTextAs,
   onClose,
 }: EditorToolbarProps) {
-  const selectionOnly = exportsSelectionOnly(exportToggles)
-  return (
-    // Scrolls rather than wrapping on a phone: it never widens the page.
-    <div className="no-scrollbar flex h-12 shrink-0 items-center gap-1 overflow-x-auto border-b border-line bg-surface px-2 [&>*]:shrink-0">
+  const controls = (
+    <>
       {/* Grouped by purpose: select/reshape, draw, paint, view. */}
       <div className="flex items-center gap-1.5">
         <ToolPill>
@@ -98,7 +96,7 @@ export function EditorToolbar({
 
       <BarBtn
         label={snap.enabled ? 'Snapping on' : 'Snapping off'}
-        note="Edges and centres pull towards each other as you drag. Hold Ctrl to bypass it for one drag."
+        note="Edges and centers pull toward each other as you drag. Hold Ctrl to bypass it for one drag."
         onClick={() => setSnap((s) => ({ ...s, enabled: !s.enabled }))}
         active={snap.enabled}
       >
@@ -144,50 +142,38 @@ export function EditorToolbar({
           </ActionButton>
         )}
         <ActionButton
-          label="Copy SVG markup"
-          note="Puts the whole drawing on the clipboard as <svg> text."
+          label={copied ? 'Copied' : 'Copy SVG markup'}
+          note={copied ? null : 'Puts the drawing on the clipboard as <svg> text.'}
+          ariaLabel="Copy SVG markup"
           onClick={copy}
-          className="btn btn-ghost h-8 w-8 px-0"
+          className={`btn btn-ghost h-8 text-xs ${copied ? 'gap-1 px-2' : 'w-8 px-0'}`}
         >
-          <Copy size={15} />
+          {copied ? (
+            <>
+              <Check size={15} />
+              Copied
+            </>
+          ) : (
+            <Copy size={15} />
+          )}
         </ActionButton>
-        <div className="flex items-center">
-          <ActionButton
-            label={selectionOnly ? 'Download the selection as SVG' : 'Download SVG'}
-            note={
-              selectionOnly
-                ? 'Only the selected objects, in place on the same canvas. Turn it off under the arrow.'
-                : 'Saves the drawing as a file. Hidden layers are left out.'
-            }
-            onClick={() => download()}
-            className="btn btn-primary h-8 gap-1.5 rounded-r-none px-2.5 text-xs"
-          >
-            <Download size={14} />
-            {selectionOnly ? 'Selection' : 'SVG'}
-          </ActionButton>
-          <FormatMenu
-            label="Other formats and download options"
-            onPick={download}
-            toggles={exportToggles}
-            footnote={
-              svgOnlyItems > 0
-                ? `${svgOnlyItems} imported element${svgOnlyItems === 1 ? '' : 's'} (text, images…) can only be saved as SVG. AI, PDF and DXF leave ${svgOnlyItems === 1 ? 'it' : 'them'} out.`
-                : null
-            }
-            className="btn btn-primary h-8 rounded-l-none border-l border-white/25 px-1"
-          >
-            <ChevronDown size={13} />
-          </FormatMenu>
-        </div>
+        {download && <DownloadButton {...download} />}
         <ActionButton
           label="Close this drawing"
-          note="Back to the start screen. Unsaved changes are lost."
+          note={`Back to the start screen. Your changes are already in your logo. The undo history goes${hasText ? ', and text becomes outlines' : ''}.`}
           onClick={onClose}
           className="btn btn-ghost h-8 w-8 px-0"
         >
           <X size={15} />
         </ActionButton>
       </div>
+    </>
+  )
+  return compact ? (
+    <StudioTopBar>{controls}</StudioTopBar>
+  ) : (
+    <div className="flex h-12 shrink-0 items-center gap-1 overflow-x-auto border-b border-line bg-surface px-2 [scrollbar-width:thin] [&>*]:shrink-0">
+      {controls}
     </div>
   )
 }

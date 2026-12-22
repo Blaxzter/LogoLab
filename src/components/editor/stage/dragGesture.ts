@@ -38,7 +38,7 @@ export function dragGesture(
       break
 
     case 'draw':
-      setGesture({ ...gesture, current: p })
+      setGesture({ ...gesture, current: p, shift: e.shiftKey })
       break
 
     case 'move': {

@@ -118,6 +118,19 @@ export function patchSelected(
   return items === doc.items ? doc : { ...doc, items }
 }
 
+/** A gradient as a CSS background, for a swatch: its colors and direction, not its exact geometry. */
+export function gradientCss(g: GradientFill): string {
+  const stops = g.stops
+    .map((s) => {
+      const alpha = Math.round((s.opacity ?? 1) * 100)
+      return `color-mix(in srgb, ${s.color} ${alpha}%, transparent) ${Math.round(s.offset * 100)}%`
+    })
+    .join(', ')
+  if (g.type === 'radial') return `radial-gradient(circle, ${stops})`
+  const angle = Math.round((Math.atan2(g.y2 - g.y1, g.x2 - g.x1) * 180) / Math.PI) + 90
+  return `linear-gradient(${angle}deg, ${stops})`
+}
+
 /** Recolor: a solid fill replaces any gradient the path carried. */
 export function setFill(doc: EditableDoc, ids: ReadonlySet<string>, fill: string): EditableDoc {
   const next = patchSelected(doc, ids, (it) => {
@@ -262,14 +275,19 @@ export function itemLabel(item: DocItem, index: number): string {
   return leafLabel(item, index)
 }
 
-/** Distinct solid fills in the document, most-used first — the doc's palette. */
+/**
+ * The document's colors: fills, strokes and gradient stops, the one used by the
+ * most paths first. The status bar counts this same list.
+ */
 export function docPalette(doc: EditableDoc): { color: string; count: number }[] {
   const counts = new Map<string, number>()
   walkItems(doc.items, (it) => {
-    if (it.kind !== 'path' || it.gradient) return
-    const key = it.fill.toLowerCase()
-    if (key === 'none') return
-    counts.set(key, (counts.get(key) ?? 0) + 1)
+    if (it.kind !== 'path') return
+    const paints = it.gradient ? it.gradient.stops.map((s) => s.color) : [it.fill]
+    if (it.stroke) paints.push(it.stroke.color)
+    for (const key of new Set(paints.map((c) => c.trim().toLowerCase()))) {
+      if (key !== 'none') counts.set(key, (counts.get(key) ?? 0) + 1)
+    }
   })
   return [...counts.entries()].map(([color, count]) => ({ color, count })).sort((a, b) => b.count - a.count)
 }

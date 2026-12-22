@@ -55,11 +55,23 @@ async function openWithAll(page) {
   await page.keyboard.press('Control+a')
 }
 
+/** Below the desktop width the rails open as bottom sheets. */
+const sheet = (name) => async (page) => {
+  await open('Bloom')(page)
+  await click(page, 256, 120)
+  await tool(page, name)
+  await page.getByRole('dialog', { name }).waitFor()
+  await sleep(400)
+}
+
+/** The text box takes the focus a frame after it appears; keys pressed before that are lost. */
+const caret = (page) => page.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA')
+
 async function typing(page) {
   await blank(page)
   await tool(page, 'Text')
   await click(page, 130, 280)
-  await page.getByRole('textbox', { name: 'Text' }).waitFor({ state: 'attached' })
+  await caret(page)
   await page.keyboard.type('Acme', { delay: 40 })
   await page.getByRole('button', { name: 'Convert to curves' }).waitFor()
   await sleep(600)
@@ -170,7 +182,7 @@ export const SCREENS = [
       await badge(page)
       await tool(page, 'Text')
       await click(page, 190, 270)
-      await page.getByRole('textbox', { name: 'Text' }).waitFor({ state: 'attached' })
+      await caret(page)
       await page.keyboard.type('Acme', { delay: 40 })
       await sleep(600)
     },
@@ -233,7 +245,23 @@ export const SCREENS = [
     },
   },
   { id: 'editor-tablet', title: 'On a tablet', path: PATH, viewport: 'tablet', setup: openWithAll },
+  {
+    id: 'editor-tablet-properties',
+    title: 'Properties on a tablet',
+    path: PATH,
+    viewport: 'tablet',
+    setup: sheet('Properties'),
+  },
+  { id: 'editor-phone-start', title: 'Start screen on a phone', path: PATH, viewport: 'phone' },
   { id: 'editor-phone', title: 'On a phone', path: PATH, viewport: 'phone', setup: openWithAll },
+  { id: 'editor-phone-layers', title: 'Layers on a phone', path: PATH, viewport: 'phone', setup: sheet('Layers') },
+  {
+    id: 'editor-phone-properties',
+    title: 'Properties on a phone',
+    path: PATH,
+    viewport: 'phone',
+    setup: sheet('Properties'),
+  },
 ]
 
 export const FLOWS = [

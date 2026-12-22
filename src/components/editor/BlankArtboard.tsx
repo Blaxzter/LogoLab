@@ -101,32 +101,34 @@ export function BlankArtboard({ onCreate }: BlankArtboardProps) {
               <PresetRow label="Square" presets={SQUARE_PRESETS} width={w} height={h} onPick={applyPreset} />
               <PresetRow label="Paper" presets={PAPER_PRESETS} width={w} height={h} onPick={applyPreset} />
 
-              <div className="flex flex-wrap items-end gap-2">
-                <div className="w-36">
-                  <NumberField
-                    label="Width"
-                    labelClass="w-10"
-                    value={Number(wText) || MIN_ARTBOARD}
-                    min={MIN_ARTBOARD}
-                    max={MAX_ARTBOARD}
-                    tip="Artboard width, in units (pixels for an icon)."
-                    onCommit={(v) => setWText(String(Math.round(v)))}
-                  />
-                </div>
-                <span className="pb-2 text-xs text-faint">×</span>
-                <div className="w-36">
-                  <NumberField
-                    label="Height"
-                    labelClass="w-10"
-                    value={Number(hText) || MIN_ARTBOARD}
-                    min={MIN_ARTBOARD}
-                    max={MAX_ARTBOARD}
-                    tip="Artboard height, in units (pixels for an icon)."
-                    onCommit={(v) => setHText(String(Math.round(v)))}
-                  />
+              <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
+                <div className="flex w-full items-center gap-2 sm:w-auto">
+                  <div className="min-w-0 flex-1 sm:w-36 sm:flex-none">
+                    <NumberField
+                      label="Width"
+                      labelClass="w-10"
+                      value={Number(wText) || MIN_ARTBOARD}
+                      min={MIN_ARTBOARD}
+                      max={MAX_ARTBOARD}
+                      tip="Artboard width, in units (pixels for an icon)."
+                      onCommit={(v) => setWText(String(Math.round(v)))}
+                    />
+                  </div>
+                  <span className="text-xs text-faint">×</span>
+                  <div className="min-w-0 flex-1 sm:w-36 sm:flex-none">
+                    <NumberField
+                      label="Height"
+                      labelClass="w-10"
+                      value={Number(hText) || MIN_ARTBOARD}
+                      min={MIN_ARTBOARD}
+                      max={MAX_ARTBOARD}
+                      tip="Artboard height, in units (pixels for an icon)."
+                      onCommit={(v) => setHText(String(Math.round(v)))}
+                    />
+                  </div>
                 </div>
 
-                <div className="ml-1 flex flex-col gap-1">
+                <div className="flex flex-col gap-1">
                   <span className="field-label">Shape</span>
                   <div className="flex gap-1">
                     <ActionButton
@@ -154,7 +156,7 @@ export function BlankArtboard({ onCreate }: BlankArtboardProps) {
               </div>
 
               <p className="text-xs leading-relaxed text-faint">
-                Sizes are in artboard units, which a browser draws as pixels. Paper presets convert millimetres at 96
+                Sizes are in artboard units, which a browser draws as pixels. Paper presets convert millimeters at 96
                 dpi, so they print at the real sheet size. You can resize the artboard or switch to Grow later.
               </p>
             </>
@@ -274,23 +276,25 @@ function PresetRow({
   onPick: (p: ArtboardPreset) => void
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <span className="field-label w-14 shrink-0">{label}</span>
-      {presets.map((p) => {
-        const on = width !== null && height !== null && presetMatches(p, width, height)
-        return (
-          <ActionButton
-            key={p.id}
-            label={`${p.label} (${p.width} × ${p.height})`}
-            note={p.note}
-            pressed={on}
-            onClick={() => onPick(p)}
-            className={`btn btn-secondary h-8 px-2.5 text-xs ${on ? 'is-active' : ''}`}
-          >
-            {p.label}
-          </ActionButton>
-        )
-      })}
+    <div role="group" aria-label={label} className="flex items-start gap-1.5">
+      <span className="field-label w-14 shrink-0 leading-8">{label}</span>
+      <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
+        {presets.map((p) => {
+          const on = width !== null && height !== null && presetMatches(p, width, height)
+          return (
+            <ActionButton
+              key={p.id}
+              label={`${p.label} (${p.width} × ${p.height})`}
+              note={p.note}
+              pressed={on}
+              onClick={() => onPick(p)}
+              className={`btn btn-secondary h-8 px-2.5 text-xs ${on ? 'is-active' : ''}`}
+            >
+              {p.label}
+            </ActionButton>
+          )
+        })}
+      </div>
     </div>
   )
 }
@@ -301,12 +305,11 @@ function PresetRow({
 function ArtboardPreview({ width, height }: { width: number | null; height: number | null }) {
   const checkerClass = useCheckerClass()
   const sized = width !== null && height !== null
-  const scale = sized ? 100 / Math.max(width, height) : 0
   return (
-    <div className="flex h-28 w-full items-center justify-center rounded-lg border border-line bg-surface-2 p-2">
+    <div className="flex h-28 w-full items-center justify-center rounded-lg border border-line bg-surface-2 p-2 [container-type:size]">
       {sized ? (
         <div
-          style={{ width: `${width * scale}%`, height: `${height * scale}%` }}
+          style={{ width: `min(100cqw, ${(100 * width) / height}cqh)`, aspectRatio: `${width} / ${height}` }}
           className={`${checkerClass} rounded-sm border border-line-strong`}
         />
       ) : (

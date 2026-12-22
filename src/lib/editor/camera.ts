@@ -1,9 +1,9 @@
-// The infinite board's camera: where a growing artboard's stage is looking.
+// The stage's camera: which part of the document its pane shows.
 //
-// A fixed artboard is fitted into its pane and pan/zoom is a clamped CSS
-// transform over it (`usePanZoom`), so nothing outside the artboard can be
-// reached. A growing artboard has no outside: the stage's SVG always fills the
-// pane and its viewBox IS the camera, so you can pan anywhere and draw there.
+// The stage's SVG always fills the pane. A fixed artboard is fitted into it
+// with a margin (`fixedView`), and pan/zoom is a clamped CSS transform on top
+// (`usePanZoom`). A growing artboard has no edge to stop at: there the viewBox
+// IS the camera, so you can pan anywhere and draw there.
 //
 // Pure, so the maths is testable without a DOM.
 
@@ -42,6 +42,18 @@ export function cameraView(cam: Camera, paneW: number, paneH: number): Box {
   const w = paneW / cam.ppu
   const h = paneH / cam.ppu
   return { x: cam.cx - w / 2, y: cam.cy - h / 2, w, h }
+}
+
+/** Screen pixels kept free around a fixed artboard: room for the handles of a shape that fills it. */
+export const FIXED_MARGIN_PX = 36
+
+/** The view of a fixed artboard at 100%: centred, with the margin around it (less in a tiny pane). */
+export function fixedView(box: Box, paneW: number, paneH: number): Box {
+  const w = Math.max(1e-6, box.w)
+  const h = Math.max(1e-6, box.h)
+  const room = (px: number) => Math.max(px / 2, px - FIXED_MARGIN_PX * 2)
+  const ppu = Math.min(room(paneW) / w, room(paneH) / h)
+  return cameraView({ cx: box.x + box.w / 2, cy: box.y + box.h / 2, ppu }, paneW, paneH)
 }
 
 /** Drag the board by a screen delta: the content follows the pointer. */

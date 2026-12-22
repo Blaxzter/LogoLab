@@ -9,7 +9,15 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, Eye, EyeOff, Folder, GripVertical, Lock, Square, Trash2, Type } from '../ui/icons'
 import type { DocItem, EditableDoc, PathItem } from '../../lib/path/types'
 import { isGroup } from '../../lib/path/docTree'
-import { dropSpot, edgeAt, layerRows, rowsBetween, type DropEdge, type DropSpot } from '../../lib/editor/layerRows'
+import {
+  dropSpot,
+  edgeAt,
+  layerRows,
+  rowsBetween,
+  type DropEdge,
+  type DropSpot,
+  type LayerNumbers,
+} from '../../lib/editor/layerRows'
 import { itemLabel } from './editorDoc'
 import { PathView } from '../vector/DocRender'
 import { itemBox } from '../../lib/editor/transform'
@@ -17,6 +25,8 @@ import { TipLabel, Tooltip } from '../ui/Tooltip'
 
 export interface LayersTreeProps {
   doc: EditableDoc
+  /** The numbers in the default names, shared with the rest of the studio. */
+  numbers: LayerNumbers
   selection: ReadonlySet<string>
   /** The whole next selection — the rail resolves plain / toggle / range itself. */
   onSelect: (ids: ReadonlySet<string>) => void
@@ -34,6 +44,12 @@ export interface LayersTreeProps {
   onRowMenu: (id: string, at: { x: number; y: number }, rename: () => void) => void
 }
 
+/** A row's own controls: shown on the row under the pointer or with the focus, always where nothing can hover. */
+const ON_ROW =
+  'opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 [@media(hover:none)]:opacity-100'
+
+const stop = (e: React.SyntheticEvent) => e.stopPropagation()
+
 interface DragState {
   ids: ReadonlySet<string>
   over: { rowId: string; edge: DropEdge } | null
@@ -44,7 +60,7 @@ const EDGE_PX = 28
 const EDGE_SPEED = 9
 
 export const LayersTree = memo(function LayersTree(props: LayersTreeProps) {
-  const rows = useMemo(() => layerRows(props.doc.items), [props.doc.items])
+  const rows = useMemo(() => layerRows(props.doc.items, props.numbers), [props.doc.items, props.numbers])
   const rowsRef = useRef(rows)
   rowsRef.current = rows
 
@@ -74,7 +90,7 @@ export const LayersTree = memo(function LayersTree(props: LayersTreeProps) {
   // Row handlers are identity-stable (they read `propsRef`) so `LayerRowView`
   // stays memoized; otherwise every row and its thumbnail re-renders on each
   // document change, which makes colour scrubbing slow on traced documents.
-  const clickRow = useCallback((id: string, e: React.PointerEvent) => {
+  const clickRow = useCallback((id: string, e: React.PointerEvent | React.MouseEvent) => {
     const p = propsRef.current
     if (e.shiftKey && anchorRef.current) {
       // The anchor survives a range click, so repeated shift-clicks re-span
@@ -264,7 +280,7 @@ const LayerRowView = memo(function LayerRowView({
   onMenu: (id: string, e: React.MouseEvent) => void
   dragging: boolean
   over: DropEdge | null
-  onPick: (id: string, e: React.PointerEvent) => void
+  onPick: (id: string, e: React.PointerEvent | React.MouseEvent) => void
   onGrip: (id: string, e: React.PointerEvent) => void
   onToggleVisible: (id: string) => void
   onToggleExpanded: (id: string) => void
@@ -287,6 +303,9 @@ const LayerRowView = memo(function LayerRowView({
     onRename(item.id, inputRef.current?.value ?? '')
   }
 
+  // The row picks on the press; a control in it acts on its own click, which the keyboard fires too.
+  const own = { onPointerDown: stop, onDoubleClick: stop }
+
   return (
     <div
       data-layer-row={item.id}
@@ -301,7 +320,7 @@ const LayerRowView = memo(function LayerRowView({
       onContextMenu={(e) => {
         if (!editing) onMenu(item.id, e)
       }}
-      className={`group relative flex h-8 shrink-0 cursor-default items-center gap-1 rounded-md pr-1 text-xs transition-colors ${
+      className={`group relative flex h-8 shrink-0 cursor-default items-center gap-1 rounded-md pr-1 text-xs transition-colors pointer-coarse:h-10 ${
         selected ? 'bg-accent-soft text-accent' : `text-ink-2 hover:bg-surface-3 ${hovered ? 'bg-surface-3' : ''}`
       } ${dragging ? 'opacity-40' : ''} ${over === 'into' ? 'ring-1 ring-accent' : ''}`}
       style={{ paddingLeft: depth * 12 }}
@@ -316,9 +335,11 @@ const LayerRowView = memo(function LayerRowView({
       >
         <button
           type="button"
-          aria-label="Reorder layer"
+          // A pointer's handle: the keyboard restacks with Ctrl+] and Ctrl+[.
+          tabIndex={-1}
+          aria-label={`Reorder ${label}`}
           onPointerDown={(e) => onGrip(item.id, e)}
-          className="flex h-6 w-3.5 shrink-0 cursor-grab items-center justify-center text-faint opacity-0 hover:text-ink group-hover:opacity-100"
+          className={`flex h-6 w-3.5 shrink-0 cursor-grab touch-none items-center justify-center text-faint hover:text-ink pointer-coarse:w-6 ${ON_ROW}`}
         >
           <GripVertical size={12} />
         </button>
@@ -335,12 +356,11 @@ const LayerRowView = memo(function LayerRowView({
         >
           <button
             type="button"
-            onPointerDown={(e) => {
-              e.stopPropagation()
-              onToggleExpanded(item.id)
-            }}
-            className="flex h-4 w-4 shrink-0 items-center justify-center text-faint hover:text-ink"
-            aria-label={item.expanded === false ? 'Expand group' : 'Collapse group'}
+            {...own}
+            onClick={() => onToggleExpanded(item.id)}
+            className="-mx-1 flex h-6 w-6 shrink-0 items-center justify-center rounded text-faint hover:text-ink"
+            aria-label={`${item.expanded === false ? 'Expand' : 'Collapse'} ${label}`}
+            aria-expanded={item.expanded !== false}
           >
             {item.expanded === false ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
           </button>
@@ -374,7 +394,17 @@ const LayerRowView = memo(function LayerRowView({
           className="min-w-0 flex-1 rounded border border-line bg-surface px-1 py-0.5 text-xs text-ink outline-none"
         />
       ) : (
-        <span className="min-w-0 flex-1 truncate">{label}</span>
+        <button
+          type="button"
+          aria-pressed={selected}
+          // The pointer already picked the row on its press.
+          onClick={(e) => {
+            if (e.detail === 0) onPick(item.id, e)
+          }}
+          className="min-w-0 flex-1 cursor-default truncate rounded text-left"
+        >
+          {label}
+        </button>
       )}
 
       <Tooltip
@@ -387,12 +417,11 @@ const LayerRowView = memo(function LayerRowView({
       >
         <button
           type="button"
-          onPointerDown={(e) => {
-            e.stopPropagation()
-            onToggleVisible(item.id)
-          }}
-          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded text-faint hover:text-ink ${
-            item.visible ? 'opacity-0 group-hover:opacity-100' : 'opacity-100'
+          {...own}
+          aria-label={`${item.visible ? 'Hide' : 'Show'} ${label}`}
+          onClick={() => onToggleVisible(item.id)}
+          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded text-faint hover:text-ink pointer-coarse:w-8 ${
+            item.visible ? ON_ROW : ''
           }`}
         >
           {item.visible ? <Eye size={13} /> : <EyeOff size={13} />}
@@ -401,11 +430,10 @@ const LayerRowView = memo(function LayerRowView({
       <Tooltip label={<TipLabel title="Delete layer" detail="Removes it from the drawing. Ctrl+Z brings it back." />}>
         <button
           type="button"
-          onPointerDown={(e) => {
-            e.stopPropagation()
-            onDelete(item.id)
-          }}
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-faint opacity-0 hover:text-bad group-hover:opacity-100"
+          {...own}
+          aria-label={`Delete ${label}`}
+          onClick={() => onDelete(item.id)}
+          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded text-faint hover:text-bad pointer-coarse:w-8 ${ON_ROW}`}
         >
           <Trash2 size={13} />
         </button>

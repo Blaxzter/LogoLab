@@ -25,6 +25,9 @@ import {
 const ZOOM_STEP = 1.4
 const CONTENT_STYLE = { '--pz-scale': 1 } as CSSProperties
 
+/** The camera holds the middle of the view, so a pane that changes size needs no correction. */
+const NOTHING = () => {}
+
 export function useBoardCamera(viewBox: readonly number[], active: boolean) {
   const [cam, setCam] = useState<Camera | null>(null)
   const [pane, setPane] = useState({ w: 0, h: 0 })
@@ -110,6 +113,7 @@ export function useBoardCamera(viewBox: readonly number[], active: boolean) {
     contentStyle: CONTENT_STYLE,
     zoomAround,
     panBy,
+    refit: NOTHING,
     zoomIn,
     zoomOut,
     reset,

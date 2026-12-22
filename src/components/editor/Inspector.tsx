@@ -26,7 +26,7 @@ import {
   ToggleLeft,
   ToggleRight,
 } from '../ui/icons'
-import type { EditableDoc, PathItem, Stroke } from '../../lib/path/types'
+import type { EditableDoc, GradientFill, PathItem, Stroke } from '../../lib/path/types'
 import { leadPath } from '../../lib/editor/paintMatch'
 import { hasScreenEyeDropper, pickScreenColor } from './screenColor'
 import type { AlignEdge, DistributeAxis } from '../../lib/editor/align'
@@ -37,7 +37,7 @@ import { NumberField } from '../ui/NumberField'
 import { RangeInput } from '../ui/RangeInput'
 import { useFrameCoalesced } from '../ui/useFrameCoalesced'
 import { normalizeHex } from '../../lib/colorUtils'
-import { docPalette } from './editorDoc'
+import { docPalette, gradientCss } from './editorDoc'
 import { drawingBounds, fitArtboardToDrawing, resizeArtboard, setArtboardMode } from '../../lib/editor/artboard'
 import { MAX_ARTBOARD, MIN_ARTBOARD } from './artboards'
 
@@ -101,7 +101,7 @@ export function Inspector({
         </div>
         {palette.length > 0 && (
           <div className="mt-4">
-            <h4 className="field-label mb-1.5">Document colours</h4>
+            <h3 className="field-label mb-1.5">Document colors</h3>
             <Palette palette={palette} />
           </div>
         )}
@@ -113,7 +113,8 @@ export function Inspector({
   // without one the selection is only empty groups or raw markup.
   const paintReason = lead
     ? null
-    : 'Nothing paintable is selected. Imported markup keeps its own paint and can\u2019t be recoloured here.'
+    : 'Nothing paintable is selected. Imported markup keeps its own paint and can\u2019t be recolored here.'
+  const noFill = lead?.fill === 'none' && !lead.gradient
   const spreadReason = canDistribute
     ? null
     : 'Select three or more items. Spacing two of them evenly is the same as aligning them.'
@@ -125,7 +126,7 @@ export function Inspector({
           <AlignBtn label="Align left" note={ALIGN_REF} onClick={() => onAlign('left')}>
             <AlignStartVertical size={14} />
           </AlignBtn>
-          <AlignBtn label="Centre horizontally" note={ALIGN_REF} onClick={() => onAlign('hcenter')}>
+          <AlignBtn label="Center horizontally" note={ALIGN_REF} onClick={() => onAlign('hcenter')}>
             <AlignCenterVertical size={14} />
           </AlignBtn>
           <AlignBtn label="Align right" note={ALIGN_REF} onClick={() => onAlign('right')}>
@@ -134,7 +135,7 @@ export function Inspector({
           <AlignBtn label="Align top" note={ALIGN_REF} onClick={() => onAlign('top')}>
             <AlignStartHorizontal size={14} />
           </AlignBtn>
-          <AlignBtn label="Centre vertically" note={ALIGN_REF} onClick={() => onAlign('vcenter')}>
+          <AlignBtn label="Center vertically" note={ALIGN_REF} onClick={() => onAlign('vcenter')}>
             <AlignCenterHorizontal size={14} />
           </AlignBtn>
           <AlignBtn label="Align bottom" note={ALIGN_REF} onClick={() => onAlign('bottom')}>
@@ -211,15 +212,18 @@ export function Inspector({
       <Section title="Fill">
         <div className="flex items-center gap-2">
           <ColorWell
-            label="Fill colour"
+            label="Fill color"
             note="Drag in the picker to preview live. The whole drag is one undo step."
             reason={paintReason}
             value={lead?.fill ?? '#000000'}
+            gradient={lead?.gradient}
             onChange={(c) => onFill(c, true)}
           />
           <HexField
-            tip="Fill colour as a hex code. Applies on Enter or when you leave the field."
-            value={lead?.fill ?? '#000000'}
+            label="Fill color value"
+            tip="Fill color as a hex code. Applies on Enter or when you leave the field."
+            value={lead?.gradient ? '' : (lead?.fill ?? '#000000')}
+            placeholder={lead?.gradient ? 'Gradient' : undefined}
             onCommit={(hex) => onFill(hex)}
           />
           <ScreenPickBtn label="Pick the fill from the screen" reason={paintReason} onPick={(hex) => onFill(hex)} />
@@ -227,13 +231,15 @@ export function Inspector({
             label="No fill"
             note="Clears the fill so the shape paints only its stroke, if it has one."
             reason={paintReason}
+            pressed={noFill}
             onClick={() => onFill('none')}
-            className={`btn btn-secondary h-8 gap-1 px-2 text-xs ${lead?.fill === 'none' ? 'is-active' : ''}`}
+            className={`btn btn-secondary h-8 gap-1 px-2 text-xs ${noFill ? 'is-active' : ''}`}
           >
             <Ban size={13} />
             None
           </ActionButton>
         </div>
+        {lead?.gradient && <p className="mt-1.5 text-[0.7rem] text-muted">Picking a color replaces the gradient.</p>}
 
         {palette.length > 0 && <Palette palette={palette} onPick={pickPaletteColor} />}
 
@@ -248,13 +254,14 @@ export function Inspector({
         </div>
 
         {/* Fill rule: which parts of a compound or self-crossing path count as inside. */}
-        <div className="mt-2 flex gap-1">
+        <div role="group" aria-label="Fill rule" className="mt-2 flex gap-1">
           {FILL_RULES.map((r) => (
             <ActionButton
               key={r.id}
               label={r.label}
               note={r.note}
               reason={paintReason}
+              pressed={lead?.fillRule === r.id}
               onClick={() => onFillRule(r.id)}
               className={`btn btn-secondary h-7 flex-1 px-2 text-[0.7rem] ${
                 lead?.fillRule === r.id ? 'is-active' : ''
@@ -285,13 +292,14 @@ function StrokeSection({
     <Section title="Stroke">
       <div className="flex items-center gap-2">
         <ColorWell
-          label="Stroke colour"
+          label="Stroke color"
           note="Drag in the picker to preview live. The whole drag is one undo step."
           value={base.color}
           onChange={(c) => onStroke({ ...base, color: c }, true)}
         />
         <HexField
-          tip="Stroke colour as a hex code. Applies on Enter or when you leave the field."
+          label="Stroke color value"
+          tip="Stroke color as a hex code. Applies on Enter or when you leave the field."
           value={base.color}
           onCommit={(c) => onStroke({ ...base, color: c })}
         />
@@ -299,6 +307,8 @@ function StrokeSection({
         <ActionButton
           label={on ? 'Stroke on' : 'Stroke off'}
           note={on ? 'Click to remove the outline entirely.' : 'Click to give the selection an outline.'}
+          ariaLabel="Stroke"
+          pressed={on}
           onClick={() => onStroke(on ? null : base)}
           className={`btn btn-secondary h-8 gap-1 px-2 text-xs ${on ? 'is-active' : ''}`}
         >
@@ -342,31 +352,33 @@ function StrokeSection({
               onChange={(v) => onStroke({ ...base, opacity: v / 100 }, true)}
             />
           </div>
-          <div className="mt-2 flex gap-1">
-            {DASHES.map(({ dash, label, note }) => (
-              <ActionButton
-                key={label}
-                label={label}
-                note={note}
-                onClick={() => onStroke({ ...base, dash: dash.length ? dash : undefined })}
-                className={`btn btn-secondary h-7 flex-1 px-1 ${
-                  (base.dash?.join(',') ?? '') === dash.join(',') ? 'is-active' : ''
-                }`}
-              >
-                <svg width="34" height="8" aria-hidden>
-                  <line
-                    x1="1"
-                    y1="4"
-                    x2="33"
-                    y2="4"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeDasharray={dash.length ? dash.join(' ') : undefined}
-                    strokeLinecap="round"
-                  />
-                </svg>
-              </ActionButton>
-            ))}
+          <div role="group" aria-label="Line style" className="mt-2 flex gap-1">
+            {DASHES.map(({ dash, label, note }) => {
+              const picked = (base.dash?.join(',') ?? '') === dash.join(',')
+              return (
+                <ActionButton
+                  key={label}
+                  label={label}
+                  note={note}
+                  pressed={picked}
+                  onClick={() => onStroke({ ...base, dash: dash.length ? dash : undefined })}
+                  className={`btn btn-secondary h-7 flex-1 px-1 ${picked ? 'is-active' : ''}`}
+                >
+                  <svg width="34" height="8" aria-hidden>
+                    <line
+                      x1="1"
+                      y1="4"
+                      x2="33"
+                      y2="4"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeDasharray={dash.length ? dash.join(' ') : undefined}
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </ActionButton>
+              )
+            })}
           </div>
         </>
       )}
@@ -375,7 +387,7 @@ function StrokeSection({
 }
 
 /**
- * The document-colours strip. Memoized: traced art can have hundreds of
+ * The document-colors strip. Memoized: traced art can have hundreds of
  * distinct fills, and the strip only needs to re-render when its list changes.
  */
 const Palette = memo(function Palette({
@@ -385,30 +397,48 @@ const Palette = memo(function Palette({
   palette: { color: string; count: number }[]
   onPick?: (color: string) => void
 }) {
-  // Native `title` rather than <Tooltip>: there can be hundreds of swatches,
-  // and each Tooltip carries its own state and portal.
+  // One tooltip for the strip, naming the swatch under the pointer: there can be
+  // hundreds of swatches, and each Tooltip carries its own state and portal.
+  const [hovered, setHovered] = useState<string | null>(null)
+  const at = palette.find((p) => p.color === hovered)
+  const used = (n: number) => `Used by ${n} path${n === 1 ? '' : 's'}.`
   return (
-    <div className={onPick ? 'mt-2 flex flex-wrap gap-1' : 'flex flex-wrap gap-1'}>
-      {palette.map((p) =>
-        onPick ? (
-          <button
-            key={p.color}
-            type="button"
-            title={`${p.color}: click to apply to the selection (${p.count} path${p.count === 1 ? '' : 's'} use it)`}
-            onClick={() => onPick(p.color)}
-            className="h-5 w-5 rounded ring-1 ring-line transition-transform hover:scale-110"
-            style={{ backgroundColor: p.color }}
-          />
-        ) : (
-          <span
-            key={p.color}
-            title={`${p.color} · ${p.count} path${p.count === 1 ? '' : 's'}`}
-            className="h-5 w-5 rounded ring-1 ring-line"
-            style={{ backgroundColor: p.color }}
-          />
-        ),
-      )}
-    </div>
+    <Tooltip
+      label={
+        <TipLabel
+          title={at?.color ?? 'Document colors'}
+          detail={at ? `${used(at.count)}${onPick ? ' Click to fill the selection with it.' : ''}` : undefined}
+        />
+      }
+    >
+      <div
+        className={onPick ? 'mt-2 flex flex-wrap gap-1' : 'flex flex-wrap gap-1'}
+        onPointerOver={(e) => setHovered((e.target as HTMLElement).dataset.color ?? null)}
+      >
+        {palette.map((p) =>
+          onPick ? (
+            <button
+              key={p.color}
+              type="button"
+              data-color={p.color}
+              aria-label={`Fill with ${p.color}`}
+              onClick={() => onPick(p.color)}
+              className="h-5 w-5 rounded ring-1 ring-line-strong transition-transform hover:scale-110 pointer-coarse:h-7 pointer-coarse:w-7"
+              style={{ backgroundColor: p.color }}
+            />
+          ) : (
+            <span
+              key={p.color}
+              role="img"
+              data-color={p.color}
+              aria-label={`${p.color}. ${used(p.count)}`}
+              className="h-5 w-5 rounded ring-1 ring-line-strong"
+              style={{ backgroundColor: p.color }}
+            />
+          ),
+        )}
+      </div>
+    </Tooltip>
   )
 })
 
@@ -588,7 +618,7 @@ export function ModeBtn({
 export function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section>
-      <h4 className="field-label mb-1.5">{title}</h4>
+      <h3 className="field-label mb-1.5">{title}</h3>
       {children}
     </section>
   )
@@ -625,19 +655,23 @@ function AlignBtn({
 
 function ColorWell({
   value,
+  gradient,
   onChange,
   label,
   note,
   reason,
 }: {
   value: string
+  /** The paint, when it is a gradient; `value` then only seeds the picker. */
+  gradient?: GradientFill
   onChange: (v: string) => void
   label: string
   note?: string
   reason?: string | null
 }) {
   // `none` is no paint; don't show the picker's black fallback as if it were.
-  const none = value.trim().toLowerCase() === 'none'
+  const none = !gradient && value.trim().toLowerCase() === 'none'
+  const state = none ? ': none' : gradient ? ': gradient' : ''
   const off = isOff(reason)
   // The picker fires on every pointer move; the drawing only needs a frame's worth.
   const change = useFrameCoalesced(onChange)
@@ -645,10 +679,10 @@ function ColorWell({
   // pointer events (see ui/ActionButton.tsx), while the well still gets hover
   // and the picker's bubbled focus.
   return (
-    <Tooltip label={<TipLabel title={none ? `${label}: none` : label} detail={off ? reason : note} />}>
+    <Tooltip label={<TipLabel title={label + state} detail={off ? reason : note} />}>
       <span
-        className={`relative h-8 w-8 shrink-0 overflow-hidden rounded-md ring-1 ring-line-strong ${
-          none ? 'checkerboard' : ''
+        className={`relative h-8 w-8 shrink-0 overflow-hidden rounded-md ring-1 ring-line-strong has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent ${
+          none || gradient ? 'checkerboard' : ''
         } ${off ? 'opacity-40' : ''}`}
       >
         {none ? (
@@ -656,7 +690,7 @@ function ColorWell({
             <line x1="4" y1="28" x2="28" y2="4" stroke="#d6453d" strokeWidth="3" />
           </svg>
         ) : (
-          <span className="absolute inset-0" style={{ backgroundColor: value }} />
+          <span className="absolute inset-0" style={{ background: gradient ? gradientCss(gradient) : value }} />
         )}
         <input
           type="color"
@@ -664,7 +698,7 @@ function ColorWell({
           aria-disabled={off || undefined}
           onChange={off ? undefined : (e) => change(e.target.value)}
           className={`absolute inset-0 opacity-0 ${off ? 'cursor-not-allowed' : 'cursor-pointer'}`}
-          aria-label={label}
+          aria-label={label + state}
         />
       </span>
     </Tooltip>
@@ -672,7 +706,7 @@ function ColorWell({
 }
 
 /**
- * The browser's eyedropper, for a colour from anywhere on screen (a reference
+ * The browser's eyedropper, for a color from anywhere on screen (a reference
  * image in another window included). Not rendered where the browser has none.
  */
 function ScreenPickBtn({
@@ -688,7 +722,7 @@ function ScreenPickBtn({
   return (
     <ActionButton
       label={label}
-      note="Click anywhere on the screen to take that colour; Esc cancels. To copy a whole shape's look, use the Eyedropper tool (I)."
+      note="Click anywhere on the screen to take that color; Esc cancels. To copy a whole shape's look, use the Eyedropper tool (I)."
       reason={reason}
       onClick={() => {
         void pickScreenColor().then((hex) => {
@@ -702,18 +736,32 @@ function ScreenPickBtn({
   )
 }
 
-function HexField({ value, onCommit, tip }: { value: string; onCommit: (v: string) => void; tip: string }) {
+function HexField({
+  value,
+  onCommit,
+  label,
+  tip,
+  placeholder,
+}: {
+  value: string
+  onCommit: (v: string) => void
+  label: string
+  tip: string
+  placeholder?: string
+}) {
   const [draft, setDraft] = useState(value)
   useEffect(() => setDraft(value), [value])
   const commit = () => {
     const hex = normalizeHex(draft)
-    if (hex) onCommit(hex)
+    if (hex && hex !== normalizeHex(value)) onCommit(hex)
     else setDraft(value)
   }
   return (
     <Tooltip label={tip}>
       <input
+        aria-label={label}
         value={draft}
+        placeholder={placeholder}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
         onKeyDown={(e) => {
@@ -725,7 +773,7 @@ function HexField({ value, onCommit, tip }: { value: string; onCommit: (v: strin
           e.stopPropagation()
         }}
         spellCheck={false}
-        className="input h-8 min-w-0 flex-1 font-mono text-xs"
+        className="input h-8 min-w-0 flex-1 px-2 font-mono text-xs"
       />
     </Tooltip>
   )
@@ -778,7 +826,7 @@ function SegRow({
   onChange: (v: string) => void
 }) {
   return (
-    <div>
+    <div role="group" aria-label={label}>
       <span className="mb-1 block text-[0.7rem] text-muted">{label}</span>
       <div className="flex gap-0.5">
         {options.map((o) => (
@@ -786,6 +834,7 @@ function SegRow({
             key={o.id}
             label={o.label}
             note={o.note}
+            pressed={value === o.id}
             onClick={() => onChange(o.id)}
             className={`btn btn-secondary min-w-0 flex-1 px-0.5 text-[0.6rem] capitalize ${
               o.glyph ? 'h-auto flex-col gap-0.5 py-1' : 'h-7 text-[0.65rem]'

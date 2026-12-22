@@ -13,7 +13,7 @@ import {
   resizeArtboard,
   setArtboardMode,
 } from '../src/lib/editor/artboard.ts'
-import { cameraView, fitCamera, panCamera, zoomCamera } from '../src/lib/editor/camera.ts'
+import { cameraView, FIXED_MARGIN_PX, fitCamera, fixedView, panCamera, zoomCamera } from '../src/lib/editor/camera.ts'
 
 const rect = (id: string, x: number, y: number, w: number, h: number, extra: Partial<PathItem> = {}): PathItem => ({
   kind: 'path',
@@ -120,4 +120,22 @@ test('the board camera: the view fills the pane, pans 1:1, zooms about the point
   assert.ok(z.ppu < cam.ppu)
   // …and the clamp holds.
   assert.equal(zoomCamera(cam, 0, 0, 1000, 500, 1e-6, cam.ppu, cam.ppu), cam)
+})
+
+test('a fixed artboard is centered with room for the handles around it', () => {
+  const box = { x: 10, y: 20, w: 512, h: 512 }
+  for (const [w, h] of [
+    [960, 760],
+    [390, 700],
+  ]) {
+    const v = fixedView(box, w, h)
+    const ppu = w / v.w
+    assert.ok(Math.abs(ppu - h / v.h) < 1e-9, 'one scale both ways')
+    const left = (box.x - v.x) * ppu
+    const top = (box.y - v.y) * ppu
+    assert.ok(Math.abs(Math.min(left, top) - FIXED_MARGIN_PX) < 1e-6, `margin at ${w}x${h}`)
+    assert.ok(Math.abs(v.x + v.w / 2 - 266) < 1e-9 && Math.abs(v.y + v.h / 2 - 276) < 1e-9, 'centered')
+  }
+  // A pane narrower than two margins still shows the artboard.
+  assert.ok(fixedView(box, 40, 40).w < Infinity)
 })

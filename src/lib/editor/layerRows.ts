@@ -32,18 +32,26 @@ export interface DropSpot {
 /** Which third of a row the pointer is over. */
 export type DropEdge = 'above' | 'below' | 'into'
 
+/** Item id → the number in its default name. */
+export type LayerNumbers = Map<string, number>
+
 /**
- * Every visible row, top of the stack first. Numbering runs in paint order so
- * adding a shape doesn't renumber the existing rows.
+ * Every visible row, top of the stack first. New items are numbered in paint
+ * order, after the highest number in use. `numbers` remembers them: with the
+ * same map passed every time, restacking a layer doesn't rename it.
  */
-export function layerRows(items: readonly DocItem[]): LayerRow[] {
-  const numbers = new Map<string, number>()
+export function layerRows(items: readonly DocItem[], numbers: LayerNumbers = new Map()): LayerRow[] {
+  const fresh: DocItem[] = []
   let pathIndex = 0
   let groupIndex = 0
   walkItems(items, (item) => {
     if (isInert(item)) return
-    numbers.set(item.id, isGroup(item) ? ++groupIndex : ++pathIndex)
+    const known = numbers.get(item.id)
+    if (known === undefined) fresh.push(item)
+    else if (isGroup(item)) groupIndex = Math.max(groupIndex, known)
+    else pathIndex = Math.max(pathIndex, known)
   })
+  for (const item of fresh) numbers.set(item.id, isGroup(item) ? ++groupIndex : ++pathIndex)
 
   const rows: LayerRow[] = []
   const walk = (list: readonly DocItem[], depth: number, parentId: string | null) => {

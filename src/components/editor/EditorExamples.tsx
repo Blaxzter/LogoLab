@@ -28,7 +28,7 @@ export const EDITOR_EXAMPLES: EditorExample[] = [
   {
     file: 'bloom.svg',
     name: 'Bloom',
-    blurb: 'Three see-through circles to restack, group and recolour.',
+    blurb: 'Three see-through circles to restack, group and recolor.',
   },
   {
     file: 'orbit.svg',
@@ -43,7 +43,7 @@ export const EDITOR_EXAMPLES: EditorExample[] = [
   {
     file: 'aurora.svg',
     name: 'Aurora',
-    blurb: 'A gradient app icon. Edit the stops and keep the rounded frame.',
+    blurb: 'A gradient app icon. Reshape it, or swap the gradient for a flat color.',
   },
   {
     file: 'nebula.svg',
@@ -103,7 +103,11 @@ export function EditorExampleGrid({ onOpen, className }: EditorExampleGridProps)
           />
         ))}
       </div>
-      {error && <p className="text-xs text-bad">{error}</p>}
+      {error && (
+        <p role="alert" className="text-xs text-bad">
+          {error}
+        </p>
+      )}
     </div>
   )
 }

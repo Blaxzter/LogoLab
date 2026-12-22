@@ -327,7 +327,11 @@ export function FontPicker({
                   </span>
                 </span>
               </button>
-              {error && <p className="px-2 pb-1 text-[0.65rem] text-red-600 dark:text-red-400">{error}</p>}
+              {error && (
+                <p role="alert" className="px-2 pb-1 text-[0.65rem] text-bad">
+                  {error}
+                </p>
+              )}
               <input
                 ref={fileRef}
                 type="file"
