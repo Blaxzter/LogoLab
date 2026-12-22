@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>UI map</title>
+<meta name="claude:search" content="A zoomable canvas with every screen of an app, laid out in rows by area, like a Figma or Canva board. Pan and zoom, open a screen as live markup, follow user flows step by step, compare before and after, and read the review findings pinned to each screen.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="viewer.css">
+</head>
+<body>
+<div id="app">
+  <aside id="rail" aria-label="Map contents">
+    <header>
+      <h1 id="title">UI map</h1>
+      <p id="stamp"></p>
+    </header>
+    <div role="tablist" aria-label="Show" id="tabs">
+      <button role="tab" id="tab-screens" aria-controls="list" aria-selected="true">Screens</button>
+      <button role="tab" id="tab-flows" aria-controls="list" aria-selected="false" tabindex="-1">Flows</button>
+      <button role="tab" id="tab-review" aria-controls="list" aria-selected="false" tabindex="-1">Review</button>
+    </div>
+    <div id="tools">
+      <input id="search" type="search" placeholder="Find a screen or finding" aria-label="Find a screen or finding">
+      <div id="chips" role="group" aria-label="Filter"></div>
+    </div>
+    <div id="list" role="tabpanel" aria-labelledby="tab-screens" tabindex="-1"></div>
+  </aside>
+  <main id="stage" aria-label="Canvas">
+    <div id="world"><svg id="paths" aria-hidden="true"></svg></div>
+    <p id="loading">Loading the map…</p>
+    <div id="bar" role="toolbar" aria-label="View">
+      <button id="menu" aria-label="Contents" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button>
+      <button id="out" aria-label="Zoom out"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12"/></svg></button>
+      <output id="zoom">100%</output>
+      <button id="in" aria-label="Zoom in"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M10 4v12"/></svg></button>
+      <button id="fit">Fit all</button>
+      <span id="versions" role="group" aria-label="Version" hidden>
+        <button id="show-after" aria-pressed="true">After</button><button id="show-before" aria-pressed="false">Before</button>
+      </span>
+    </div>
+    <section id="walk" aria-label="Flow" hidden>
+      <button id="prev">Back</button>
+      <p id="step" aria-live="polite"></p>
+      <button id="next">Next</button>
+    </section>
+  </main>
+  <aside id="detail" aria-label="Details" hidden></aside>
+</div>
+<script src="viewer.js"></script>
+</body>
+</html>
