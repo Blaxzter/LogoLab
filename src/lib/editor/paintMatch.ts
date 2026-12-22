@@ -65,8 +65,12 @@ function near(a: number, b: number): boolean {
   return Math.abs(a - b) <= 1e-4
 }
 
-/** Same fill paint: a solid matches a solid of the same colour, a gradient an equal gradient, none none. */
+/** Same fill paint: a solid matches a solid of the same colour, a gradient an equal gradient, none none —
+ *  and the fills laid over it (`overlays`) agree one for one. */
 export function sameFill(a: PathItem, b: PathItem): boolean {
+  const oa = a.overlays ?? []
+  const ob = b.overlays ?? []
+  if (oa.length !== ob.length || !oa.every((g, k) => sameGradient(g, ob[k]))) return false
   if (a.gradient || b.gradient) return !!a.gradient && !!b.gradient && sameGradient(a.gradient, b.gradient)
   return colorKey(a.fill) === colorKey(b.fill)
 }

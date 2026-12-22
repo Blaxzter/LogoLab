@@ -10,7 +10,7 @@
 // k-means quantization (quantize.ts) survives only as a fallback / UI palette.
 
 import type { VectorizeOptions } from '../../types'
-import type { EditableDoc, GradientFill, PathItem, SubPath } from '../path/types'
+import type { EditableDoc, GradientFill, PathItem } from '../path/types'
 import type { TraceProgress, QuantizeResult } from './types'
 import { segmentImage, DEFAULT_SEGMENT_OPTIONS, type SegmentOptions } from './segment.ts'
 import { despeckleComponents, segmentFlatPalette, type PaletteSegmentOptions } from './paletteSegment.ts'
@@ -892,20 +892,10 @@ export async function traceImage(
     // composites correctly; stacking never paints a translucent region over another
     // or anything over the parts of it that show.
     if (c.a !== undefined && c.a < 255) base.fillOpacity = c.a / 255
+    // The layered paint's translucent layers are further fills of this one shape: its
+    // outline is written once, however many layers it carries (PathItem.overlays).
+    if (paint.overlays && paint.overlays.length > 0) base.overlays = paint.overlays
     items.push(base)
-    if (paint.overlays) {
-      paint.overlays.forEach((ov, k) => {
-        items.push({
-          kind: 'path',
-          id: `${id}-glow-${k}`,
-          fill: rgbToHex(c.r, c.g, c.b),
-          fillRule,
-          subPaths: cloneSubPaths(subPaths),
-          gradient: ov,
-          visible: true,
-        })
-      })
-    }
   }
   stage('materialize')
   return { viewBox: [0, 0, width, height], items, topology }
@@ -974,21 +964,6 @@ function stride(xs: number[], ys: number[], rs: number[], gs: number[], bs: numb
     k++
   }
   return { xs: X, ys: Y, rs: R, gs: G, bs: B, n: k }
-}
-
-/** Deep-clone a subpath list so a glow overlay's geometry is independent of the
- *  base item's (no shared-reference aliasing when either is later edited). */
-function cloneSubPaths(subPaths: SubPath[]): SubPath[] {
-  return subPaths.map((sp) => ({
-    closed: sp.closed,
-    nodes: sp.nodes.map((n) => ({
-      x: n.x,
-      y: n.y,
-      hIn: n.hIn ? { x: n.hIn.x, y: n.hIn.y } : null,
-      hOut: n.hOut ? { x: n.hOut.x, y: n.hOut.y } : null,
-      kind: n.kind,
-    })),
-  }))
 }
 
 /**

@@ -112,6 +112,7 @@ function transformPath(item: PathItem, m: Affine): PathItem {
     if (item.stroke.dash) out.stroke.dash = item.stroke.dash.map((d) => d * s)
   }
   if (item.gradient) out.gradient = transformGradient(item.gradient, m, s)
+  if (item.overlays) out.overlays = item.overlays.map((g) => transformGradient(g, m, s))
   return out
 }
 

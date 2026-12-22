@@ -71,6 +71,11 @@ export function rasterizeDoc(
       fillCoverage(polys, item.fillRule, width, height, cov)
       const paint = item.gradient ? makeGradientPaint(item.gradient, vbx, vby, scale) : makeSolidPaint(item.fill)
       compositeCoverage(paint, item.fillOpacity ?? 1, width, height, cov, R, G, B)
+      // The fills over it, on the same coverage: each `<use>` the SVG writes paints the
+      // outline again, so the anti-aliased rim is composited once per fill there too.
+      for (const ov of item.overlays ?? []) {
+        compositeCoverage(makeGradientPaint(ov, vbx, vby, scale), 1, width, height, cov, R, G, B)
+      }
     }
     // The stroke, painted over the fill as SVG does. Its coverage is the nonzero union of
     // the outline polygons `strokePolygons` builds, so overlaps at joins never double-count.

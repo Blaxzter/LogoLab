@@ -291,13 +291,17 @@ test('freeform-blend traces as ONE shape under layers, closer than bands or a ra
   }
   const grad = await score(true)
   const paths = grad.doc.items.filter((i) => i.kind === 'path')
-  const overlays = paths.filter((i) => i.id.includes('-glow-'))
+  const overlays = paths.flatMap((i) => i.overlays ?? [])
   // The page and the shape: Step 3d joined the pieces the single-gradient merge left apart
-  // (it was two regions with a ragged seam between them), and the paint is layered.
-  assert.equal(paths.length - overlays.length, 2, `regions: ${paths.map((i) => i.id).join(' ')}`)
+  // (it was two regions with a ragged seam between them), and the paint is layered — as
+  // fills on the shape's ONE path, not as copies of it.
+  assert.equal(paths.length, 2, `regions: ${paths.map((i) => i.id).join(' ')}`)
   assert.ok(overlays.length >= 2, `${overlays.length} overlays`)
   for (const ov of overlays) {
-    assert.ok(ov.kind === 'path' && ov.gradient?.stops.some((s) => (s.opacity ?? 1) < 1), 'an overlay is translucent')
+    assert.ok(
+      ov.stops.some((s) => (s.opacity ?? 1) < 1),
+      'an overlay is translucent',
+    )
   }
   // 6.19 before the layered paint (two ramps and a seam), 2.29 with it; flat bands read 3.19.
   assert.ok(grad.de < 3, `gradients on: mean ΔE ${grad.de.toFixed(2)}`)

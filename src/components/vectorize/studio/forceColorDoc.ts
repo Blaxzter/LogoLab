@@ -20,6 +20,7 @@ export function forceColorDoc(doc: EditableDoc, color: string): EditableDoc {
               ...it,
               fill: color,
               gradient: undefined,
+              overlays: undefined,
               ...(it.stroke ? { stroke: { ...it.stroke, color } } : {}),
             },
     ),
