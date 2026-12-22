@@ -5,6 +5,7 @@
 
 import { useCallback, useState } from 'react'
 import { useSheetStore } from '../../state/sheetStore'
+import { clearFailure } from '../../lib/report/failureNotice'
 import { ExampleCard } from '../intake/ExamplesDialog'
 import { readSheetFile } from './sheetIo'
 
@@ -25,7 +26,7 @@ export const SHEET_EXAMPLES: SheetExample[] = [
   {
     file: 'travel.webp',
     name: 'Travel',
-    blurb: 'Sixteen flat colour icons on cream paper, traced in colour.',
+    blurb: 'Sixteen flat color icons on cream paper, traced in color.',
   },
   {
     file: 'smart-home.webp',
@@ -59,6 +60,7 @@ export function SheetExampleGrid({ className }: { className?: string }) {
     async (ex: SheetExample) => {
       if (loadingFile) return
       setError(null)
+      clearFailure()
       setLoadingFile(ex.file)
       try {
         const res = await fetch(sheetUrl(ex.file))
@@ -80,11 +82,17 @@ export function SheetExampleGrid({ className }: { className?: string }) {
 
   return (
     <div className="flex flex-col gap-3">
+      {error && (
+        <p role="alert" className="text-sm text-bad">
+          {error}
+        </p>
+      )}
       <div className={`grid gap-3 ${className ?? 'sm:grid-cols-2'}`}>
         {SHEET_EXAMPLES.map((ex) => (
           <ExampleCard
             key={ex.file}
-            url={sheetUrl(ex.file)}
+            // A small copy: thin lines break up when 2048px are scaled to a card.
+            url={sheetUrl(`thumbs/${ex.file}`)}
             file={ex.file}
             name={ex.name}
             blurb={ex.blurb}
@@ -95,7 +103,6 @@ export function SheetExampleGrid({ className }: { className?: string }) {
           />
         ))}
       </div>
-      {error && <p className="text-xs text-bad">{error}</p>}
     </div>
   )
 }

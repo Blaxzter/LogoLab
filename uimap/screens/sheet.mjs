@@ -46,6 +46,21 @@ async function section(page, name) {
   await head.evaluate((el) => el.scrollIntoView({ block: 'start' }))
 }
 
+/** Opens the nth icon, gives its first shape another color and goes back to the grid. */
+async function recolor(page, n) {
+  await card(page, n).getByRole('button').first().click()
+  await button(page, 'Done').waitFor()
+  const well = page.locator('main input[type=color]').last()
+  await well.waitFor({ state: 'attached' })
+  await well.evaluate((el) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, '#d02020')
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+    el.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await sleep(1200)
+  await button(page, 'Done').click()
+}
+
 /** A white page with nothing drawn on it. */
 async function blankSheet(page) {
   const png = await page.evaluate(() => {
@@ -127,6 +142,18 @@ export const SCREENS = [
     },
   },
   {
+    id: 'sheet-edited',
+    title: 'An icon edited by hand',
+    path: '/sheet',
+    note: 'The card says so, and Re-trace all leaves the icon as it is.',
+    setup: async (page) => {
+      await sheet(page, 'Weather')
+      await trace(page)
+      await recolor(page, 1)
+      await seen(page.getByText('edited', { exact: true })).waitFor()
+    },
+  },
+  {
     id: 'sheet-boxes',
     title: 'Checking the split',
     path: '/sheet',
@@ -167,6 +194,19 @@ export const SCREENS = [
       await boxes(page)
       await button(page, /^Grid$/).click()
       await seen(page.getByText('Gutter', { exact: true })).waitFor()
+    },
+  },
+  {
+    id: 'sheet-resplit',
+    title: 'Traces dropped by a new split',
+    path: '/sheet',
+    note: 'Traces whose icon is still there are kept; the rest can be taken back.',
+    settle: 900,
+    setup: async (page) => {
+      await sheet(page, 'Weather')
+      await trace(page)
+      await button(page, /^Grid$/).click()
+      await seen(page.getByRole('button', { name: 'Undo', exact: true })).waitFor()
     },
   },
   {
@@ -256,6 +296,18 @@ export const SCREENS = [
       })
     },
   },
+  {
+    id: 'sheet-phone-settings',
+    title: 'Sheet settings on a phone',
+    path: '/sheet',
+    viewport: 'phone',
+    note: 'The rail as a sheet over the icons.',
+    setup: async (page) => {
+      await sheet(page, 'Travel')
+      await button(page, 'Settings').click()
+      await page.getByRole('dialog', { name: 'Sheet settings' }).waitFor()
+    },
+  },
 ]
 
 export const FLOWS = [
@@ -268,8 +320,8 @@ export const FLOWS = [
       { screen: 'sheet-empty', do: 'Drops her picture, or picks an example sheet' },
       { screen: 'sheet-found', do: 'Checks that every icon is there, then starts the trace' },
       { screen: 'sheet-tracing', do: 'Watches the icons turn into SVGs' },
-      { screen: 'sheet-traced', do: 'Looks for the download' },
-      { screen: 'sheet-export', do: 'Downloads the zip' },
+      { screen: 'sheet-traced', do: 'Presses Download zip' },
+      { screen: 'sheet-export', do: 'Or picks PNGs too, further down the rail' },
     ],
   },
   {
@@ -292,6 +344,7 @@ export const FLOWS = [
     steps: [
       { screen: 'sheet-traced', do: 'Opens the icon' },
       { screen: 'sheet-icon', do: 'Changes its settings or nodes and presses Done' },
+      { screen: 'sheet-edited', do: 'Sees which icon was changed by hand' },
       { screen: 'sheet-export', do: 'Downloads the zip' },
     ],
   },

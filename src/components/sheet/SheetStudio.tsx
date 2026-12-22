@@ -3,8 +3,19 @@
 // is opened — the full vectorizer on that single icon.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Grid2x2, Layers, Loader2, MousePointer2, Play, Scissors, SlidersHorizontal, Square } from '../ui/icons'
-import { useCheckerClass } from '../../state/store'
+import {
+  Download,
+  Grid2x2,
+  Layers,
+  Loader2,
+  MousePointer2,
+  Play,
+  Scissors,
+  SlidersHorizontal,
+  Square,
+} from '../ui/icons'
+import { useCheckerClass, useStore } from '../../state/store'
+import { overlayOpen } from '../../hooks/useDialogFocus'
 import { usePanZoom } from '../../hooks/usePanZoom'
 import { useSheetStore } from '../../state/sheetStore'
 import { Button } from '../ui/Button'
@@ -12,20 +23,50 @@ import { Segmented } from '../ui/controls'
 import { CheckerToggle } from '../ui/CheckerToggle'
 import { ZoomControls } from '../ui/ZoomControls'
 import { Sheet } from '../ui/Sheet'
+import { Tooltip } from '../ui/Tooltip'
 import { StudioActionBar, StudioDesktopToolbar, StudioTopBar } from '../studio/StudioBar'
 import { LegalLinksInline } from '../legal/LegalFooter'
 import { ReportFailureLink } from '../report/ReportIssue'
 import { logError } from '../../lib/report/errorLog'
-import { raiseFailure } from '../../lib/report/failureNotice'
+import { clearFailure, raiseFailure } from '../../lib/report/failureNotice'
+import { announce } from '../../lib/announce'
 import { downloadBlob } from '../../lib/export/download'
-import { exportName } from '../../lib/sheet'
+import { DETECT_DEFAULTS, estimateBackground, exportName } from '../../lib/sheet'
+import { needsTrace } from '../../lib/sheet/resplit'
+import type { ImageDataLike } from '../../lib/sheet'
 import { SheetControls, SheetControlsBody } from './SheetControls'
 import { SheetStage } from './SheetStage'
 import { IconGrid } from './IconGrid'
 import { IconStudio } from './IconStudio'
-import { buildSheetZip, isImageFile, readSheetFile } from './sheetIo'
+import { downloadLabel, plural, sheetCounts, traceLabel, traceLabelShort } from './counts'
+import { buildSheetZip, isImageFile, NOT_AN_IMAGE, readSheetFile } from './sheetIo'
 
 type View = 'sheet' | 'icons'
+
+/** Luma below this is dark paper: what is drawn on it is light. */
+const DARK_PAPER = 110
+
+/**
+ * The checkerboard that shows this sheet's icons: once the paper is gone, white
+ * icons need the dark one. Only while the sheet is open, as the other tabs share
+ * the setting and theirs belongs to the logo.
+ */
+function useSheetChecker(image: ImageDataLike | null) {
+  const dark = useMemo(() => {
+    if (!image) return null
+    const paper = estimateBackground(image, DETECT_DEFAULTS.threshold)
+    return paper.transparent ? null : 0.299 * paper.r + 0.587 * paper.g + 0.114 * paper.b < DARK_PAPER
+  }, [image])
+  useEffect(() => {
+    if (dark === null) return
+    const before = useStore.getState()
+    before.autoChecker(dark)
+    return () => {
+      const now = useStore.getState()
+      if (now.logo.originalSrc === before.logo.originalSrc) now.autoChecker(before.checkerDark)
+    }
+  }, [dark])
+}
 
 export function SheetStudio() {
   const checkerClass = useCheckerClass()
@@ -61,6 +102,7 @@ export function SheetStudio() {
   const setTileRect = useSheetStore((s) => s.setTileRect)
   const addTile = useSheetStore((s) => s.addTile)
   const removeTile = useSheetStore((s) => s.removeTile)
+  const undo = useSheetStore((s) => s.undo)
   const select = useSheetStore((s) => s.select)
   const traceAll = useSheetStore((s) => s.traceAll)
   const stopAll = useSheetStore((s) => s.stopAll)
@@ -75,7 +117,11 @@ export function SheetStudio() {
   const [exportPng, setExportPng] = useState(false)
   const [transparentPng, setTransparentPng] = useState(true)
   const [exporting, setExporting] = useState(false)
+  const [replacing, setReplacing] = useState(false)
+  const [replaceError, setReplaceError] = useState<string | null>(null)
   const replaceInput = useRef<HTMLInputElement | null>(null)
+
+  useSheetChecker(image)
 
   const openIndex = tiles.findIndex((t) => t.id === openId)
   const openTile = openIndex >= 0 ? tiles[openIndex] : null
@@ -84,12 +130,11 @@ export function SheetStudio() {
     if (openId && openIndex < 0) setOpenId(null)
   }, [openId, openIndex])
 
-  const traced = tiles.filter((t) => t.svg).length
+  const counts = useMemo(() => sheetCounts(tiles, { svg: exportSvg, png: exportPng }), [tiles, exportSvg, exportPng])
   const failed = tiles.filter((t) => t.status === 'error').length
   // The message of the first failed tile stands in for the batch in a report;
   // the session log beside it carries every one of them with its own stack.
   const firstFailure = tiles.find((t) => t.status === 'error')?.error
-  const included = tiles.filter((t) => t.included).length
 
   const open = useCallback(
     (id: string) => {
@@ -109,11 +154,31 @@ export function SheetStudio() {
     [openIndex, tiles, select],
   )
 
+  // Back from an icon: to its card (or box), which was not there while it was open.
+  const cameFrom = useRef<string | null>(null)
+  useEffect(() => {
+    if (openId) {
+      cameFrom.current = openId
+      return
+    }
+    const id = cameFrom.current
+    cameFrom.current = null
+    if (!id) return
+    // The boxes appear a frame late, once the stage has measured itself.
+    const timer = setTimeout(() => {
+      const el = document.querySelector<HTMLElement>(`[data-tile="${CSS.escape(id)}"]`)
+      el?.focus({ preventScroll: true })
+      if (el?.closest('.scene-card')) el.scrollIntoView({ block: 'nearest' })
+    }, 50)
+    return () => clearTimeout(timer)
+  }, [openId])
+
   // Delete removes the selected box while the sheet is on screen. (The icon
   // editor owns Delete for node editing, so it only applies out here.)
   useEffect(() => {
     if (openTile || view !== 'sheet') return
     const onKey = (e: KeyboardEvent) => {
+      if (overlayOpen()) return
       const t = e.target
       if (t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName)))
         return
@@ -122,13 +187,24 @@ export function SheetStudio() {
         removeTile(selectedId)
       }
       if (e.key === 'Escape') select(null)
+      if (e.key.toLowerCase() === 'z' && (e.ctrlKey || e.metaKey) && !e.shiftKey) {
+        e.preventDefault()
+        undo()
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [openTile, view, selectedId, removeTile, select])
+  }, [openTile, view, selectedId, removeTile, select, undo])
 
   const onReplaceFile = async (file: File | undefined) => {
-    if (!file || !isImageFile(file)) return
+    if (!file) return
+    if (!isImageFile(file)) {
+      setReplaceError(NOT_AN_IMAGE)
+      return
+    }
+    setReplaceError(null)
+    clearFailure()
+    setReplacing(true)
     // Called with `void`: an uncaught decode failure here was an unhandled
     // rejection — nothing on screen, and nothing for a report to pick up.
     try {
@@ -137,12 +213,16 @@ export function SheetStudio() {
       setOpenId(null)
     } catch (err) {
       logError('sheet', err)
+      setReplaceError("Could not read that file. It may be damaged, or in a format this browser can't open.")
       raiseFailure('the icon sheet', 'Could not read that file.', err)
+    } finally {
+      setReplacing(false)
     }
   }
 
   const onExport = useCallback(async () => {
-    if (!image) return
+    if (!image || exporting) return
+    clearFailure()
     setExporting(true)
     try {
       const state = useSheetStore.getState()
@@ -156,13 +236,27 @@ export function SheetStudio() {
       const blob = await buildSheetZip(items, { svg: exportSvg, png: exportPng, transparent: transparentPng })
       const base = (source?.fileName ?? 'sheet').replace(/\.[^.]+$/, '') || 'sheet'
       downloadBlob(blob, `${base}-icons.zip`)
+      announce(
+        `Zip with ${plural(sheetCounts(state.tiles, { svg: exportSvg, png: exportPng }).files, 'file')} downloaded.`,
+      )
     } catch (err) {
       logError('sheet', err)
       raiseFailure('the icon sheet', 'Could not build the zip.', err)
     } finally {
       setExporting(false)
     }
-  }, [image, exportPng, exportSvg, transparentPng, source])
+  }, [image, exporting, exportPng, exportSvg, transparentPng, source])
+
+  const tracePending = useCallback(
+    () =>
+      void traceAll(
+        useSheetStore
+          .getState()
+          .tiles.filter(needsTrace)
+          .map((t) => t.id),
+      ),
+    [traceAll],
+  )
 
   const controlProps = useMemo(
     () => ({
@@ -171,6 +265,7 @@ export function SheetStudio() {
       grid,
       warnings,
       tiles,
+      counts,
       traceOptions,
       onTraceOptions: setTraceOptions,
       colorMode,
@@ -185,13 +280,7 @@ export function SheetStudio() {
       onRetryCaptions: () => void readCaptions(),
       running,
       onTraceAll: () => void traceAll(),
-      onTraceStale: () =>
-        void traceAll(
-          useSheetStore
-            .getState()
-            .tiles.filter((t) => t.included && (t.stale || !t.doc))
-            .map((t) => t.id),
-        ),
+      onTracePending: tracePending,
       onStop: stopAll,
       onSetAllIncluded: setAllIncluded,
       exportSvg,
@@ -203,6 +292,8 @@ export function SheetStudio() {
       exporting,
       onExport: () => void onExport(),
       onReplace: () => replaceInput.current?.click(),
+      replaceError,
+      replacing,
       onClear: clear,
     }),
     [
@@ -210,6 +301,7 @@ export function SheetStudio() {
       grid,
       warnings,
       tiles,
+      counts,
       traceOptions,
       colorMode,
       hiRes,
@@ -222,6 +314,9 @@ export function SheetStudio() {
       transparentPng,
       exporting,
       onExport,
+      replaceError,
+      replacing,
+      tracePending,
       // Store actions: stable for the store's lifetime.
       patchDetect,
       setTraceOptions,
@@ -238,6 +333,62 @@ export function SheetStudio() {
   )
 
   if (!source || !image) return null
+
+  // The next step: stop, trace what is missing, then download. One button for all
+  // three, so the focus stays on it as they take turns.
+  const done = !running && counts.included > 0 && counts.pending === 0
+  const nextStep = running ? stopAll : done ? () => void onExport() : tracePending
+  const nextIcon = (size: number) =>
+    running ? (
+      <Square size={size} />
+    ) : !done ? (
+      <Play size={size} />
+    ) : exporting ? (
+      <Loader2 size={size} className="animate-spin" />
+    ) : (
+      <Download size={size} />
+    )
+  const zipLabel = downloadLabel(counts, { svg: exportSvg, png: exportPng })
+  const viewOptions = [
+    {
+      value: 'icons' as const,
+      label: (
+        <>
+          <Grid2x2 size={13} /> Icons ({tiles.length})
+        </>
+      ),
+    },
+    {
+      value: 'sheet' as const,
+      label: (
+        <>
+          <Layers size={13} /> Sheet
+        </>
+      ),
+    },
+  ]
+  const toolOptions = [
+    {
+      value: 'select' as const,
+      title: 'Select and adjust boxes',
+      ariaLabel: 'Select',
+      label: (
+        <>
+          <MousePointer2 size={13} /> Select
+        </>
+      ),
+    },
+    {
+      value: 'draw' as const,
+      title: 'Drag on the sheet to add a box',
+      ariaLabel: 'Draw',
+      label: (
+        <>
+          <Scissors size={13} /> Draw
+        </>
+      ),
+    },
+  ]
 
   if (openTile) {
     return (
@@ -262,55 +413,17 @@ export function SheetStudio() {
       <div className="flex min-w-0 flex-1 flex-col">
         {/* ---------------------------------------------- toolbar (desktop) */}
         <StudioDesktopToolbar>
-          <Segmented<View>
-            value={view}
-            onChange={setView}
-            options={[
-              {
-                value: 'icons',
-                label: (
-                  <>
-                    <Grid2x2 size={13} /> Icons ({tiles.length})
-                  </>
-                ),
-              },
-              {
-                value: 'sheet',
-                label: (
-                  <>
-                    <Layers size={13} /> Sheet
-                  </>
-                ),
-              },
-            ]}
-          />
+          <Segmented<View> ariaLabel="View" value={view} onChange={setView} options={viewOptions} />
           {view === 'sheet' ? (
             <Segmented<'select' | 'draw'>
+              ariaLabel="Box tool"
               value={draw ? 'draw' : 'select'}
               onChange={(v) => setDraw(v === 'draw')}
-              options={[
-                {
-                  value: 'select',
-                  title: 'Select and adjust boxes',
-                  label: (
-                    <>
-                      <MousePointer2 size={13} /> Select
-                    </>
-                  ),
-                },
-                {
-                  value: 'draw',
-                  title: 'Drag on the sheet to add a box',
-                  label: (
-                    <>
-                      <Scissors size={13} /> Draw
-                    </>
-                  ),
-                },
-              ]}
+              options={toolOptions}
             />
           ) : (
             <Segmented<'traced' | 'source'>
+              ariaLabel="Show"
               value={showTraced ? 'traced' : 'source'}
               onChange={(v) => setShowTraced(v === 'traced')}
               options={[
@@ -324,75 +437,57 @@ export function SheetStudio() {
             {view === 'sheet' && <ZoomControls pz={pz} />}
             <CheckerToggle />
             <span className="h-5 w-px bg-line" aria-hidden />
-            {running ? (
-              <Button
-                variant="secondary"
-                className="h-8 px-3 text-xs"
-                icon={<Square size={13} />}
-                onClick={() => stopAll()}
-              >
-                Stop
-              </Button>
-            ) : (
-              <Button
-                variant="primary"
-                className="h-8 px-3 text-xs"
-                icon={<Play size={13} />}
-                disabled={included === 0}
-                onClick={() => void traceAll()}
-              >
-                {traced > 0 ? 'Re-trace all' : `Trace ${included} icons`}
-              </Button>
+            {!running && !done && counts.files > 0 && (
+              <Tooltip label={zipLabel}>
+                <Button
+                  variant="secondary"
+                  className="h-8 px-2.5 text-xs xl:px-3"
+                  icon={exporting ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+                  aria-label={zipLabel}
+                  aria-disabled={exporting}
+                  onClick={() => void onExport()}
+                >
+                  <span className="hidden xl:inline">{zipLabel}</span>
+                </Button>
+              </Tooltip>
             )}
+            <Button
+              variant={running ? 'secondary' : 'primary'}
+              className="h-8 px-3 text-xs"
+              icon={nextIcon(13)}
+              disabled={!running && (done ? counts.files === 0 : counts.included === 0)}
+              aria-disabled={done && exporting}
+              onClick={nextStep}
+            >
+              {running ? (
+                'Stop'
+              ) : done ? (
+                exporting ? (
+                  'Zipping…'
+                ) : (
+                  zipLabel
+                )
+              ) : counts.traced === 0 ? (
+                traceLabel(counts)
+              ) : (
+                <>
+                  <span className="hidden xl:inline">{traceLabel(counts)}</span>
+                  <span className="xl:hidden">{traceLabelShort(counts)}</span>
+                </>
+              )}
+            </Button>
           </div>
         </StudioDesktopToolbar>
 
         {/* ------------------------------------------------ top strip (mobile) */}
         <StudioTopBar>
-          <Segmented<View>
-            value={view}
-            onChange={setView}
-            options={[
-              {
-                value: 'icons',
-                label: (
-                  <>
-                    <Grid2x2 size={13} /> Icons ({tiles.length})
-                  </>
-                ),
-              },
-              {
-                value: 'sheet',
-                label: (
-                  <>
-                    <Layers size={13} /> Sheet
-                  </>
-                ),
-              },
-            ]}
-          />
+          <Segmented<View> ariaLabel="View" value={view} onChange={setView} options={viewOptions} />
           {view === 'sheet' && (
             <Segmented<'select' | 'draw'>
+              ariaLabel="Box tool"
               value={draw ? 'draw' : 'select'}
               onChange={(v) => setDraw(v === 'draw')}
-              options={[
-                {
-                  value: 'select',
-                  label: (
-                    <>
-                      <MousePointer2 size={13} /> Select
-                    </>
-                  ),
-                },
-                {
-                  value: 'draw',
-                  label: (
-                    <>
-                      <Scissors size={13} /> Draw
-                    </>
-                  ),
-                },
-              ]}
+              options={toolOptions}
             />
           )}
           <CheckerToggle />
@@ -400,15 +495,7 @@ export function SheetStudio() {
 
         {/* -------------------------------------------------------- workspace */}
         <div className={`min-h-0 flex-1 ${view === 'icons' ? 'overflow-y-auto bg-bg' : 'overflow-hidden bg-bg-2'}`}>
-          {tiles.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center">
-              <p className="text-sm font-medium text-ink">No icons found on this sheet</p>
-              <p className="max-w-sm text-xs leading-relaxed text-muted">
-                Lower the ink threshold if the art is faint, or switch the split to <strong>Grid</strong> and set how
-                many rows and columns the sheet has.
-              </p>
-            </div>
-          ) : view === 'sheet' ? (
+          {view === 'sheet' ? (
             <SheetStage
               source={source}
               tiles={tiles}
@@ -422,6 +509,26 @@ export function SheetStudio() {
               onDelete={removeTile}
               onOpen={open}
             />
+          ) : tiles.length === 0 ? (
+            <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
+              <p className="text-sm font-medium text-ink">No icons found on this sheet</p>
+              <p className="max-w-sm text-balance text-xs leading-relaxed text-muted">
+                Lower the ink threshold if the art is faint, or switch the split to <strong>Grid</strong> and set how
+                many rows and columns the sheet has. You can also draw boxes yourself in the <strong>Sheet</strong>{' '}
+                view.
+              </p>
+              <Button
+                variant="secondary"
+                className="h-9 px-3 text-xs"
+                icon={<Scissors size={14} />}
+                onClick={() => {
+                  setView('sheet')
+                  setDraw(true)
+                }}
+              >
+                Draw boxes
+              </Button>
+            </div>
           ) : (
             <IconGrid
               image={image}
@@ -440,7 +547,7 @@ export function SheetStudio() {
         {/* ------------------------------------------------ status (desktop) */}
         <footer className="hidden h-9 shrink-0 items-center gap-4 border-t border-line bg-surface px-3 font-mono text-xs tabular-nums text-muted lg:flex">
           <span className="flex shrink-0 items-center gap-2">
-            {tiles.length} boxes · {included} included · {traced} traced
+            {tiles.length} {tiles.length === 1 ? 'box' : 'boxes'} · {counts.included} included · {counts.traced} traced
             {failed > 0 && (
               <>
                 <span className="text-bad">· {failed} failed</span>
@@ -461,12 +568,12 @@ export function SheetStudio() {
             </span>
           )}
           <LegalLinksInline className="mx-auto shrink-0" />
-          <span className="hidden truncate sm:block">
+          <span className="hidden truncate xl:block">
             {view === 'sheet'
               ? draw
                 ? 'Drag on the sheet to add a box'
-                : 'Click a box to select it · drag to move · drag a corner to resize · double-click to open'
-              : 'Click an icon to open it in the vectorizer'}
+                : 'Drag a box or its corners · double-click to open'
+              : tiles.length > 0 && 'Click an icon to open it'}
           </span>
         </footer>
 
@@ -478,28 +585,52 @@ export function SheetStudio() {
             icon={<SlidersHorizontal size={16} />}
             onClick={() => setControlsOpen(true)}
           >
-            Sheet
+            Settings
           </Button>
           <div className="flex-1" />
-          {running ? (
-            <Button variant="secondary" className="h-10" icon={<Square size={15} />} onClick={() => stopAll()}>
-              Stop
-            </Button>
-          ) : (
+          {done && (
             <Button
-              variant="primary"
-              className="h-10"
-              icon={<Play size={15} />}
-              disabled={included === 0}
+              variant="secondary"
+              className="h-10 whitespace-nowrap px-3"
+              disabled={counts.retraceable === 0}
               onClick={() => void traceAll()}
             >
-              Trace {included}
+              {traceLabelShort(counts)}
             </Button>
           )}
+          {!running && !done && counts.files > 0 && (
+            <Tooltip label={zipLabel}>
+              <Button
+                variant="secondary"
+                className="h-10 w-10 px-0"
+                aria-label={zipLabel}
+                aria-disabled={exporting}
+                icon={exporting ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
+                onClick={() => void onExport()}
+              />
+            </Tooltip>
+          )}
+          <Button
+            variant={running ? 'secondary' : 'primary'}
+            className="h-10 whitespace-nowrap px-3"
+            aria-label={done ? zipLabel : undefined}
+            icon={nextIcon(15)}
+            disabled={!running && (done ? counts.files === 0 : counts.included === 0)}
+            aria-disabled={done && exporting}
+            onClick={nextStep}
+          >
+            {running ? 'Stop' : done ? 'Download' : traceLabelShort(counts)}
+          </Button>
         </StudioActionBar>
       </div>
 
-      <Sheet open={controlsOpen} onClose={() => setControlsOpen(false)} title="Icon sheet" side="bottom" hideFrom="lg">
+      <Sheet
+        open={controlsOpen}
+        onClose={() => setControlsOpen(false)}
+        title="Sheet settings"
+        side="bottom"
+        hideFrom="lg"
+      >
         <SheetControlsBody source={source} {...controlProps} />
       </Sheet>
 

@@ -9,7 +9,8 @@ import { ImageDown, Loader2, LayoutGrid } from '../ui/icons'
 import { useLogo } from '../../state/store'
 import { useSheetStore } from '../../state/sheetStore'
 import { getImageData } from '../../lib/image'
-import { isImageFile, readSheetFile, SHEET_MAX_DIM } from './sheetIo'
+import { clearFailure } from '../../lib/report/failureNotice'
+import { isImageFile, NOT_AN_IMAGE, readSheetFile, SHEET_MAX_DIM } from './sheetIo'
 import { SheetExampleGrid } from './SheetExamples'
 
 export function SheetIntake() {
@@ -23,16 +24,17 @@ export function SheetIntake() {
   const load = async (file: File | undefined | null) => {
     if (!file) return
     if (!isImageFile(file)) {
-      setError('Please drop an image file (PNG, JPG, WebP, SVG…).')
+      setError(NOT_AN_IMAGE)
       return
     }
     setError(null)
+    clearFailure()
     setLoading(true)
     try {
       const intake = await readSheetFile(file)
       setSource(intake.source, intake.image)
     } catch {
-      setError('Could not read that file.')
+      setError("Could not read that file. It may be damaged, or in a format this browser can't open.")
     } finally {
       setLoading(false)
     }
@@ -42,6 +44,7 @@ export function SheetIntake() {
   const openCurrentLogo = async () => {
     if (!logo.src) return
     setError(null)
+    clearFailure()
     setLoading(true)
     let src: string | null = null
     try {
@@ -103,17 +106,22 @@ export function SheetIntake() {
         </div>
         <div>
           <p className="text-base font-medium text-ink">{dragging ? 'Drop to split it' : 'Drop an icon sheet'}</p>
-          <p className="mt-1 max-w-md text-sm text-muted">
+          <p className="mt-1 max-w-md text-balance text-sm text-muted">
             One image with a set of icons on it, like the ones image models make. Each icon is found, cropped and traced
             to its own clean SVG.
           </p>
-          <p className="mt-2 text-xs text-muted">
-            Drop a file or <span className="font-medium text-muted">click to browse</span> · PNG, SVG, JPG, WebP
+          <p className="mt-2 text-balance text-xs text-muted">
+            Drop a file or <span className="font-medium text-muted">click to browse</span>&nbsp;·{' '}
+            <span className="whitespace-nowrap">PNG, SVG, JPG, WebP</span>
           </p>
         </div>
       </button>
 
-      {error && <p className="text-sm text-bad">{error}</p>}
+      {error && (
+        <p role="alert" className="text-center text-sm text-bad">
+          {error}
+        </p>
+      )}
 
       {logo.src && (
         <button
@@ -139,11 +147,11 @@ export function SheetIntake() {
       </div>
 
       <div className="w-full rounded-lg border border-line bg-surface p-4 text-sm leading-relaxed text-muted">
-        <h3 className="mb-1 text-sm font-semibold text-ink">How it works</h3>
+        <h2 className="mb-1 text-sm font-semibold text-ink">How it works</h2>
         <ol className="ml-4 list-decimal space-y-1">
           <li>
-            LogoLab measures the sheet's paper colour and groups the artwork on it into icons. Captions and titles are
-            recognised and left out.
+            LogoLab measures the sheet's paper color and groups the artwork on it into icons. Captions and titles are
+            recognized and left out.
           </li>
           <li>
             Check the split in the <strong>Sheet</strong> view: drag or resize a box, or draw one that is missing.
