@@ -424,6 +424,7 @@
 
   function playFlow(f, step = 0) {
     now.flow = f
+    if (now.tab !== 'flows') openTab($('tab-flows'))
     world.classList.add('flow')
     for (const [id, n] of frames)
       n.classList.toggle(

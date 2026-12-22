@@ -20,4 +20,7 @@ export default {
   screens: SCREENS,
   flows: FLOWS,
   findings: review.findings,
+  paths: review.paths,
+  beforeLabel: 'Before',
+  afterLabel: 'After',
 }

@@ -36,6 +36,7 @@ for (const d of ['shots', 'before', 'screens', 'css', 'assets']) mkdirSync(join(
 cpSync(join(HERE, 'viewer'), SITE, { recursive: true })
 
 const THUMB = 0.25
+const MIME = { svg: 'image/svg+xml', png: 'image/png', webp: 'image/webp', jpg: 'image/jpeg', gif: 'image/gif' }
 const screens = []
 const missing = []
 for (const s of config.screens) {
@@ -61,7 +62,8 @@ for (const s of config.screens) {
     w: snap.width,
     h: snap.height,
     changed: change?.share > 0 ? change : undefined,
-    marks: snap.marks,
+    // A finding's selector was written for the version it was found in, so that one fills the gaps.
+    marks: { ...(opt.compare && marks(from(opt.compare, s.id))), ...snap.marks },
   })
 }
 
@@ -96,6 +98,11 @@ console.log(
 )
 if (missing.length) console.log(`not recorded: ${missing.join(', ')}`)
 
+function marks(dir) {
+  const file = join(dir, 'snap.json')
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).marks : {}
+}
+
 /* ------------------------------------------------------------------ one frozen page */
 
 function page(s, snap) {
@@ -124,8 +131,11 @@ addEventListener('load', () => {
 `
 }
 
+/* Small files go into the page itself, or a map of two hundred screens is a thousand files. */
 function asset(text) {
-  return text.replace(/asset:([a-f0-9]{16}\.[a-z0-9]+)/g, (_, name) => {
+  return text.replace(/asset:([a-f0-9]{16}\.([a-z0-9]+))/g, (_, name, type) => {
+    const file = readFileSync(join(ROOT, 'captures', '_assets', name))
+    if (file.length < 6144 && MIME[type]) return `data:${MIME[type]};base64,${file.toString('base64')}`
     copyFileSync(join(ROOT, 'captures', '_assets', name), join(SITE, 'assets', name))
     return `../assets/${name}`
   })
@@ -164,19 +174,18 @@ async function difference(a, b) {
 
 /* ------------------------------------------------------------------ the canvas */
 
-/* A row (or several) per group, screens left to right in the order the project lists them. */
+/* A block of rows per group, screens left to right in the order the project lists them; the blocks
+ * run down as many columns as give the map about the shape of a window. */
 function layout(groups, all) {
   const GAP = 120
   const ROW = 260
-  const WIDTH = config.rowWidth ?? 9600
-  let y = 0
-  for (const g of groups) {
-    g.x = 0
-    g.y = y
-    y += 300
-    let x = 0
-    let tall = 0
-    for (const s of all.filter((q) => q.group === g.id)) {
+  const TITLE = 460
+  const BETWEEN = 560
+  const WIDTH = config.rowWidth ?? 6200
+  const blocks = groups.map((group) => {
+    const list = all.filter((s) => s.group === group.id)
+    let [x, y, tall, wide] = [0, TITLE, 0, 0]
+    for (const s of list) {
       if (x > 0 && x + s.w > WIDTH) {
         y += tall + ROW
         x = 0
@@ -186,9 +195,36 @@ function layout(groups, all) {
       s.y = y
       x += s.w + GAP
       tall = Math.max(tall, s.h)
+      wide = Math.max(wide, x - GAP)
     }
-    y += tall + ROW * 1.6
+    return { group, list, w: wide, h: y + tall }
+  })
+  const tallness = (list) => list.reduce((sum, b) => sum + b.h + BETWEEN, 0)
+  // The split of the blocks, in order, into n columns whose tallest is shortest.
+  const split = (list, n) => {
+    if (n === 1 || list.length <= 1) return { cols: [list], h: tallness(list) }
+    let best
+    for (let i = 1; i < list.length; i++) {
+      const rest = split(list.slice(i), n - 1)
+      const h = Math.max(tallness(list.slice(0, i)), rest.h)
+      if (!best || h < best.h) best = { cols: [list.slice(0, i), ...rest.cols], h }
+    }
+    return best
   }
+  const off = ({ cols, h }) => Math.abs(Math.log((cols.length * (WIDTH + BETWEEN)) / h / 1.4))
+  const { cols } = [1, 2, 3, 4, 5].map((n) => split(blocks, n)).sort((p, q) => off(p) - off(q))[0]
+  cols.forEach((col, i) => {
+    let y = 0
+    for (const b of col) {
+      b.group.x = i * (WIDTH + BETWEEN)
+      b.group.y = y
+      for (const s of b.list) {
+        s.x += b.group.x
+        s.y += y
+      }
+      y += b.h + BETWEEN
+    }
+  })
 }
 
 /* Zoomed out, a hundred full pictures would be a gigabyte of pixels; one small sheet is not. */
