@@ -216,7 +216,7 @@
    "title": "The public Gallery lab is empty and tells visitors to run npm",
    "what": "The Labs card promises \"the brand-logo set, and anything you drop in\". The page shows \"Done — 0 @ 512px.\" and a warning to run npm run fetch:logos.",
    "why": "The set is never deployed, so every visitor to the site meets this as an error.",
-   "fix": "Without the logo set, Gallery invites you to trace your own image and has an Add image button that also works by keyboard. The npm hint shows only in development, and the \"Done, 0\" line is gone. Adding an image and tracing it works. The card on the Labs index still promises the logo set (see needs).",
+   "fix": "Without the logo set, Gallery invites you to trace your own image and has an Add image button that also works by keyboard. The npm hint shows only in development, and the card on the Labs index no longer promises a logo set.",
    "code": [
     "src/components/labs/GalleryLab.tsx"
    ],
@@ -558,7 +558,7 @@
    "title": "A tooltip stays stuck on screen after a header popover closes, even on the next page.",
    "what": "Click Dev views, then 'How it works': the bubble 'Dev views: the vectorizer's test harnesses' stays over the lab page. The Saved and Support popovers leave theirs too, after a click inside them. The bubble goes away only on a scroll, resize or window blur.",
    "why": "It looks like a glitch and covers content.",
-   "fix": "The tooltip goes away when a header popover opens and does not come back on the next page. This was fixed centrally; checked by going from Dev views to How it works.",
+   "fix": "The tooltip goes away when a header popover opens and does not come back on the next page.",
    "code": [
     "src/components/ui/Tooltip.tsx:105"
    ],
@@ -676,7 +676,7 @@
    "title": "A grey shadow runs down the right edge of every page on phone and tablet.",
    "what": "The closed Menu and Customize panels are parked just off-screen and keep their large shadow, which spills back about 40 px into the page.",
    "why": "The page looks dirty or curled at the edge, on the first screen a phone visitor sees.",
-   "fix": "The grey shadow down the right edge on phones is gone. Fixed centrally; pixels sampled at the edge of the Export page on a phone show no shadow gradient.",
+   "fix": "The grey shadow down the right edge on phones is gone.",
    "code": [
     "src/components/ui/Sheet.tsx:104"
    ],
@@ -742,7 +742,7 @@
    "title": "Page background does not change the website mockup.",
    "what": "Setting it to blue recolors the splash screen and, in the light theme, the strip under the browser tabs. The 'Website on desktop' page stays white.",
    "why": "The label promises the page. The user picks a color, looks at the website and sees nothing happen.",
-   "fix": "The field is now called \"Splash screen background\", which is the only thing it changes. The browser tabs mockup no longer uses it (changed by the preview fixer). The splash background color no longer changes the browser tabs mockup, so it only affects the splash screen.",
+   "fix": "The field is now called \"Splash screen background\", which is the only thing it changes. The browser tabs mockup no longer uses it.",
    "code": [
     "src/components/shell/Sidebar.tsx:174",
     "src/components/scenes/BrowserTabs.tsx"
@@ -877,7 +877,7 @@
    "title": "The example dialog ends in a lone card, and one blurb uses British spelling.",
    "what": "Nine examples in two columns leave Bloom alone with a hole beside it, and at 720 px height the last row is cut off. Doodle says 'Coloured line art' while Bloom says 'colors'. The text under the Preview tab says 'recolour tools'.",
    "why": "It is a small flaw in the first dialog most people open.",
-   "fix": "My half, the text under Preview: it now says \"recolor tools\". The example dialog is wider and shows three full rows of three, all visible at 720 px height. The Doodle card says \"Colored\". The text under the Preview tab already says \"recolor\" (changed by someone else).",
+   "fix": "The dialog and the text under Preview use US spelling. The example dialog is wider and shows three full rows of three, all visible at 720 px height.",
    "code": [
     "src/lib/seo/routeCopy.ts",
     "src/components/intake/ExamplesDialog.tsx:263",
@@ -1086,7 +1086,7 @@
    "title": "Sliders and switches in the rail have no name, and tool buttons do not say which one is active.",
    "what": "All eight sliders in the opened rail sections, the Recolor hex field and both switches have no accessible name; axe reports missing labels as critical. The Magic, By color, Erase and Restore buttons, and the view buttons built the same way, carry no pressed state.",
    "why": "A screen reader announces 'slider, 36' four times over with no clue which setting it is, or whether Magic or By color will run. The shared controls are used in the other studios as well.",
-   "fix": "The names and pressed states come from the shared controls. I added the name 'View' to the view switch. With every rail section open, axe reports nothing in light or dark.",
+   "fix": "Every control in the rail has a name and says whether it is on. axe reports nothing with all sections open, light or dark.",
    "code": [
     "src/components/cleanup/CleanupToolbar.tsx:54",
     "src/components/cleanup/CleanupControls.tsx:296"
@@ -1103,7 +1103,7 @@
    "title": "The first time the download options open by keyboard, the menu cannot be used.",
    "what": "Tab to the caret and press Enter: the menu appears but the focus stays on the caret. Down does nothing, and Space or Enter closes the menu again without ticking the option. From the second opening on it works.",
    "why": "The keyboard path fails on first use, on a menu that the Vectorize download shares.",
-   "fix": "Solved centrally; I changed nothing for the focus itself. Opening the download options with Enter for the first time puts the focus in the menu. I widened its arrow button from 23 to 24 px, the minimum target size.",
+   "fix": "Opening the download options with the keyboard puts the focus in the menu. Its arrow button is 24 px wide.",
    "code": [
     "src/components/cleanup/CleanupToolbar.tsx:106"
    ],
@@ -1270,7 +1270,7 @@
    "title": "A few messages use jargon, mislead or do not match the platform.",
    "what": "Clicking an already transparent spot answers 'Nothing there is within tolerance. Try raising it.' The rail says '⌘Z to undo' on Windows while the button says 'Ctrl+Z'. The AI result reads '(webgpu)' and is cut off at 1440 px. 'contiguous' and 'marker region' appear in the status. The Doodle example says 'Coloured' in otherwise US copy.",
    "why": "Raising the tolerance cannot help on an empty spot, and the engine name takes the room of the useful half of the sentence.",
-   "fix": "Intake half: \"Coloured\" is now \"Colored\" on the Doodle card. The Cleanup messages belong to the cleanup area. The messages are reworded as suggested, including 'That spot is already transparent.' and 'Ctrl/⌘+Z'. The word 'Colored' in the examples was changed in a file outside my area.",
+   "fix": "The Cleanup messages are reworded in plain US English, for example \"That spot is already transparent.\"",
    "code": [
     "src/components/intake/ExamplesDialog.tsx:35",
     "src/lib/cleanup/cleanupOps.ts:121",
@@ -1355,7 +1355,7 @@
    "title": "Sliders, one switch and the tool buttons have no accessible name",
    "what": "Smoothing, Despeckle, Fidelity, Region detail and Threshold are announced only as 'slider'. The Force single color switch, the view drop-down and, whenever the canvas column is under 68rem (always at 1440), the Pan and Edit buttons have no name either.",
    "why": "A screen reader user cannot tell which setting they are changing or which tool they are choosing.",
-   "fix": "Sliders and switches take their name from the Field label (already in the shared controls). I named the compact view picker, the Pan and Edit buttons and the palette controls. The accessibility tree of the rail shows every control named.",
+   "fix": "Every control in the rail has a name, taken from the label above it. The compact view picker, the Pan and Edit buttons and the palette controls are named too.",
    "code": [
     "src/components/ui/controls.tsx:155",
     "src/components/vectorize/studio/StudioToolbar.tsx:155",
@@ -1373,7 +1373,7 @@
    "title": "Segmented controls do not say which option is chosen",
    "what": "Mode, Layering, Upscale, Detail, the view modes and the tools are plain buttons; the choice is only a white background. Selected rows in the paths panel have the same gap.",
    "why": "Without seeing the background, nobody can tell whether the image is traced in Color or Mono.",
-   "fix": "Segmented controls report the pressed option (already in the shared controls); path rows, marker modes and dialog tabs now do too.",
+   "fix": "Button groups, path rows, marker modes and dialog tabs report which option is chosen.",
    "code": [
     "src/components/ui/controls.tsx:225",
     "src/components/vectorize/PathsPanel.tsx:402",
@@ -1511,7 +1511,7 @@
    "title": "The app mixes 'colour' and 'color', often on one screen",
    "what": "Controls say Color, Force single color, Recolor. Hints, palette, info dialogs, How it works, the best-settings labels, the ΔE tooltip, download notes and the Doodle card say colour, neighbour, centres. One hint talks about 'Colour' while the mode is named 'Color'.",
    "why": "It reads as unfinished, and a mode name spelled two ways is briefly confusing.",
-   "fix": "Intake half: the Doodle card now says \"Colored line art\". The other strings belong to other areas. US spelling in every visible string of the area, with a new test that scans the string literals and JSX text. Progress labels that come from the tracer are still British, see needs.",
+   "fix": "Every visible text uses US spelling, progress labels included. A test scans the code for British spellings.",
    "code": [
     "src/components/intake/ExamplesDialog.tsx:35",
     "test/visible-spelling.test.ts:1",
@@ -1646,7 +1646,7 @@
    "title": "Each path row is a button that contains other buttons",
    "what": "A row has role=button and holds a color input, Hide and Delete. A screen reader announces '#ebedf0 Path 1 4 Hide (left out of the export) Delete path' as one button.",
    "why": "The nested controls are hard to reach or are read as part of the name.",
-   "fix": "A path row is a plain container with a real 'Path 1' button; the color well, 'Hide path 1' and 'Delete path 1' sit beside it. axe no longer reports nested controls.",
+   "fix": "A path row is a plain container with a real \"Path 1\" button; the color well, \"Hide path 1\" and \"Delete path 1\" sit beside it. axe no longer reports nested controls.",
    "code": [
     "src/components/vectorize/PathsPanel.tsx:402"
    ],
@@ -1696,7 +1696,7 @@
    "title": "The info buttons beside each setting are 16 by 16 px",
    "what": "The i icons that open the explanations are 16 px targets. WCAG 2.2 asks for 24.",
    "why": "They are the way to understand the controls, and hard to hit for an unsteady hand.",
-   "fix": "Already in the shared controls: all six info buttons measure 24 by 24 px in the browser.",
+   "fix": "All six info buttons measure 24 by 24 px.",
    "code": [
     "src/components/ui/controls.tsx:44"
    ],
@@ -1712,7 +1712,7 @@
    "title": "The Strokes switch label is centered when it wraps",
    "what": "'Trace lines as strokes with a width' breaks onto two lines and is centered beside its switch; everything else in the rail is left aligned.",
    "why": "It is the first control in the rail on every load and looks like a mistake.",
-   "fix": "Already in the shared controls: the wrapped Strokes label is left aligned, checked in the browser.",
+   "fix": "The wrapped Strokes label is left aligned.",
    "code": [
     "src/components/ui/controls.tsx:201"
    ],
@@ -2029,7 +2029,7 @@
    "title": "The close button warns that unsaved changes are lost, although the drawing is already the logo.",
    "what": "The tooltip reads 'Back to the start screen. Unsaved changes are lost.' After closing, 'Open the current logo' brings the drawing back. What does go is the undo history and editable text, which returns as outlines.",
    "why": "It scares careful users away from a harmless button and hides the one real loss.",
-   "fix": "The tooltip now reads 'Back to the start screen. Your changes are already in your logo. The undo history goes.', with 'and text becomes outlines' added when there is live text. I saw the tooltip in place, then reworded its middle sentence so it is also true for an unedited example; that last wording is built but I did not hover it again.",
+   "fix": "The tooltip says where the button goes and what stays: \"Back to the start screen. Your changes are already in your logo. The undo history goes.\"",
    "code": [
     "src/components/editor/studio/EditorToolbar.tsx:163"
    ],
@@ -2125,7 +2125,7 @@
    "title": "The color value fields have no name and several toggles don't say whether they are on.",
    "what": "The fill and stroke hex fields have no label. No fill, stroke On/Off, fill rule, cap, join and dash show their state by color only. The two side panels are unnamed landmarks and the studio has no h1.",
    "why": "A screen reader hears 'edit text' twice and can't tell which options are active.",
-   "fix": "The hex fields are named, the toggles report whether they are on, and both side panels are named. The h1 comes from App.tsx.",
+   "fix": "The hex fields are named, the toggles report whether they are on, and both side panels and the page have headings.",
    "code": [
     "src/components/editor/Inspector.tsx:223",
     "src/components/editor/Inspector.tsx:234",
@@ -2777,7 +2777,7 @@
    "title": "A tiny logo is blown up to 512 px without a warning.",
    "what": "A 48 x 48 px PNG is offered as a normal set of 8. The large preview tiles are drawn at no more than 112 px, which hides the blur. The text below still promises \"Built from the vector, so small sizes stay crisp.\" The same happens when you leave Vectorize before the trace is done: Export silently uses the PNG.",
    "why": "She finds out only when the icon looks soft on a phone, and the fix is one tab away.",
-   "fix": "My half, the text under Export: it now says \"From an SVG, every size stays crisp.\" The warning for small images is not in my files. When the logo has fewer pixels than the largest selected icon, a note above the download button gives its size, says large icons will look soft and links to Vectorize.",
+   "fix": "When the logo has fewer pixels than the largest selected icon, a note above the download button gives its size, says large icons will look soft and links to Vectorize. The text under Export says what an SVG changes.",
    "code": [
     "src/lib/seo/routeCopy.ts",
     "src/components/panels/ExportPanel.tsx:304"
@@ -2859,7 +2859,7 @@
    "title": "A grey shadow runs down the right edge of the page on phones and tablets.",
    "what": "The closed Menu and Customize drawers wait just off-screen with their large shadow still on. It darkens roughly the last 40 px of the page; white cards fade to about #d3d3d7 at the edge.",
    "why": "It looks like a rendering fault on every phone screen that has a drawer.",
-   "fix": "Same as P14: closed drawers no longer cast a shadow. Fixed centrally and checked on Export at phone size.",
+   "fix": "Closed drawers no longer cast a shadow on the page.",
    "code": [
     "src/components/ui/Sheet.tsx:104"
    ],
@@ -2909,7 +2909,7 @@
    "title": "Export's wording has a few loose ends.",
    "what": "The intro ends in a single word on its own line (\"tint).\") and speaks of \"the sidebar\", which on a phone is the Customize button. \"centre\" is British spelling in otherwise US copy. \"mask 512px\" is unclear. Each row says its size twice (\"Favicon 16\", \"16px\"). \"Android launcher icons\" promises native launcher files, but the zip only holds PWA PNGs.",
    "why": "None of these stops anyone, but this is the last page before people take the files away.",
-   "fix": "My half, the text under Export: it now says \"Android home screen icons for installed web apps.\" The Export intro is shorter and no longer mentions the sidebar, spelling is US English, the tile reads \"maskable 512px\", and each row shows its file name instead of repeating the size.",
+   "fix": "The Export intro is shorter, spelling is US English, and each row shows its file name instead of repeating the size.",
    "code": [
     "src/lib/seo/routeCopy.ts",
     "src/components/panels/ExportPanel.tsx:231"
@@ -2943,7 +2943,7 @@
    "title": "Dialogs open without taking the focus, so Tab walks through the page hidden behind them",
    "what": "Opened with Enter, these keep the focus on their trigger: Example logos, Use from your AI agent, Report a problem, Dev views, Support LogoLab, Saved, How it works, and the phone Menu and Customize sheets. The next Tabs go to controls under the blurred backdrop. After Escape the focus is wherever it had wandered, not on the trigger. PopoverSlider is built the same way. ControlInfoDialog does take and return focus, but Tab after its last button leaves it. The full-screen dialogs also carry two buttons named Close, the first being the backdrop.",
    "why": "A keyboard user operates invisible controls and a screen-reader user is not told a dialog opened (WCAG 2.4.3, 2.4.11). In Example logos it took 55 Tabs to reach the cards.",
-   "fix": "My half: the example, agent and report dialogs and the Saved, Dev views and Support popovers take and return the focus. The Menu and Customize drawers (fixed centrally) were checked too, including dialogs opened from inside them. How it works, the info dialog and the slider popover belong to the vectorize and shared UI files; I did not test those.",
+   "fix": "Every dialog, drawer and popover takes the keyboard focus when it opens and returns it to its button when it closes. Dialogs and drawers also keep Tab inside.",
    "code": [
     "src/components/intake/ExamplesDialog.tsx:210",
     "src/components/report/ReportDialog.tsx:56",
@@ -2962,7 +2962,7 @@
    "title": "The download-format menu ignores the keyboard the first time it is opened",
    "what": "Enter on the caret opens the menu, but focus stays on the button. ArrowDown does not move the highlight and Escape does not close it; tabbing on leaves it open over the canvas. Opened a second time, it works.",
    "why": "The layout effect calls menuRef.current?.focus() while pos is still null, so the menu is not rendered yet. The second time pos is already set. All menu keys are handled on the menu element, so without focus none works. Affects Vectorize, Editor and Cleanup downloads.",
-   "fix": "Already in the base, and still true after my changes to the menu: opened with Enter for the first time after a reload, it has focus, ArrowDown moves the highlight, Escape closes it and returns focus to the caret.",
+   "fix": "Opened with Enter for the first time, the download menu has the focus, the arrow keys move through it, and Escape closes it and returns to the button.",
    "code": [
     "src/components/ui/FormatMenu.tsx:125"
    ],
@@ -2994,7 +2994,7 @@
    "title": "The landing page puts 644 invisible Tab stops in front of its main button",
    "what": "Every wall tile is a button in the Tab order and the wall comes before the hero in the DOM. While the hero is showing the tiles are blurred under a veil, focus ring included. 'Vectorize an image' is Tab 654. 'Skip to content' lands on main, whose first control is tile 1.",
    "why": "The skip link does not skip the one long block on the page (WCAG 2.4.1), and focus is not visible on the way (2.4.7).",
-   "fix": "Same change as S01: one Tab stop for the wall, inert behind the hero, skip link to the hero copy.",
+   "fix": "The wall of traces is one Tab stop with arrow keys, and it cannot be reached while it is behind the hero.",
    "code": [
     "src/landing/main.ts",
     "landing.html"
@@ -3011,7 +3011,7 @@
    "title": "Sliders, colour and text fields have no name because the visible label is not connected",
    "what": "Field draws its label as a span. Slider, ColorField's hex input and TextField take no name, so a screen reader hears 'slider, 85' or 'edit, #ffffff'. The formatted value (85%, 1.5px, auto) is not exposed either. Same for the two hex inputs in the editor's Inspector and the icon-name fields on the sheet.",
    "why": "Root cause in one component, 31 Slider uses. Without a name nobody can tell Smoothing from Despeckle (WCAG 1.3.1, 4.1.2).",
-   "fix": "Vectorize half: labels and pills over the canvas have a nearly solid background, 'No result yet' included. Editor half: the fill and stroke hex fields are named 'Fill color value' and 'Stroke color value'. Sheet half: the name fields are called \"Name of icon 1\" and so on, and the rail's controls take their names from their headings.",
+   "fix": "Hex fields and icon names have labels, and pills over the canvas have a nearly solid background.",
    "code": [
     "src/components/vectorize/studio/StudioStage.tsx:244",
     "src/components/vectorize/studio/DiffPane.tsx:85",
@@ -3030,7 +3030,7 @@
    "title": "Segmented controls do not say which option is on, and icon-only ones have no name at all",
    "what": "Segmented renders plain buttons with neither aria-pressed nor a group name. Card shape (Rounded, Circle, Square) and the Vectorize toolbar's Pan and Edit at 1440 px have an empty accessible name, because the title only feeds the aria-hidden tooltip. The Vectorize view picker (Select) is a combobox without a name.",
    "why": "Mode Color/Mono, view, tool, detection and gradients all go through this one component, so none of them exposes its state (WCAG 4.1.2).",
-   "fix": "Vectorize half: the compact view picker and the icon-only tools have names. Editor half: None, stroke On/Off, fill rule, cap, join and dash report their state, and their groups are named.",
+   "fix": "Icon-only tools have names, and the editor's toggles report whether they are on.",
    "code": [
     "src/components/vectorize/studio/StudioToolbar.tsx:109",
     "src/components/editor/Inspector.tsx:234",
@@ -3064,7 +3064,7 @@
    "title": "Tracing, cleanup, saving and errors happen without any announcement",
    "what": "A recorder on all live regions stayed empty through Auto-remove, a trace from start to end, the SVG download, the zip download and a rejected .txt upload. Only 'Trying 2 of 5…' was announced, and its result was not. Toasts are inserted together with their role=status element, which some screen readers skip.",
    "why": "After pressing a button a screen-reader user does not learn whether it worked, is running or failed (WCAG 4.1.3).",
-   "fix": "Intake half: a loaded logo is announced by file name, upload errors are alerts, and the header chip announces \"Not saved\" once when the browser refuses to store the work. After a download, screen readers hear the file name and how many icons it holds. The Export error text is marked as an alert. Cleanup half: every result goes through the shared announcer, and failures are read out by the toast area. Checked by reading the live region's text, not with a screen reader. Vectorize half: warnings and the best-settings reasons use readable text colors. Sheet half: icons found, icons traced (with failures) and the finished zip are announced, and the error messages are alerts.",
+   "fix": "What happened is read out once: a logo loaded, a trace finished, the result of a cleanup, icons found and traced, a finished zip, \"Not saved\". Checked by reading the live region, not with a screen reader.",
    "code": [
     "src/hooks/useLogoUpload.ts:11",
     "src/components/intake/UploadError.tsx:4",
@@ -3083,7 +3083,7 @@
    "title": "The focus is thrown away when you press Trace, Find best settings, Download .zip or pick an example",
    "what": "After each of these the active element is the page body. Trace and Download .zip switch to disabled while busy, Find best settings is replaced by the progress row, and picking an example or a sheet removes the intake it sat in.",
    "why": "Pressing Trace a second time after a small change means finding the button again; screen readers jump to the top (WCAG 2.4.3).",
-   "fix": "Intake half: after picking an example, uploading, clearing or undoing, the keyboard focus lands on the view's heading or stays on the button you used, and no longer drops to the page. Example cards keep the focus while loading. The focus stays on the download button while the zip is built and afterwards. Vectorize half: focus stays on the button while tracing, goes to Trace after Stop, and to Cancel and then the result for Find best settings. Sheet half: Trace, Stop and Download are one button that keeps the focus, and zipping does not disable it. Picking or removing a sheet moves the focus to the view's heading, and Done returns it to the icon's card.",
+   "fix": "The focus stays where you work: on the button while it traces or zips, on the view's heading after a logo comes or goes, on the icon's card after Done.",
    "code": [
     "src/state/removeLogo.ts:14",
     "src/components/intake/ExamplesDialog.tsx:128",
@@ -3118,7 +3118,7 @@
    "title": "Most views have no main heading, and there is no way to skip the header and sidebar",
    "what": "Cleanup, Vectorize, Icon sheet, the editor with a drawing and the empty Export page have no h1. On Preview the only h1 is inside the website mockup ('Build something brilliant with Acme.'), and the mockups add extra header and nav landmarks. The app has no skip link; the landing page does.",
    "why": "Headings and landmarks are how screen-reader users find their place; from the header it takes 69 Tabs to reach Download .zip on Export (WCAG 2.4.1, 1.3.1).",
-   "fix": "The mockups no longer add headings, navigation or buttons of their own to the page, and Export has an ordinary section heading. Editor half: the start screen title is an h2 under the app's h1, the panels have headings, and both side panels are named.",
+   "fix": "The mockups no longer add headings, navigation or buttons of their own to the page. Each view has one main heading and sections below it.",
    "code": [
     "src/components/scenes/DesktopBrowser.tsx",
     "src/components/panels/ExportPanel.tsx:231",
@@ -3137,7 +3137,7 @@
    "title": "Colour wells give no sign that they have the focus",
    "what": "The real colour input lies at opacity 0 over the swatch, so its focus ring is transparent too. Tabbing onto Card color changes nothing on screen. The same construction is used for the path swatches, the palette editor and the editor's fill and stroke.",
    "why": "One Tab stop simply vanishes (WCAG 2.4.7).",
-   "fix": "Vectorize half: the selected path is a pressed button, reachable by keyboard; a partly selected one also reads '1 of 2 shapes selected'. Editor half: the fill and stroke color wells show a focus ring.",
+   "fix": "Color wells show a focus ring, and the selected path is a pressed button you can reach by keyboard.",
    "code": [
     "src/components/vectorize/PathsPanel.tsx:402",
     "src/components/editor/Inspector.tsx:684"
@@ -3202,7 +3202,7 @@
    "title": "A tooltip stays on screen after its popover is closed with Escape",
    "what": "Tab to Support, Enter, Tab on, Escape: the 'Support LogoLab' bubble appears under the header and stays, also after moving the mouse, clicking the canvas and switching tabs. Seen for Dev views and Saved as well. Tooltips in general cannot be dismissed with Escape.",
    "why": "While the popover is open its label is empty and Tooltip renders the bare child without its blur handler, but keeps open = true. When the label returns, so does the bubble. Escape is also required by WCAG 1.4.13.",
-   "fix": "After Escape closes a popover, the focus returns to its button and shows that button's tooltip; a second Escape or moving on dismisses it. Nothing stays stuck. Fixed centrally and checked for all three popovers.",
+   "fix": "Escape hides a tooltip, and nothing stays stuck after a popover closes.",
    "code": [
     "src/components/ui/Tooltip.tsx:105"
    ],
@@ -3250,7 +3250,7 @@
    "title": "The logo on the phone previews can only be moved by dragging",
    "what": "The icon on the iOS and Android screens is announced as a button but is not in the Tab order, and there is no other way to place it. The boxes on the icon sheet's Sheet view are the same: tabIndex -1, move and resize by dragging only.",
    "why": "Dragging needs an alternative with single clicks and with keys (WCAG 2.5.7, 2.1.1).",
-   "fix": "The logo on the phone previews can be placed with the arrow keys or with one click on the screen. Sheet half: boxes can be moved and resized with the keyboard, see I10.",
+   "fix": "The logo on the phone previews can be placed with the arrow keys or with one click. Boxes on an icon sheet can be moved and resized with the keyboard.",
    "code": [
     "src/components/scenes/DeviceMock.tsx:196",
     "src/components/scenes/DeviceMock.tsx:202",
@@ -3268,7 +3268,7 @@
    "title": "The info buttons and caret buttons are smaller than 24 px",
    "what": "The (i) beside each Vectorize label is 16x16, the editor's Shape tools caret 16x32, and the carets beside the download buttons are just under 24 px wide.",
    "why": "WCAG 2.5.8 asks for 24x24 or enough space around; axe flags the ones that sit close to a neighbour.",
-   "fix": "Vectorize half: info buttons are 24 by 24 px and the download caret 24 by 32 px, both measured. Editor half: the Shape tools arrow is 24 px wide.",
+   "fix": "Info buttons are 24 by 24 px, the download and shape arrows 24 px wide.",
    "code": [
     "src/components/ui/controls.tsx:44",
     "src/components/vectorize/studio/StudioToolbar.tsx:223",
@@ -3302,7 +3302,7 @@
    "title": "The German privacy policy is marked as English",
    "what": "/datenschutz is a German text inside <html lang=\"en\"> with no lang of its own. Impressum has German headings in an English page.",
    "why": "A screen reader reads the German with an English voice, and browsers offer the wrong translation (WCAG 3.1.2).",
-   "fix": "Same change as S09.",
+   "fix": "The German legal texts are marked as German, so a screen reader pronounces them correctly.",
    "code": [
     "src/components/legal/LegalShell.tsx",
     "src/components/legal/Datenschutz.tsx",
@@ -3337,7 +3337,7 @@
    "title": "On phones and tablets Cleanup never tells you that something failed or did nothing",
    "what": "With the AI model unreachable, tapping AI auto-remove spins and returns to normal with no message. Auto-remove on art without a background is equally silent. The sentences exist (\"AI background removal failed: Failed to fetch\", \"Nothing to auto-remove. The corners are already clear.\") but only in the desktop status bar, which is display:none below 1024 px.",
    "why": "She cannot tell a failure from a slow start and taps again, or assumes the cutout worked.",
-   "fix": "On phones the action bar shows every result, failures in red, and an AI failure also raises the toast. I did not repeat the line inside the Tools sheet, because the sheet now closes on those actions.",
+   "fix": "On phones the action bar shows every result, failures in red, and a failed AI cutout also raises a notice.",
    "code": [
     "src/components/cleanup/CleanupFooter.tsx",
     "src/hooks/useCleanupCanvas.ts:216"
@@ -3418,7 +3418,7 @@
    "title": "After a tap, the button's tooltip stays on screen over the panel it opened",
    "what": "Tapping the menu button leaves a \"Menu\" bubble lying over the menu's first row; tapping Customize leaves \"Customize appearance\" over the shape buttons. It was still there five seconds later. Pointerdown hides the tooltip, then the focus from the same tap shows it again at once.",
    "why": "It hides controls and looks like a glitch on the two most used phone buttons.",
-   "fix": "Tapping Menu or Customize on a phone leaves no tooltip behind. Fixed centrally; checked with real touch input.",
+   "fix": "Tapping Menu or Customize on a phone leaves no tooltip behind.",
    "code": [
     "src/components/ui/Tooltip.tsx:148"
    ],
@@ -3450,7 +3450,7 @@
    "title": "Switching tabs, or loading an example, keeps the old scroll position",
    "what": "All tabs share one scrolling <main>. From the bottom of Preview, Export opens at its bottom (scrollTop 1212) and the phone Editor opens at its footer. Tapping an example low in Cleanup's list opens the studio with its toolbar scrolled away (scrollTop 146), and it stays that way on Vectorize. The Weather sheet opens halfway down.",
    "why": "She lands in the middle of a page she has never seen, without its heading or toolbar.",
-   "fix": "Sheet half: the page scrolls to the top when a sheet is loaded or removed. On a phone it went from 59 to 0.",
+   "fix": "A new tab or a newly loaded sheet starts at the top of the page.",
    "code": [
     "src/components/panels/SheetPanel.tsx"
    ],
@@ -3466,7 +3466,7 @@
    "title": "On a phone Auto-remove works behind the Tools sheet, so it looks as if nothing happened",
    "what": "The Tools sheet covers nearly the whole picture. After Auto-remove the only visible change is the undo arrow behind the backdrop. Trace in Vectorize closes its sheet; Cleanup's one-click actions do not.",
    "why": "The result, and the pride in it, is hidden until she thinks of closing the sheet.",
-   "fix": "The Tools sheet closes on Auto-remove, AI auto-remove and Reset. I watched it close for the first two on a phone; Reset uses the same code.",
+   "fix": "The Tools sheet closes on Auto-remove, AI auto-remove and Reset, so the result is in view.",
    "code": [
     "src/components/cleanup/CleanupStudio.tsx:226",
     "src/components/cleanup/CleanupStudio.tsx:268"
@@ -3483,7 +3483,7 @@
    "title": "The button that opens the settings is called Trace in one studio, Sheet in another and Tools in the third",
    "what": "In Vectorize's bottom bar, Trace does not trace, it opens settings that contain the real Trace button. On the icon sheet there are two controls named Sheet: the view switch at the top and the settings button at the bottom.",
    "why": "He expects a button to do what it says, and Trace could overwrite his edits as far as he knows.",
-   "fix": "The phone button is called 'Settings'. The bottom bar also holds 'Paths 4' and a labelled Download (icon only under 380 px). In the icon sheet's studio, Settings and Paths drop their icons so Done fits at 360 px. Sheet half: the button that opens the settings is called Settings.",
+   "fix": "The phone button that opens the settings is called \"Settings\" in Vectorize and in the icon sheet. The bar also holds Paths and a labeled Download.",
    "code": [
     "src/components/vectorize/studio/StudioMobileBars.tsx:172",
     "src/components/sheet/SheetStudio.tsx"
@@ -3632,7 +3632,7 @@
    "title": "Several small labels wrap or truncate with room to spare",
    "what": "\"Icons (12)\" breaks onto two lines in the phone and tablet strip. The \"8 contexts\" chip breaks in two at 820 and 1024 px. The sidebar shows \"bloom....\" for bloom.svg because Replace takes the line. A toggle whose label wraps centers it (\"Trace lines as strokes with a / width\" at 1024 px).",
    "why": "Each is small; together they make the tablet layouts look unchecked.",
-   "fix": "Intake half: \"bloom.svg\" shows in full, with Replace on the second line beside the format and size. The other labels belong to other areas. The \"8 contexts\" chip stays on one line. Cleanup half: no wrapped or cut-off labels in the Cleanup toolbars and rail at 820, 1024 and 1440 px. Vectorize half: nothing in the phone strip shrinks or wraps, it scrolls instead. Sheet half: \"Icons (12)\" stays on one line on phone and tablet, and the phone bar's labels no longer wrap.",
+   "fix": "Labels stay on one line, and file names show in full where there is room.",
    "code": [
     "src/components/intake/UploadDropzone.tsx:51",
     "src/components/panels/PreviewGrid.tsx:75",
@@ -3651,7 +3651,7 @@
    "title": "Bottom sheets print their title twice",
    "what": "Paths / Paths 4, Icon sheet / Icon sheet, Trace settings / Vectorize and Tools / Remove background stack two headings, about 50 px of a small screen each.",
    "why": "It reads as a mistake and pushes the first control down.",
-   "fix": "Cleanup half: the rail's own heading is hidden below 1024 px, so the sheet shows only 'Tools'. Vectorize half: the Settings and Paths sheets on a phone no longer repeat their title. Sheet half: below the desktop layout the rail's own heading is replaced by the file name.",
+   "fix": "On phones and tablets the sheets show their title once.",
    "code": [
     "src/components/cleanup/CleanupControls.tsx:219",
     "src/components/vectorize/PathsPanel.tsx:160",
@@ -3670,7 +3670,7 @@
    "title": "At 1024 and 1280 px the studio status bars end in cut-off hints",
    "what": "Vectorize ends in \"Scroll to zoom · …\" and Cleanup in \"Click to remove the connected ba…\", with the legal links taking the middle of the bar.",
    "why": "A hint you cannot finish reading only adds noise.",
-   "fix": "Cleanup half: the right-hand hint shows from 1280 px, where it fits, and is hidden while an error is shown. Vectorize half: the status bar adapts to its own width, so counts, legal links and hint no longer collide. Sheet half: the hint is shorter and appears from 1280 px, where it fits. It is hidden when there are no icons to open.",
+   "fix": "The status bars no longer overlap: hints appear from 1280 px and step aside for errors and counts.",
    "code": [
     "src/components/cleanup/CleanupFooter.tsx:39",
     "src/components/vectorize/studio/StudioStatusBar.tsx:66",

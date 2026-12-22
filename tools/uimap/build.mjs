@@ -1,6 +1,6 @@
 /* Turns recordings into a map anyone can open: a folder of static files.
  *
- *   node tools/uimap/build.mjs [--config uimap/config.mjs] [--label after] [--compare before]
+ *   node tools/uimap/build.mjs [--config uimap/config.mjs] [--label after] [--compare before] [--pack]
  *
  *   <out>/site/index.html, viewer.css, viewer.js   the viewer (tools/uimap/viewer, copied)
  *   <out>/site/atlas.json                          everything the viewer draws (README: "The format")
@@ -9,6 +9,9 @@
  *
  * With --compare each screen that looks different from the other recording also carries its earlier
  * picture, so the viewer can show before and after.
+ *
+ * With --pack the pictures and pages go into two files per group instead of one each, for hosts that
+ * count files. The viewer opens either.
  */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -23,6 +26,7 @@ const { values: opt } = parseArgs({
     config: { type: 'string', default: 'uimap/config.mjs' },
     label: { type: 'string', default: 'after' },
     compare: { type: 'string' },
+    pack: { type: 'boolean' },
   },
 })
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -37,6 +41,13 @@ cpSync(join(HERE, 'viewer'), SITE, { recursive: true })
 
 const THUMB = 0.25
 const MIME = { svg: 'image/svg+xml', png: 'image/png', webp: 'image/webp', jpg: 'image/jpeg', gif: 'image/gif' }
+const uses = new Map()
+for (const s of config.screens) {
+  const file = join(from(opt.label, s.id), 'snap.json')
+  if (!existsSync(file)) continue
+  for (const name of new Set(readFileSync(file, 'utf8').match(/(?<=asset:)[a-f0-9]{16}\.[a-z0-9]+/g)))
+    uses.set(name, (uses.get(name) ?? 0) + 1)
+}
 const screens = []
 const missing = []
 for (const s of config.screens) {
@@ -84,12 +95,15 @@ const atlas = {
     ? { before: config.beforeLabel ?? opt.compare, after: config.afterLabel ?? opt.label }
     : undefined,
   thumbs: sheet,
+  packed: opt.pack,
   groups,
   screens,
   flows,
   findings,
   paths: config.paths ?? [],
+  pathsNote: config.pathsNote,
 }
+if (opt.pack) pack()
 // One record per line keeps the file readable in a diff.
 writeFileSync(join(SITE, 'atlas.json'), JSON.stringify(atlas, null, 0).replace(/\},\{"id"/g, '},\n{"id"'))
 const files = readdirSync(SITE, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).length
@@ -131,14 +145,45 @@ addEventListener('load', () => {
 `
 }
 
-/* Small files go into the page itself, or a map of two hundred screens is a thousand files. */
+/* Small files go into the page itself, or a map of two hundred screens is a thousand files. What
+ * counts is the copies: a drawing on twenty screens would be in twenty pages. */
 function asset(text) {
   return text.replace(/asset:([a-f0-9]{16}\.([a-z0-9]+))/g, (_, name, type) => {
     const file = readFileSync(join(ROOT, 'captures', '_assets', name))
-    if (file.length < 6144 && MIME[type]) return `data:${MIME[type]};base64,${file.toString('base64')}`
+    if (file.length * (uses.get(name) ?? 1) < 12_000 && MIME[type])
+      return `data:${MIME[type]};base64,${file.toString('base64')}`
     copyFileSync(join(ROOT, 'captures', '_assets', name), join(SITE, 'assets', name))
     return `../assets/${name}`
   })
+}
+
+/* ------------------------------------------------------------------ fewer files */
+
+/* packs/<group>.json holds pictures, packs/<group>-pages.json the frozen pages with what they show.
+ * Stylesheets and what those load (fonts) stay files. */
+function pack() {
+  mkdirSync(join(SITE, 'packs'))
+  const read = (...at) => readFileSync(join(SITE, ...at))
+  const styles = readdirSync(join(SITE, 'css')).map((f) => read('css', f).toString())
+  const loaded = new Set()
+  for (const g of groups) {
+    const pictures = { shots: {}, before: {} }
+    const pages = { screens: {}, assets: {} }
+    for (const s of screens.filter((q) => q.group === g.id)) {
+      pictures.shots[s.id] = read('shots', `${s.id}.webp`).toString('base64')
+      if (s.changed) pictures.before[s.id] = read('before', `${s.id}.webp`).toString('base64')
+      const html = read('screens', `${s.id}.html`).toString()
+      pages.screens[s.id] = html
+      for (const [, name] of html.matchAll(/\.\.\/assets\/([a-f0-9]{16}\.[a-z0-9]+)/g)) {
+        pages.assets[name] ??= read('assets', name).toString('base64')
+        loaded.add(name)
+      }
+    }
+    writeFileSync(join(SITE, 'packs', `${g.id}.json`), JSON.stringify(pictures))
+    writeFileSync(join(SITE, 'packs', `${g.id}-pages.json`), JSON.stringify(pages))
+  }
+  for (const d of ['shots', 'before', 'screens']) rmSync(join(SITE, d), { recursive: true })
+  for (const name of loaded) if (!styles.some((css) => css.includes(name))) rmSync(join(SITE, 'assets', name))
 }
 
 /* ------------------------------------------------------------------ before and after */

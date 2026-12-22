@@ -18,6 +18,9 @@ To compare two builds, record both under a name and build with `--compare`:
 A screen that looks different then carries both pictures; the viewer switches between them for the
 whole canvas or slides between them on one screen.
 
+`build.mjs --pack` bundles pictures and pages into two files per group, for a host that limits how
+many files a site may have. That is how the map is published as a Claude artifact.
+
 ## The two halves
 
 `tools/uimap` knows nothing about LogoLab. It needs `playwright-core`, `sharp` and an installed
@@ -53,12 +56,15 @@ can draw it:
   in CSS pixels, `t` (place on the thumbnail sheet), `changed: { share, box }` when it looks different
   from the earlier recording, `marks: { <finding id>: [x, y, w, h] }`.
 - `flows`: as above. `findings`: `{ id, severity, kind, status, title, what, why, fix, suggestion, reason, code, screen }`,
-  `status` one of `fixed`, `open`, `declined`. `paths`: `{ title, persona, result, clicks, shortest, notes }`.
+  `status` one of `fixed`, `open`, `declined`. `paths`: `{ title, persona, result, clicks, shortest, notes }`,
+  with `pathsNote` above them (when they were walked).
 - `thumbs`: `{ scale, width, height }` of `thumbs.webp`.
 
 Beside it, by screen id: `shots/<id>.webp`, `before/<id>.webp` for a changed screen, and
 `screens/<id>.html`, the frozen page: its real markup and styles without its scripts, which is why
-text stays sharp and selectable at any zoom.
+text stays sharp and selectable at any zoom. With `packed` set, the same content sits in
+`packs/<group>.json` (`shots`, `before`: base64 by screen id) and `packs/<group>-pages.json`
+(`screens`, and the `assets` they show).
 
 ## What a frozen page is not
 

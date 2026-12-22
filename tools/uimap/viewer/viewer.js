@@ -66,7 +66,11 @@
     for (const s of atlas.screens) world.append(frame(s))
     drawList()
     new ResizeObserver(() => apply()).observe(stage)
-    if (!openHash()) fit(false)
+    if (!openHash()) {
+      // A phone is too narrow for the whole map to be readable: start on the first group.
+      if (stage.clientWidth < 700) look(around(atlas.screens.filter((s) => s.group === atlas.groups[0].id)), false)
+      else fit(false)
+    }
     addEventListener('hashchange', openHash)
   }
 
@@ -119,6 +123,47 @@
     return node
   }
 
+  /* A packed map keeps its pictures and pages in two files per group (build.mjs --pack). */
+  const packs = new Map()
+  const urls = new Map()
+  const MIME = { svg: 'image/svg+xml', png: 'image/png', webp: 'image/webp', jpg: 'image/jpeg', gif: 'image/gif' }
+  function pack(name) {
+    if (!packs.has(name))
+      packs.set(
+        name,
+        fetch(`packs/${name}.json`).then((r) => r.json()),
+      )
+    return packs.get(name)
+  }
+  function blob(key, base64) {
+    if (!urls.has(key)) {
+      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
+      urls.set(key, URL.createObjectURL(new Blob([bytes], { type: MIME[key.split('.').pop()] })))
+    }
+    return urls.get(key)
+  }
+  function picture(kind, s) {
+    if (!atlas.packed) return el('img', { alt: '', src: `${kind}/${s.id}.webp` })
+    const img = el('img', { alt: '' })
+    img.style.visibility = 'hidden'
+    pack(s.group).then((p) => {
+      img.src = blob(`${kind}/${s.id}.webp`, p[kind][s.id])
+      img.style.visibility = ''
+    })
+    return img
+  }
+  function page(s) {
+    const f = el('iframe', { title: s.title, tabIndex: -1 })
+    if (!atlas.packed) f.src = `screens/${s.id}.html`
+    else
+      pack(`${s.group}-pages`).then((p) => {
+        f.srcdoc = p.screens[s.id]
+          .replace(/\.\.\/assets\/([a-f0-9]{16}\.[a-z0-9]+)/g, (_, name) => blob(name, p.assets[name]))
+          .replaceAll('"../css/', '"css/')
+      })
+    return f
+  }
+
   /* Sharper pictures come and go with the zoom: the sheet of thumbs far out, the screenshot nearer,
      the frozen page itself (sharp at any size) for the few screens that fill the view. */
   let sharpen
@@ -135,17 +180,15 @@
       for (const s of atlas.screens) {
         const n = frames.get(s.id)
         const on = seen.includes(s)
-        layer(n, 'shot', on && near, () => el('img', { alt: '', src: `shots/${s.id}.webp` }))
+        layer(n, 'shot', on && near, () => picture('shots', s))
         layer(n, 'live', on && live, () => {
-          const f = el('iframe', { title: s.title, tabIndex: -1, src: `screens/${s.id}.html` })
+          const f = page(s)
           f.style.opacity = 0
-          f.addEventListener('load', () => setTimeout(() => (f.style.opacity = 1), 120))
+          f.addEventListener('load', () => (f.src || f.srcdoc) && setTimeout(() => (f.style.opacity = 1), 120))
           return f
         })
         const split = now.screen === s.id && now.split < 100 && now.split > 0
-        layer(n, 'was', on && s.changed && (now.before || split), () =>
-          el('img', { alt: '', src: `before/${s.id}.webp` }),
-        )
+        layer(n, 'was', on && s.changed && (now.before || split), () => picture('before', s))
         const was = n.querySelector('.was')
         if (was) was.style.clipPath = now.before ? 'none' : `inset(0 0 0 ${now.split}%)`
       }
@@ -201,11 +244,24 @@
     }
     flight = requestAnimationFrame(tick)
   }
-  function look(box, animate = true, pad = 60, max = 1) {
+  /* The part of the canvas nothing lies over: on narrow windows the details cover a side of it. */
+  function clear(foot) {
     const r = stage.getBoundingClientRect()
     const top = $('walk').hidden ? 0 : 60
-    const z = clamp(Math.min((r.width - pad * 2) / box.w, (r.height - top - pad * 2) / box.h), 0.02, max)
-    fly({ z, x: (r.width - box.w * z) / 2 - box.x * z, y: top + (r.height - top - box.h * z) / 2 - box.y * z }, animate)
+    const over = $('detail')
+    const o = !over.hidden && getComputedStyle(over).position === 'fixed' ? over.getBoundingClientRect() : null
+    const below = o && o.top > r.top + 1
+    return {
+      w: r.width - (o && !below ? o.width : 0) || r.width,
+      h: r.height - top - (below ? o.height : foot),
+      top,
+    }
+  }
+  function look(box, animate = true, pad = 60, max = 1, foot = 0) {
+    const { w, h, top } = clear(foot)
+    const edge = Math.min(pad, w * 0.06)
+    const z = clamp(Math.min((w - edge * 2) / box.w, (h - edge * 2) / box.h), 0.01, max)
+    fly({ z, x: (w - box.w * z) / 2 - box.x * z, y: top + (h - box.h * z) / 2 - box.y * z }, animate)
   }
   const around = (list) => {
     const x = Math.min(...list.map((s) => s.x))
@@ -213,10 +269,10 @@
     return { x, y, w: Math.max(...list.map((s) => s.x + s.w)) - x, h: Math.max(...list.map((s) => s.y + s.h)) - y }
   }
   const fit = (animate) =>
-    look(around([...atlas.screens, ...atlas.groups.map((g) => ({ ...g, w: 1, h: 1 }))]), animate, 30)
+    look(around([...atlas.screens, ...atlas.groups.map((g) => ({ ...g, w: 1, h: 1 }))]), animate, 30, 1, 60)
   function zoomAt(px, py, k) {
     cancelAnimationFrame(flight)
-    const z = clamp(cam.z * k, 0.02, 4)
+    const z = clamp(cam.z * k, 0.01, 4)
     cam.x = px - ((px - cam.x) * z) / cam.z
     cam.y = py - ((py - cam.y) * z) / cam.z
     cam.z = z
@@ -387,7 +443,8 @@
     ]
     box.replaceChildren(...parts.filter(Boolean))
     box.hidden = false
-    box.querySelector('.find.on')?.scrollIntoView({ block: 'nearest' })
+    const open = box.querySelector('.find.on')
+    box.scrollTop = open && open.offsetTop > box.clientHeight * 0.6 ? open.offsetTop - 20 : 0
   }
   function finding(f) {
     const on = f.id === now.finding
@@ -408,8 +465,8 @@
       ),
       ...(on
         ? [
-            part('What happens', f.what),
-            part('Why it matters', f.why),
+            part(f.status === 'fixed' ? 'What happened' : 'What happens', f.what),
+            part(f.status === 'fixed' ? 'Why it mattered' : 'Why it matters', f.why),
             f.status === 'fixed' ? part('What changed', f.fix) : part('Suggestion', f.fix ?? f.suggestion),
             part('Not done because', f.reason),
             f.code?.length > 0 && el('section', {}, el('h3', {}, 'Code'), ...f.code.map((c) => el('code', {}, c))),
@@ -536,6 +593,7 @@
         ...(atlas.paths.length ? [['paths', 'Paths walked']] : []),
       )
       if (now.filter === 'paths') {
+        if (atlas.pathsNote) out.push(el('p', { class: 'lead' }, atlas.pathsNote))
         for (const p of atlas.paths)
           if (has(q, p.title, p.notes, p.persona))
             out.push(
@@ -574,7 +632,8 @@
         }
       }
     }
-    if (!out.length) out.push(el('p', { class: 'none' }, 'Nothing matches. Clear the search or the filter.'))
+    if (!out.some((n) => !n.classList.contains('lead')))
+      out.push(el('p', { class: 'none' }, 'Nothing matches. Clear the search or the filter.'))
     list.replaceChildren(...out)
     list.scrollTop = keep
     $('chips').replaceChildren(

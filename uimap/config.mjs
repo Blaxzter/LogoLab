@@ -21,6 +21,7 @@ export default {
   flows: FLOWS,
   findings: review.findings,
   paths: review.paths,
+  pathsNote: 'How each path went before the fixes.',
   beforeLabel: 'Before',
   afterLabel: 'After',
 }
