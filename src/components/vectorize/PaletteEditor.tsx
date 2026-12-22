@@ -12,6 +12,8 @@
 import { useState } from 'react'
 import { Pipette, Plus, RotateCcw, X } from '../ui/icons'
 import { hexToRgb, rgbToHex } from '../../lib/colorUtils'
+import { Tooltip } from '../ui/Tooltip'
+import { count } from './studio/count'
 
 type RGB = { r: number; g: number; b: number; a?: number }
 
@@ -71,14 +73,17 @@ export interface PaletteEditorProps {
 /** A colour chip showing the entry over a checker so translucency is visible. */
 function Chip({ c, onHighlight }: { c: RGB; onHighlight?: (fill: string | null) => void }) {
   return (
-    <span
-      title={`${hexA(c)} · ${pct(c.a)}%`}
-      onPointerEnter={() => onHighlight?.(rgbToHex(c))}
-      onPointerLeave={() => onHighlight?.(null)}
-      className="checkerboard h-6 w-6 shrink-0 overflow-hidden rounded-md border border-line-strong shadow-xs"
-    >
-      <span className="block h-full w-full" style={{ backgroundColor: rgbToHex(c), opacity: (c.a ?? 255) / 255 }} />
-    </span>
+    <Tooltip label={c.a === undefined || c.a >= 255 ? hexA(c) : `${rgbToHex(c)} · ${pct(c.a)}% opacity`}>
+      <span
+        role="img"
+        aria-label={hexA(c)}
+        onPointerEnter={() => onHighlight?.(rgbToHex(c))}
+        onPointerLeave={() => onHighlight?.(null)}
+        className="checkerboard h-6 w-6 shrink-0 overflow-hidden rounded-md border border-line-strong shadow-xs"
+      >
+        <span className="block h-full w-full" style={{ backgroundColor: rgbToHex(c), opacity: (c.a ?? 255) / 255 }} />
+      </span>
+    </Tooltip>
   )
 }
 
@@ -91,9 +96,8 @@ export function PaletteEditor({ autoPalette, locked, onChange, onHighlight }: Pa
     return (
       <>
         <p className="text-xs leading-snug text-muted">
-          The flat colours your art reduces to. Click <em>Edit</em> to take over: eyedrop, change a hex, set an opacity,
-          or add and remove colours. Left on automatic, they snap to the design’s real colours (and each region's
-          opacity).
+          The flat colors your art reduces to, read from the image. Edit the palette to change a color or its opacity,
+          or to add and remove colors.
         </p>
         {autoPalette.length > 0 ? (
           <>
@@ -141,9 +145,7 @@ export function PaletteEditor({ autoPalette, locked, onChange, onHighlight }: Pa
   return (
     <>
       <div className="flex items-center justify-between">
-        <span className="text-xs text-ink-2">
-          {palette.length} colour{palette.length === 1 ? '' : 's'} · locked
-        </span>
+        <span className="text-xs text-ink-2">{count(palette.length, 'color')}</span>
         <button
           type="button"
           onClick={() => onChange(null)}
@@ -157,6 +159,7 @@ export function PaletteEditor({ autoPalette, locked, onChange, onHighlight }: Pa
         {palette.map((c, i) => (
           <SwatchRow
             key={i}
+            index={i + 1}
             value={c}
             canRemove={palette.length > 1}
             onChange={(next) => replaceAt(i, next)}
@@ -175,18 +178,19 @@ export function PaletteEditor({ autoPalette, locked, onChange, onHighlight }: Pa
           <Plus size={13} /> Add
         </button>
         {hasEyeDropper && (
-          <button
-            type="button"
-            onClick={() => void eyedrop()}
-            title="Pick a colour from anywhere on screen"
-            className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-line px-2 py-1.5 text-xs font-medium text-ink-2 transition-colors hover:bg-surface-2"
-          >
-            <Pipette size={13} /> Eyedrop
-          </button>
+          <Tooltip label="Pick a color from anywhere on screen">
+            <button
+              type="button"
+              onClick={() => void eyedrop()}
+              className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-line px-2 py-1.5 text-xs font-medium text-ink-2 transition-colors hover:bg-surface-2"
+            >
+              <Pipette size={13} /> Eyedrop
+            </button>
+          </Tooltip>
         )}
       </div>
       <p className="text-xs leading-snug text-muted">
-        Every pixel snaps to its nearest colour here. Drag a swatch's slider for a translucent fill. Remove a colour to
+        Every pixel snaps to its nearest color here. Drag a swatch's slider for a translucent fill. Remove a color to
         merge its areas into the nearest remaining one.
       </p>
     </>
@@ -197,12 +201,15 @@ export function PaletteEditor({ autoPalette, locked, onChange, onHighlight }: Pa
  *  well/hex edit RGB; the slider edits alpha — independent, so changing opacity
  *  never reassigns which region the colour owns. */
 function SwatchRow({
+  index,
   value,
   canRemove,
   onChange,
   onRemove,
   onHighlight,
 }: {
+  /** From 1: names the row's controls. */
+  index: number
   value: RGB
   canRemove: boolean
   onChange: (c: RGB) => void
@@ -242,7 +249,7 @@ function SwatchRow({
       onPointerEnter={() => onHighlight?.(rgb6)}
       onPointerLeave={() => onHighlight?.(null)}
     >
-      <label className="checkerboard relative h-6 w-6 shrink-0 cursor-pointer overflow-hidden rounded-md border border-line-strong shadow-xs">
+      <label className="checkerboard relative h-6 w-6 shrink-0 cursor-pointer overflow-hidden rounded-md border border-line-strong shadow-xs has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent">
         <span className="block h-full w-full" style={{ backgroundColor: rgb6, opacity: a / 255 }} />
         <input
           type="color"
@@ -253,7 +260,7 @@ function SwatchRow({
             if (rgb) onChange(value.a !== undefined ? { ...rgb, a: value.a } : rgb)
           }}
           className="absolute inset-0 cursor-pointer opacity-0"
-          aria-label="Pick colour"
+          aria-label={`Color ${index}`}
         />
       </label>
       <input
@@ -265,7 +272,7 @@ function SwatchRow({
           if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
         }}
         spellCheck={false}
-        aria-label="Hex colour"
+        aria-label={`Hex of color ${index}`}
       />
       <input
         type="range"
@@ -273,16 +280,16 @@ function SwatchRow({
         max={255}
         value={a}
         onChange={(e) => setAlpha(Number(e.target.value))}
-        className="h-1.5 min-w-0 flex-1 cursor-pointer appearance-none rounded-full bg-line-strong"
-        aria-label="Opacity"
-        title={`${pct(value.a)}% opacity`}
+        className="h-1 min-w-0 flex-1 cursor-pointer appearance-none rounded-full bg-control"
+        aria-label={`Opacity of color ${index}`}
+        aria-valuetext={`${pct(value.a)}%`}
       />
-      <span className="w-7 shrink-0 text-right text-[10px] tabular-nums text-muted">{pct(value.a)}</span>
+      <span className="w-8 shrink-0 text-right text-[11px] tabular-nums text-muted">{pct(value.a)}%</span>
       <button
         type="button"
         onClick={onRemove}
         disabled={!canRemove}
-        aria-label="Remove colour"
+        aria-label={`Remove color ${index}`}
         className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ink-2 transition-colors hover:bg-surface-3 hover:text-bad disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-ink-2"
       >
         <X size={13} />

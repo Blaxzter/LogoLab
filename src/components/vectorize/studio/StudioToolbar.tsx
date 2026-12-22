@@ -1,10 +1,10 @@
 // The desktop toolbar: view mode, tool, undo/redo, ghost opacity, zoom and the export buttons.
 //
-// Its width is whatever the rails leave the canvas column (≈700px at both lg and
-// xl), so it collapses on its CONTAINER: below LABELS the tool and export buttons
-// go icon-only, below SEGMENTS the view modes fold into a select.
+// Its width is whatever the rails leave the canvas column (≈680px at both lg and
+// xl), so it collapses on its CONTAINER: below LABEL the tools and Copy go
+// icon-only, below SEGMENTS the view modes fold into a select. Download keeps a
+// word at every width: it is what the page is for.
 
-import type { ReactNode } from 'react'
 import {
   Check,
   CheckCheck,
@@ -21,7 +21,7 @@ import {
 import type { PanZoom } from '../../../hooks/usePanZoom'
 import type { VectorizeOptions } from '../../../types'
 import { Button } from '../../ui/Button'
-import { FormatMenu, type MenuToggle } from '../../ui/FormatMenu'
+import { FormatMenu, type MenuLink, type MenuToggle } from '../../ui/FormatMenu'
 import { exportsSelectionOnly } from '../../ui/exportToggles'
 import type { VectorFormat } from '../../../lib/export/vectorFormats'
 import { CheckerToggle } from '../../ui/CheckerToggle'
@@ -30,6 +30,7 @@ import { Select } from '../../ui/Select'
 import { Tooltip } from '../../ui/Tooltip'
 import { ZoomControls } from '../../ui/ZoomControls'
 import { StudioDesktopToolbar } from '../../studio/StudioBar'
+import { count } from './count'
 import type { Tool, ViewMode } from './types'
 
 const VIEW_MODES: { value: ViewMode; label: string; title?: string }[] = [
@@ -41,16 +42,19 @@ const VIEW_MODES: { value: ViewMode; label: string; title?: string }[] = [
 ]
 
 /** Written out in full so Tailwind's scanner sees each class. LABEL shows a
- *  button's text from the container width that fits them; SEGMENTS / PICKER
- *  swap the view-mode segmented control for a select below its width. */
+ *  button's text from the container width that fits them, SHORT its shorter form
+ *  below that; SEGMENTS / PICKER swap the view-mode segmented control for a select
+ *  below its width. A host's own buttons (HOST) take room of their own. */
 const LABEL = 'hidden @min-[68rem]:inline'
-const SEGMENTS = 'hidden @min-[59rem]:flex'
-const PICKER = '@min-[59rem]:hidden'
+const SHORT = '@min-[68rem]:hidden'
+const SEGMENTS = 'hidden @min-[52rem]:flex'
+const PICKER = '@min-[52rem]:hidden'
+const SEGMENTS_HOST = 'hidden @min-[68rem]:flex'
+const PICKER_HOST = '@min-[68rem]:hidden'
 /** Below this the fit button and the divider go; the zoom percentage still resets. */
 const ROOMY = '@max-[48rem]:hidden'
 
 export function StudioToolbar({
-  leading,
   viewMode,
   setViewMode,
   tool,
@@ -63,8 +67,6 @@ export function StudioToolbar({
   redo,
   canUndo,
   canRedo,
-  overlayOpacity,
-  setOverlayOpacity,
   pz,
   applied,
   applyLabel,
@@ -72,13 +74,13 @@ export function StudioToolbar({
   onApply,
   onDownload,
   exportToggles,
+  exportLink,
   copied,
   onCopy,
   svgText,
   pathCount,
   onOpenPaths,
 }: {
-  leading?: ReactNode
   viewMode: ViewMode
   setViewMode: (v: ViewMode) => void
   tool: Tool
@@ -91,8 +93,6 @@ export function StudioToolbar({
   redo: () => void
   canUndo: boolean
   canRedo: boolean
-  overlayOpacity: number
-  setOverlayOpacity: (v: number) => void
   pz: PanZoom
   applied: boolean
   applyLabel?: string
@@ -102,36 +102,48 @@ export function StudioToolbar({
   onDownload: (format?: VectorFormat) => void
   /** The download menu's options (separate shapes, selected path only). */
   exportToggles: readonly MenuToggle[]
+  /** Where else the result can go, as the menu's last row. */
+  exportLink?: MenuLink
   copied: boolean
   onCopy: () => Promise<void>
   svgText: string | null
-  /** Paths in the trace, or null with no trace; drives the lg–xl Paths button. */
+  /** Paths in the trace, or null before one; on the lg–xl Paths button. */
   pathCount: number | null
   onOpenPaths: () => void
 }) {
-  const downloadLabel = exportsSelectionOnly(exportToggles) ? 'Download selection' : 'Download SVG'
+  const selectionOnly = exportsSelectionOnly(exportToggles)
+  const downloadLabel = selectionOnly ? 'Download selection' : 'Download SVG'
+  // The next step once there is a result, unless the host has one of its own.
+  const downloadVariant = svgText && !onApply ? 'primary' : 'secondary'
+  const hosted = Boolean(onApply)
   return (
     <StudioDesktopToolbar>
-      {leading}
-      <div className={SEGMENTS}>
-        <Segmented<ViewMode> value={viewMode} onChange={setViewMode} options={VIEW_MODES} />
+      <div className={hosted ? SEGMENTS_HOST : SEGMENTS}>
+        <Segmented<ViewMode> ariaLabel="View" value={viewMode} onChange={setViewMode} options={VIEW_MODES} />
       </div>
-      <div className={PICKER}>
+      <div className={hosted ? PICKER_HOST : PICKER}>
         <Select<ViewMode>
+          ariaLabel="View"
           value={viewMode}
           onChange={setViewMode}
           options={VIEW_MODES.map(({ value, label }) => ({ value, label }))}
           className="h-8"
         />
       </div>
-      <div className={viewMode === 'original' || viewMode === 'difference' ? 'pointer-events-none opacity-50' : ''}>
+      {/* Neither tool works on a view without the drawing. */}
+      <div
+        inert={viewMode === 'original' || viewMode === 'difference'}
+        className={viewMode === 'original' || viewMode === 'difference' ? 'opacity-50' : ''}
+      >
         <Segmented<Tool>
+          ariaLabel="Tool"
           value={tool}
           onChange={setTool}
           options={[
             {
               value: 'pan',
               title: 'Pan & zoom (V)',
+              ariaLabel: 'Pan',
               label: (
                 <>
                   <Hand size={13} />
@@ -142,6 +154,7 @@ export function StudioToolbar({
             {
               value: 'node',
               title: 'Edit nodes (A)',
+              ariaLabel: 'Edit nodes',
               label: (
                 <>
                   <MousePointer2 size={13} />
@@ -153,10 +166,9 @@ export function StudioToolbar({
         />
       </div>
       {opts.mode === 'color' && (!isVectorSource || retraceVector === 'retrace') && markers.length > 0 && (
-        <span className="flex items-center gap-1.5 text-xs text-muted tabular-nums">
+        <span className="hidden items-center gap-1.5 text-xs text-muted tabular-nums @min-[60rem]:flex">
           <MapPin size={12} className="text-emerald-500" />
-          {markers.length} marker
-          {markers.length === 1 ? '' : 's'}
+          {count(markers.length, 'marker')}
         </span>
       )}
       <ToolButton title="Undo (Ctrl+Z)" onClick={undo} disabled={!canUndo}>
@@ -165,19 +177,6 @@ export function StudioToolbar({
       <ToolButton title="Redo (Ctrl+Shift+Z)" onClick={redo} disabled={!canRedo}>
         <Redo size={15} />
       </ToolButton>
-      {viewMode === 'overlay' && (
-        <label className="flex items-center gap-2 text-xs text-muted">
-          Ghost
-          <input
-            type="range"
-            min={0}
-            max={100}
-            value={overlayOpacity}
-            onChange={(e) => setOverlayOpacity(Number(e.target.value))}
-            className="h-1.5 w-28 cursor-pointer appearance-none rounded-full bg-line-strong"
-          />
-        </label>
-      )}
       <div className="ml-auto flex items-center gap-1.5 @min-[48rem]:gap-2">
         <ZoomControls pz={pz} fitClassName={ROOMY} />
         <CheckerToggle />
@@ -196,22 +195,26 @@ export function StudioToolbar({
         <div className="flex items-center">
           <Tooltip label={downloadLabel} side="bottom">
             <Button
-              variant="secondary"
-              className="h-8 rounded-r-none px-2 text-xs @min-[68rem]:px-3"
+              variant={downloadVariant}
+              className="h-8 gap-1.5 rounded-r-none px-2.5 text-xs @min-[68rem]:px-3"
               icon={<Download size={14} />}
               onClick={() => onDownload()}
               disabled={!svgText}
               aria-label={downloadLabel}
             >
               <span className={LABEL}>{downloadLabel}</span>
+              <span className={SHORT}>{selectionOnly ? 'Selection' : 'Download'}</span>
             </Button>
           </Tooltip>
           <FormatMenu
             label="Other formats and download options"
             onPick={onDownload}
             toggles={exportToggles}
+            link={exportLink}
             disabled={!svgText}
-            className="btn btn-secondary -ml-px h-8 rounded-l-none px-1"
+            className={`btn h-8 w-6 rounded-l-none px-0 ${
+              downloadVariant === 'primary' ? 'btn-primary border-l border-white/25' : 'btn-secondary -ml-px'
+            }`}
           >
             <ChevronDown size={13} />
           </FormatMenu>
@@ -228,19 +231,18 @@ export function StudioToolbar({
             <span className={LABEL}>{copied ? 'Copied' : 'Copy'}</span>
           </Button>
         </Tooltip>
-        {pathCount != null && (
-          <Tooltip label="Paths & palette" side="bottom">
-            <Button
-              variant="secondary"
-              className="h-8 gap-1.5 px-2.5 text-xs tabular-nums xl:hidden"
-              icon={<Layers size={14} />}
-              onClick={onOpenPaths}
-              aria-label={`Paths (${pathCount})`}
-            >
-              {pathCount}
-            </Button>
-          </Tooltip>
-        )}
+        <Tooltip label="Paths & palette" side="bottom">
+          <Button
+            variant="secondary"
+            className="h-8 min-w-[3.25rem] gap-1.5 px-2.5 text-xs tabular-nums xl:hidden"
+            icon={<Layers size={14} />}
+            onClick={onOpenPaths}
+            disabled={pathCount == null}
+            aria-label={pathCount == null ? 'Paths' : `Paths (${pathCount})`}
+          >
+            {pathCount}
+          </Button>
+        </Tooltip>
       </div>
     </StudioDesktopToolbar>
   )

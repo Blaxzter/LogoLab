@@ -1,6 +1,7 @@
 // Vectorize tab: the empty state until a logo is loaded, then the full-height
 // vectorize studio.
 
+import { useEffect } from 'react'
 import { ImageOff } from '../ui/icons'
 import { useLogo, useStore } from '../../state/store'
 import { PanelEmptyState } from '../intake/PanelEmptyState'
@@ -9,6 +10,13 @@ import { VectorizeStudio } from '../vectorize/VectorizeStudio'
 export default function VectorizePanel() {
   const logo = useLogo()
   const studioEpoch = useStore((s) => s.studioEpoch)
+
+  // The start screen scrolls; where it was left would cut off the studio's top bar. Not a
+  // layout effect: the browser's scroll anchoring would put the old position back.
+  const hasLogo = Boolean(logo.src)
+  useEffect(() => {
+    if (hasLogo) document.querySelector('main')?.scrollTo(0, 0)
+  }, [hasLogo])
 
   if (!logo.src) {
     return (

@@ -8,13 +8,16 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Loader2, X } from '../ui/icons'
+import { useDialogFocus } from '../../hooks/useDialogFocus'
 import { useCheckerClass, useLogo } from '../../state/store'
 import { Tooltip } from '../ui/Tooltip'
 import { getImageData } from '../../lib/image'
 import { analyzeImageOffThread, type OffThreadAnalysis } from '../../lib/trace/traceOffThread'
 import { labelColor } from '../../lib/trace/stageViz'
 import { analyzeRampiness, type RampinessReport } from '../../lib/trace'
+import { RAMP_SHARE_THRESHOLD } from '../../lib/trace/rampiness'
 import type { VectorizeOptions } from '../../types'
+import { count } from './studio/count'
 
 const ANALYZE_DIM = 512
 
@@ -36,13 +39,18 @@ export function PipelineExplainer({
   const [detect, setDetect] = useState<{ ramp: RampinessReport; hist: ColorHistogram } | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  // Close on Escape.
+  const panelRef = useRef<HTMLDivElement>(null)
+  useDialogFocus(panelRef)
+
+  // Close on Escape, in the capture phase: the studio behind would clear the selection.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      onClose()
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
   }, [onClose])
 
   // Analyse the current image with the current settings in the worker.
@@ -80,12 +88,17 @@ export function PipelineExplainer({
     >
       <button
         type="button"
-        aria-label="Close"
+        tabIndex={-1}
+        aria-hidden
         onClick={onClose}
         className="absolute inset-0 bg-ink/40 backdrop-blur-sm dark:bg-black/55"
       />
 
-      <div className="panel animate-in-fade relative z-10 flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden">
+      <div
+        ref={panelRef}
+        tabIndex={-1}
+        className="panel animate-in-fade relative z-10 flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden outline-none"
+      >
         <div className="flex items-start justify-between border-b border-line p-5">
           <div>
             <h2 className="text-base font-semibold text-ink">How vectorize works</h2>
@@ -155,14 +168,14 @@ function Steps({
           {strokes ? (
             <>
               <b>Strokes</b> are on: the image is cut into ink and paper
-              {opts.mode === 'mono' ? ' at one threshold' : ' (every colour folded into one ink first)'}, and the middle
+              {opts.mode === 'mono' ? ' at one threshold' : ' (every color folded into one ink first)'}, and the middle
               of each line is drawn as a stroked path with a measured width. Ink no stroke explains, like a dot, is
               traced as a shape. The stages below show that cut.
             </>
           ) : (
             <>
               You're in <b>Mono</b> mode: the image is cut at one threshold into ink and paper, and that two-region map
-              goes through the same outline tracer as colour. The stages below show that cut.
+              goes through the same outline tracer as Color. The stages below show that cut.
             </>
           )}
         </p>
@@ -183,7 +196,7 @@ function Steps({
           n={2}
           title="Smooth, and find the real edges"
           controls={['automatic']}
-          body="First we smooth the image into even patches of colour (a Mumford–Shah solver). Along the way this gives a map of the strong edges between the patches, which are the borders worth keeping. Anti-aliasing fuzz and sensor noise are smoothed away so they don't turn into jagged shapes. This stage always runs the same way and has no setting."
+          body="First we smooth the image into even patches of color (a Mumford–Shah solver). Along the way this gives a map of the strong edges between the patches, which are the borders worth keeping. Anti-aliasing fuzz and sensor noise are smoothed away so they don't turn into jagged shapes. This stage always runs the same way and has no setting."
         >
           <Visual label="Smoothed">
             <StageCanvas rgba={a.smoothed} width={width} height={height} />
@@ -195,14 +208,14 @@ function Steps({
       ) : (
         <Step
           n={2}
-          title={segmenter === 'ink' ? 'Cut ink from paper' : 'Read the flat colours'}
+          title={segmenter === 'ink' ? 'Cut ink from paper' : 'Read the flat colors'}
           controls={segmenter === 'ink' && !colourStrokes ? [`Threshold ${opts.threshold}`] : ['automatic']}
           body={
             segmenter === 'ink'
               ? colourStrokes
-                ? 'There is no smoothing stage here. The flat colours are read first, then every ink is folded into one coverage map: how far each pixel is from the paper toward its ink. Every pixel past halfway is ink, so a line keeps its drawn width whatever its colour.'
+                ? 'There is no smoothing stage here. The flat colors are read first, then every ink is folded into one coverage map: how far each pixel is from the paper toward its ink. Every pixel past halfway is ink, so a line keeps its drawn width whatever its color.'
                 : 'There is no smoothing stage here. Every pixel is either ink or paper, decided by how dark it is against the threshold, with soft edges read as partial coverage so a line keeps its drawn width.'
-              : "Your image is flat art and Gradients are off, so there is no smoothing stage. We pick the image's dominant flat colours and give every pixel, anti-aliasing included, to the nearest one, so a soft edge becomes one clean border instead of a thin blend sliver."
+              : "Your image is flat art and Gradients are off, so there is no smoothing stage. We pick the image's dominant flat colors and give every pixel, anti-aliasing included, to the nearest one, so a soft edge becomes one clean border instead of a thin blend sliver."
           }
         >
           {null}
@@ -218,21 +231,21 @@ function Steps({
         ]}
         body={
           segmenter === 'ink'
-            ? `The cut leaves ${regionCount} region${regionCount === 1 ? '' : 's'}: the ink, and the paper around it. Specks smaller than the Despeckle floor are folded into whichever side surrounds them.`
+            ? `The cut leaves ${count(regionCount, 'region')}: the ink, and the paper around it. Specks smaller than the Despeckle floor are folded into whichever side surrounds them.`
             : segmenter === 'palette'
-              ? `Each dominant colour, and every pixel given to it, is a region, and each region becomes one shape. With your current settings your image became ${regionCount} region${regionCount === 1 ? '' : 's'}. Region detail keeps more colours (subtler flats survive as their own shapes); Despeckle drops more of the small ones.${
+              ? `Each dominant color, and every pixel given to it, is a region, and each region becomes one shape. With your current settings your image became ${count(regionCount, 'region')}. Region detail keeps more colors (subtler flats survive as their own shapes); Despeckle drops more of the small ones.${
                   markerCount > 0
-                    ? ` You've placed ${markerCount} region marker${markerCount === 1 ? '' : 's'}; keeping areas apart steers the smoothness grouping, which flat art with Gradients off does not use (Remove still applies).`
+                    ? ` You've placed ${count(markerCount, 'region marker')}; keeping areas apart steers the smoothness grouping, which flat art with Gradients off does not use (Remove still applies).`
                     : ''
                 }`
-              : `Pixels in the same smooth patch are merged into a handful of regions, and each region becomes one shape. With your current settings your image became ${regionCount} region${regionCount === 1 ? '' : 's'}. Region detail controls this merge. At the default, areas that are similar enough are fused, so subtle differences (like the soft blends where translucent shapes overlap) can merge into a neighbour instead of becoming shapes of their own. Raise it to keep those finer regions, though it may break smooth gradients into flat bands.${
+              : `Pixels in the same smooth patch are merged into a handful of regions, and each region becomes one shape. With your current settings your image became ${count(regionCount, 'region')}. Region detail controls this merge. At the default, areas that are similar enough are fused, so subtle differences (like the soft blends where translucent shapes overlap) can merge into a neighbor instead of becoming shapes of their own. Raise it to keep those finer regions, though it may break smooth gradients into flat bands.${
                   markerCount > 0
-                    ? ` You've placed ${markerCount} region marker${markerCount === 1 ? '' : 's'}. Each one is kept as its own region (two spots with different markers never merge), which protects just those areas without raising Region detail everywhere.`
+                    ? ` You've placed ${count(markerCount, 'region marker')}. Each one is kept as its own region (two spots with different markers never merge), which protects just those areas without raising Region detail everywhere.`
                     : ''
                 }`
         }
       >
-        <Visual label={`${regionCount} regions`}>
+        <Visual label={count(regionCount, 'region')}>
           <StageCanvas rgba={a.segs} width={width} height={height} />
         </Visual>
       </Step>
@@ -241,14 +254,14 @@ function Steps({
         n={4}
         title="Fit the simplest paint that matches"
         controls={[`Gradients: ${gradientsOn ? 'on' : 'off'}`]}
-        body={`Each region gets the simplest paint that still matches it well: a flat colour, a smooth gradient, or a layered “glow” stack, whichever reproduces the region with the fewest parameters.${
+        body={`Each region gets the simplest paint that still matches it well: a flat color, a smooth gradient, or a stack of gradients, whichever reproduces the region with the fewest parameters.${
           !paintsFlat
-            ? ' (Coloured tags below show what each region matched.)'
+            ? ' (Colored tags below show what each region matched.)'
             : segmenter === 'ink'
               ? colourStrokes
-                ? ' Each stroke is then painted in the colour it runs through, and split where that colour changes.'
-                : ' The ink is one flat colour, repainted in the colour the probe found.'
-              : ' Gradients are off, so every region here is a single flat colour.'
+                ? ' Each stroke is then painted in the color it runs through, and split where that color changes.'
+                : ' The ink is one flat color, repainted in the color found in the image.'
+              : ' Gradients are off, so every region here is a single flat color.'
         }`}
       >
         {detect && <GradientDetection ramp={detect.ramp} hist={detect.hist} gradientsOn={gradientsOn} />}
@@ -256,7 +269,7 @@ function Steps({
           <StageCanvas rgba={a.fills} width={width} height={height} />
         </Visual>
         <div className="min-w-0 flex-1">
-          <div className="mb-1 text-[11px] text-muted">Paint per region</div>
+          <div className="mb-1 text-xs text-muted">Paint per region</div>
           <div className="flex max-h-[148px] flex-wrap content-start gap-1.5 overflow-y-auto">
             {paints.map((p, i) => {
               // Indexed by label so the outline matches the region's hue; a label the
@@ -268,7 +281,7 @@ function Steps({
               return (
                 <span
                   key={i}
-                  className="flex items-center gap-1 rounded-md border border-line bg-surface-2 px-1.5 py-0.5 text-[10px] text-ink-2"
+                  className="flex items-center gap-1 rounded-md border border-line bg-surface-2 px-1.5 py-0.5 text-[11px] text-ink-2"
                 >
                   <span
                     className="h-3 w-3 rounded-sm"
@@ -286,7 +299,7 @@ function Steps({
         n={5}
         title="Trace clean outlines, then tidy them"
         controls={[`Smoothing ${opts.smoothing}`, `Despeckle ${opts.despeckle}`, `Fidelity ${fidelity}px`]}
-        body={`Next, each region's outline is traced into smooth Bézier curves, keeping sharp corners sharp, and a tidy-up pass (Fidelity) snaps near-circles, near-lines and shared centres to perfect shapes. With your settings that gives ${a.stats.paths} path${a.stats.paths === 1 ? '' : 's'} and ${a.stats.nodes} nodes.`}
+        body={`Next, each region's outline is traced into smooth Bézier curves, keeping sharp corners sharp, and a tidy-up pass (Fidelity) snaps near-circles, near-lines and shared centers to perfect shapes. With your settings that gives ${count(a.stats.paths, 'path')} and ${count(a.stats.nodes, 'node')}.`}
       >
         <Visual label="Vector result">
           <div className="h-full w-full [&>svg]:h-full [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: a.svg }} />
@@ -297,7 +310,7 @@ function Steps({
         n={6}
         title="Keep peaks sharp, heal the seams"
         controls={['automatic']}
-        body="The tracer draws each border between two regions only once, so neighbouring shapes meet exactly with no seam or overlap. Then it adds two finishing touches. Sharp features (a mountain's peak, a V-shaped valley, a frame corner) are found on the raw outline and snapped to their exact sub-pixel point, so they stay crisp instead of being rounded off into a soft bevel. Where two colours meet along a soft, blurry edge, stray border pixels that clearly belong to one side are given back to that side, so a continuous stroke doesn't pick up a thin notch of background where the colours meet. Both happen automatically and have no setting."
+        body="The tracer draws each border between two regions only once, so neighboring shapes meet exactly with no seam or overlap. Then it adds two finishing touches. Sharp features (a mountain's peak, a V-shaped valley, a frame corner) are found on the raw outline and snapped to their exact sub-pixel point, so they stay crisp instead of being rounded off into a soft bevel. Where two colors meet along a soft, blurry edge, stray border pixels that clearly belong to one side are given back to that side, so a continuous stroke doesn't pick up a thin notch of background where the colors meet. Both happen automatically and have no setting."
       >
         <Visual label="Before">
           <CornerIllustration variant="before" />
@@ -308,7 +321,7 @@ function Steps({
       </Step>
 
       <p className="rounded-md border border-accent-soft bg-accent-soft px-3 py-2 text-xs leading-snug text-ink-2">
-        Tip: if overlapping or finely detailed areas go missing, it's usually step 3: they merged into a neighbouring
+        Tip: if overlapping or finely detailed areas go missing, it's usually step 3: they merged into a neighboring
         region before they could become shapes of their own. Raise <b>Region detail</b> or place <b>Region markers</b>{' '}
         to keep them.
       </p>
@@ -379,9 +392,10 @@ function colorHistogram(img: ImageData, bins = 64): ColorHistogram {
   return { r, g, b, bins, max }
 }
 
-/** The auto-gradients decision, made visible. Gradients turn on only when a gentle
- *  slope is present and the palette is spread, so a flat logo with anti-aliased
- *  edges stays off. Both signals are shown with their verdicts. */
+/** The auto-gradients decision, made visible: every signal `analyzeRampiness` reads,
+ *  with its verdict. Smooth ramps over enough of the image are enough on their own;
+ *  otherwise it takes a gentle slope and a spread palette together, so a flat logo
+ *  with anti-aliased edges stays off. */
 function GradientDetection({
   ramp,
   hist,
@@ -395,54 +409,56 @@ function GradientDetection({
   const thrPct = ramp.threshold * 100
   const coverPct = Math.round(ramp.topCoverage * 100)
   const coverMaxPct = Math.round(ramp.coverageMax * 100)
-  const verdict = ramp.suggestion ? 'gradients ON' : 'flat → gradients OFF'
+  const sharePct = ramp.rampShare * 100
+  const shareMinPct = RAMP_SHARE_THRESHOLD * 100
+  const mostlyRamps = ramp.rampShare >= RAMP_SHARE_THRESHOLD
+  const verdict = ramp.suggestion ? 'Gradients on' : 'Gradients off'
   const overridden = gradientsOn !== ramp.suggestion
   return (
     <div className="w-full rounded-lg border border-line bg-surface-2 p-3">
       <div className="mb-1 flex items-center justify-between gap-2">
-        <span className="text-[11px] font-semibold text-ink">Smooth-gradient detection</span>
+        <span className="text-xs font-semibold text-ink">Smooth-gradient detection</span>
         <span
-          className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${
+          className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] ${
             ramp.suggestion ? 'bg-accent-soft text-accent' : 'bg-surface-3 text-ink-2'
           }`}
         >
           {verdict}
         </span>
       </div>
-      <p className="mb-2 text-[10px] leading-snug text-muted">
-        Turns on only when colours change gradually <b className="text-ink-2">and</b> the palette is spread out, so flat
-        art with soft edges (gentle ramps, but few colours) stays off.
+      <p className="mb-2 text-[11px] leading-snug text-muted">
+        Turns on when enough of the image is a smooth ramp, or when both signals below hold.
+      </p>
+      <p className="mb-3 text-[11px] leading-snug text-muted">
+        <Signal ok={mostlyRamps} /> <b className="text-ink-2">{sharePct.toFixed(1)}%</b> of the image is a smooth ramp (
+        {mostlyRamps ? 'enough' : 'too little'}: it takes {shareMinPct}%).
       </p>
       <div className="flex flex-wrap gap-x-5 gap-y-3">
         <div className="min-w-[180px] flex-1">
           <HistogramChart hist={hist} />
-          <div className="mt-1 text-[10px] leading-snug text-muted">
-            Colour histogram (R/G/B, log scale). <Signal ok={ramp.paletteSpread} />{' '}
-            <b className="text-ink-2">{ramp.distinctColors}</b> main colour{ramp.distinctColors === 1 ? '' : 's'}, top 8
+          <div className="mt-1 text-[11px] leading-snug text-muted">
+            <Signal ok={ramp.paletteSpread} /> Color histogram (R/G/B, log scale):{' '}
+            <b className="text-ink-2">{ramp.distinctColors}</b> main color{ramp.distinctColors === 1 ? '' : 's'}, top 8
             cover <b className="text-ink-2">{coverPct}%</b> (
             {ramp.paletteSpread ? `spread, ≤${coverMaxPct}%` : `concentrated, >${coverMaxPct}% ⇒ flat`}).
           </div>
         </div>
         <div className="min-w-[180px] flex-1">
-          <div className="relative h-3 w-full overflow-hidden rounded bg-surface-3" title="ramp fraction vs threshold">
+          <div className="relative h-3 w-full overflow-hidden rounded bg-surface-3" aria-hidden>
             <div
               className={`h-full rounded ${ramp.slopePresent ? 'bg-accent' : 'bg-ink/30'}`}
               style={{ width: `${Math.min(100, Math.max(pct, pct > 0 ? 1 : 0))}%` }}
             />
-            <div
-              className="absolute inset-y-0 w-0.5 bg-ink/70"
-              style={{ left: `${thrPct}%` }}
-              title={`threshold ${thrPct}%`}
-            />
+            <div className="absolute inset-y-0 w-0.5 bg-ink/70" style={{ left: `${thrPct}%` }} />
           </div>
-          <div className="mt-1 text-[10px] leading-snug text-muted">
+          <div className="mt-1 text-[11px] leading-snug text-muted">
             <Signal ok={ramp.slopePresent} /> <b className="text-ink-2">Rampiness {pct.toFixed(1)}%</b> of the interior
             shows a gentle slope ({ramp.slopePresent ? `≥${thrPct}%` : `below ${thrPct}%`}).{' '}
             {ramp.ramp.toLocaleString()} ramp vs {ramp.flat.toLocaleString()} flat px; {ramp.edge.toLocaleString()}{' '}
             hard-edge px excluded.
           </div>
           {overridden && (
-            <div className="mt-1 text-[10px] leading-snug text-warn">
+            <div className="mt-1 text-[11px] leading-snug text-ink-2">
               Active: gradients {gradientsOn ? 'on' : 'off'}, though detection suggested{' '}
               {ramp.suggestion ? 'on' : 'off'} (set by hand, or the default for an SVG you’re cleaning rather than
               tracing).
@@ -514,7 +530,7 @@ function Step({
           {controls && controls.length > 0 && (
             <div className="mt-1 flex flex-wrap gap-1">
               {controls.map((c) => (
-                <span key={c} className="inline-block rounded bg-surface-3 px-1.5 py-0.5 text-[10px] text-ink-2">
+                <span key={c} className="inline-block rounded bg-surface-3 px-1.5 py-0.5 text-[11px] text-ink-2">
                   {c}
                 </span>
               ))}
@@ -555,7 +571,7 @@ function Visual({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="w-36">
       <div className={`${checkerClass} h-36 w-36 overflow-hidden rounded-lg border border-line`}>{children}</div>
-      <div className="mt-1 text-center text-[10px] text-muted">{label}</div>
+      <div className="mt-1 text-center text-[11px] text-muted">{label}</div>
     </div>
   )
 }

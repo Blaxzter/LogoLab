@@ -1,6 +1,7 @@
 // Window-level keyboard shortcuts: undo/redo, tools, Escape, Delete, arrow nudges.
 
 import { useEffect } from 'react'
+import { overlayOpen } from '../../../hooks/useDialogFocus'
 import { deleteNodes, moveNodes } from '../../../lib/path/geometry'
 import { deleteSelection, type ShapeSelection } from '../../../lib/path/shapeSelection'
 import { regionProvenance } from '../../../lib/path/topology'
@@ -66,7 +67,14 @@ export function useStudioShortcuts({
   // biome-ignore lint/correctness/useExhaustiveDependencies(setTool): a state setter, stable
   useEffect(() => {
     if (!active) return
+    // A menu or dialog takes the keys. Asked in the capture phase: by the time a key
+    // bubbles up here, the Escape that closed the dialog has already unmounted it.
+    let covered = false
+    const onCapture = () => {
+      covered = overlayOpen()
+    }
     const onKey = (e: KeyboardEvent) => {
+      if (covered) return
       const t = e.target
       if (
         t instanceof HTMLElement &&
@@ -196,8 +204,12 @@ export function useStudioShortcuts({
         commitDoc(withItem(doc, moveNodes(item, refs, dx, dy)))
       }
     }
+    window.addEventListener('keydown', onCapture, true)
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('keydown', onCapture, true)
+      window.removeEventListener('keydown', onKey)
+    }
   }, [
     active,
     doc,

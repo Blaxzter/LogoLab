@@ -10,7 +10,8 @@
 // The state and effects live in hooks under ./studio, called in the order the
 // effects must run; the chrome is split into the presentational parts there.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { useCheckerClass, useLogo, useStore } from '../../state/store'
 import { usePanZoom } from '../../hooks/usePanZoom'
 import { useHistory } from '../../hooks/useHistory'
@@ -32,6 +33,7 @@ import { useSelection } from './studio/useSelection'
 import { useInkDecision } from './studio/useInkDecision'
 import { freshSettings, sameSettings } from './studio/freshSettings'
 import { useDocEdits } from './studio/useDocEdits'
+import { useUndoRedo } from './studio/useUndoRedo'
 import { useStudioReportContext } from './studio/useStudioReportContext'
 import { useMarkers } from './studio/useMarkers'
 import { useContentProbe } from './studio/useContentProbe'
@@ -82,8 +84,8 @@ export interface VectorizeStudioProps {
   onResult?: (
     result: { doc: EditableDoc; svgText: string; stats: { paths: number; nodes: number; colors: number } } | null,
   ) => void
-  /** Host chrome for the start of the toolbar (e.g. "back to all icons"). */
-  leading?: ReactNode
+  /** The color a mono trace is painted in (the icon's own on its sheet); black without it. */
+  monoInk?: string | null
   /**
    * Persist this studio's settings and document across a reload. Only the
    * /vectorize tab sets it; the sheet persists its tiles itself, and two studios
@@ -103,7 +105,7 @@ export function VectorizeStudio({
   onOptionsChange,
   initialDoc,
   onResult,
-  leading,
+  monoInk,
   persist = false,
 }: VectorizeStudioProps = {}) {
   const storeLogo = useLogo()
@@ -134,6 +136,7 @@ export function VectorizeStudio({
   const [forceColorOn, setForceColorOn] = useState(session.view?.forceColorOn ?? false)
   const [forceColor, setForceColor] = useState(session.view?.forceColor ?? '#14161c')
   const [showHelp, setShowHelp] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
   const [retraceVector, setRetraceVector] = useState<'clean' | 'retrace'>(session.view?.retraceVector ?? 'clean')
   const [viewMode, setViewMode] = useState<ViewMode>(session.view?.viewMode ?? 'split')
   const [tool, setTool] = useState<Tool>('pan')
@@ -150,15 +153,7 @@ export function VectorizeStudio({
 
   const history = useHistory<EditableDoc>()
   const doc = history.value
-  const {
-    set: historySet,
-    commitMerged: historyCommitMerged,
-    reset: historyReset,
-    undo,
-    redo,
-    canUndo,
-    canRedo,
-  } = history
+  const { set: historySet, commitMerged: historyCommitMerged, reset: historyReset, canUndo, canRedo } = history
 
   const {
     selection,
@@ -174,6 +169,8 @@ export function VectorizeStudio({
   // Manual edits win over the auto-run: while dirty, parameter changes only
   // arm the "re-trace discards edits" notice instead of re-tracing.
   const dirtyRef = useRef(false)
+  // The documents without hand edits: every trace that landed.
+  const uneditedRef = useRef(new WeakSet<EditableDoc>())
 
   // Path row / palette colour currently hovered — the canvas lights up that path
   // (or every region of that colour) so the user can locate (and then delete) it.
@@ -264,7 +261,10 @@ export function VectorizeStudio({
     skipRetraceRef,
     setOpts,
     forgetPath,
+    uneditedRef,
   })
+
+  const { undo, redo, edited } = useUndoRedo({ history, uneditedRef, dirtyRef, optsRef, skipRetraceRef, setOpts })
 
   /* ------------------------------------------------------------ effects */
   // Effects run in call order: report context, marker tool, probe, seed,
@@ -321,6 +321,7 @@ export function VectorizeStudio({
     // A restored doc keeps its own dirty flag: hand-edited nodes must still
     // make a settings change warn instead of silently re-tracing over them.
     dirtyRef.current = initialDoc ? false : session.dirty
+    if (!dirtyRef.current) uneditedRef.current.add(seeded)
     if (initialDoc) gradientsTouchedRef.current = true
     autoGradientsSrcRef.current = initialDoc ? logo.src : null
     // The image this render (the one that read the seed) was looking at.
@@ -372,6 +373,8 @@ export function VectorizeStudio({
     setScore,
     inputKey: assetKey,
     docKeyRef,
+    uneditedRef,
+    monoInk,
   })
 
   /* ------------------------------------------------------------- derived */
@@ -393,7 +396,7 @@ export function VectorizeStudio({
   const emptyNotice = useEmptyNotice({
     busy,
     derivedDoc,
-    stats,
+    edited,
     inkPlan,
     monoGuide,
     opts,
@@ -416,6 +419,16 @@ export function VectorizeStudio({
     separateShapes: exportPrefs.separateShapes,
   })
   const exportToggles = vectorExportToggles(exportPrefs, setExportPref, selection.size > 0, { selectionNoun: 'shapes' })
+  // Only the working logo is what Export builds from; a host's drawing is its own.
+  const navigate = useNavigate()
+  const exportLink =
+    onApplyProp || source
+      ? undefined
+      : {
+          label: 'Favicon and app icons',
+          note: 'Made from this logo, on the Export tab.',
+          onPick: () => navigate('/export'),
+        }
 
   // No host sink: the trace IS the working logo. (The icon sheet passes its own,
   // since replacing the logo would destroy the sheet.)
@@ -510,8 +523,8 @@ export function VectorizeStudio({
     markMode,
   })
 
-  // The Paths sheet is gated on `derivedDoc`; if the doc ever clears, drop the
-  // open flag so the sheet can't silently re-open when a doc returns.
+  // The buttons that open the Paths sheets need a document; if it ever clears, drop
+  // the open flags so a sheet can't silently re-open when one returns.
   useEffect(() => {
     if (!derivedDoc) setPathsSheetOpen(false)
   }, [derivedDoc])
@@ -541,6 +554,16 @@ export function VectorizeStudio({
   /* -------------------------------------------------------------- render */
 
   if (!logo.src) return null
+
+  // The Stop button goes away with the run it stopped. On to the button that starts
+  // the next one; phones have that behind Settings.
+  const stopRun = () => {
+    stop()
+    requestAnimationFrame(() => {
+      const next = [...(rootRef.current?.querySelectorAll<HTMLElement>('[data-after-stop]') ?? [])]
+      next.find((el) => el.getClientRects().length > 0)?.focus({ preventScroll: true })
+    })
+  }
 
   const canvasShared = {
     pz,
@@ -610,8 +633,9 @@ export function VectorizeStudio({
     onMarkModeChange: setMarkMode,
     onClearMarkers: clearMarkers,
     busy,
-    staleEdits,
-    staleOpts,
+    hasResult: doc !== null,
+    edited,
+    stale: staleEdits ? (edited ? ('edits' as const) : ('settings' as const)) : staleOpts ? ('stopped' as const) : null,
     onTrace: () => {
       setTraceSheetOpen(false)
       // A normal trace wins over a search in flight.
@@ -649,7 +673,7 @@ export function VectorizeStudio({
   }
 
   // One prop bag feeds the right rail, the slide-over and the bottom sheet.
-  const pathsProps = derivedDoc && {
+  const pathsProps = {
     doc: derivedDoc,
     selection,
     onPickItem: handlePickItem,
@@ -666,12 +690,11 @@ export function VectorizeStudio({
   }
 
   return (
-    <div className="canvas-ui flex h-full min-h-0 w-full shrink-0 animate-in-fade">
+    <div ref={rootRef} className="canvas-ui flex h-full min-h-0 w-full shrink-0 animate-in-fade">
       <TraceControls {...traceProps} />
 
       <div className="flex min-w-0 flex-1 flex-col">
         <StudioToolbar
-          leading={leading}
           viewMode={viewMode}
           setViewMode={setViewMode}
           tool={tool}
@@ -684,8 +707,6 @@ export function VectorizeStudio({
           redo={redo}
           canUndo={canUndo && !busy}
           canRedo={canRedo && !busy}
-          overlayOpacity={overlayOpacity}
-          setOverlayOpacity={setOverlayOpacity}
           pz={pz}
           applied={applied}
           applyLabel={applyLabel}
@@ -693,6 +714,7 @@ export function VectorizeStudio({
           onApply={onApplyProp && onApply}
           onDownload={onDownload}
           exportToggles={exportToggles}
+          exportLink={exportLink}
           copied={copied}
           onCopy={onCopy}
           svgText={svgText}
@@ -701,7 +723,6 @@ export function VectorizeStudio({
         />
 
         <StudioMobileTopBar
-          leading={leading}
           view={view}
           setViewMode={setViewMode}
           tool={tool}
@@ -715,8 +736,6 @@ export function VectorizeStudio({
           pz={pz}
           copied={copied}
           onCopy={onCopy}
-          onDownload={onDownload}
-          exportToggles={exportToggles}
           svgText={svgText}
         />
 
@@ -736,8 +755,9 @@ export function VectorizeStudio({
           busy={busy}
           progress={progress}
           progressFraction={progressFraction}
-          stop={stop}
+          stop={stopRun}
           overlayOpacity={overlayOpacity}
+          setOverlayOpacity={setOverlayOpacity}
           score={score}
           canScore={canScore}
           emptyNotice={emptyNotice}
@@ -749,9 +769,6 @@ export function VectorizeStudio({
           svgPaths={svgPaths}
           score={score}
           setViewMode={setViewMode}
-          busy={busy}
-          progress={progress}
-          stop={stop}
           error={error}
           failure={failure}
           tool={tool}
@@ -760,19 +777,21 @@ export function VectorizeStudio({
         <StudioMobileActionBar
           setTraceSheetOpen={setTraceSheetOpen}
           setPathsSheetOpen={setPathsSheetOpen}
-          derivedDoc={derivedDoc}
-          stats={stats}
+          stats={derivedDoc ? stats : null}
           applied={applied}
           applyLabel={applyLabel}
           appliedLabel={appliedLabel}
           onApply={onApplyProp && onApply}
+          onDownload={onDownload}
+          exportToggles={exportToggles}
+          exportLink={exportLink}
           svgText={svgText}
         />
       </div>
 
       {/* Desktop right rail from xl; below that its body shows in the Paths
           slide-over (lg–xl) or the bottom sheet (below lg). */}
-      {pathsProps && <PathsPanel {...pathsProps} />}
+      <PathsPanel {...pathsProps} />
 
       {/* Mobile control sheets. */}
       <Sheet
@@ -784,28 +803,12 @@ export function VectorizeStudio({
       >
         <TraceControlsBody {...traceProps} />
       </Sheet>
-      {pathsProps && (
-        <>
-          <Sheet
-            open={pathsSheetOpen}
-            onClose={() => setPathsSheetOpen(false)}
-            title="Paths"
-            side="bottom"
-            hideFrom="lg"
-          >
-            <PathsPanelBody {...pathsProps} />
-          </Sheet>
-          <Sheet
-            open={pathsDrawerOpen}
-            onClose={() => setPathsDrawerOpen(false)}
-            title="Paths"
-            side="right"
-            hideFrom="xl"
-          >
-            <PathsPanelBody {...pathsProps} />
-          </Sheet>
-        </>
-      )}
+      <Sheet open={pathsSheetOpen} onClose={() => setPathsSheetOpen(false)} title="Paths" side="bottom" hideFrom="lg">
+        <PathsPanelBody {...pathsProps} />
+      </Sheet>
+      <Sheet open={pathsDrawerOpen} onClose={() => setPathsDrawerOpen(false)} title="Paths" side="right" hideFrom="xl">
+        <PathsPanelBody {...pathsProps} />
+      </Sheet>
 
       {showHelp && <PipelineExplainer opts={opts} source={logo} onClose={() => setShowHelp(false)} />}
     </div>

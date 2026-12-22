@@ -543,7 +543,7 @@ export async function traceImage(
     // Colour line art: the inks folded into one coverage cut, traced as ONE line
     // drawing through the centreline engine, each stroke then painted in the ink it
     // runs through (centerline/colour.ts). Strokes are flat, so gradients are moot.
-    onProgress?.({ phase: 'segment', fraction: 0.15, label: 'Reading colours' })
+    onProgress?.({ phase: 'segment', fraction: 0.15, label: 'Reading colors' })
     const locked = options.palette && options.palette.length > 0 ? options.palette : undefined
     const fp = segmentFlatPalette(
       imageData as unknown as { width: number; height: number; data: Uint8ClampedArray },
@@ -625,7 +625,7 @@ export async function traceImage(
   let paletteOpts: PaletteSegmentOptions | null = null
   let usedLockedPalette = false
   if (wantFlatPalette) {
-    onProgress?.({ phase: 'segment', fraction: 0, label: 'Reading colours' })
+    onProgress?.({ phase: 'segment', fraction: 0, label: 'Reading colors' })
     // A user-locked palette overrides automatic extraction: the segmenter snaps
     // every pixel to the nearest of these colours (emitted verbatim).
     const locked = options.palette && options.palette.length > 0 ? options.palette : undefined
@@ -693,7 +693,7 @@ export async function traceImage(
   onProgress?.({
     phase: 'paint',
     fraction: PROGRESS_SEGMENT_END,
-    label: gradientsOn ? 'Fitting colours' : 'Preparing shapes',
+    label: gradientsOn ? 'Fitting colors' : 'Preparing shapes',
   })
 
   /** Copy a region's fitted paint (solid / gradient / glow base+overlays) onto a layer. */

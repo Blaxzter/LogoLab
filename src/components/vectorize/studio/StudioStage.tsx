@@ -6,6 +6,8 @@ import type { PanZoom } from '../../../hooks/usePanZoom'
 import type { EditableDoc } from '../../../lib/path/types'
 import type { TraceScore } from '../../../lib/render/scoreOffThread'
 import { Button } from '../../ui/Button'
+import { Slider } from '../../ui/controls'
+import { Tooltip } from '../../ui/Tooltip'
 import { EditorCanvas } from '../EditorCanvas'
 import { DiffPane } from './DiffPane'
 import { OriginalPane } from './OriginalPane'
@@ -32,6 +34,7 @@ export function StudioStage({
   progressFraction,
   stop,
   overlayOpacity,
+  setOverlayOpacity,
   score,
   canScore,
   emptyNotice,
@@ -53,10 +56,13 @@ export function StudioStage({
   progressFraction: number
   stop: () => void
   overlayOpacity: number
+  setOverlayOpacity: (v: number) => void
   score: TraceScore | null
   canScore: boolean
   emptyNotice: EmptyNotice | null
 }) {
+  // Over the traced half in the split view, and clear of the pane labels there.
+  const overTrace = view === 'split' ? 'left-1/2 right-0 top-10' : 'inset-x-0 top-3'
   return (
     <div
       className={`relative min-h-0 flex-1 ${checkerClass} ${
@@ -114,6 +120,23 @@ export function StudioStage({
         ) : (
           <StagePlaceholder busy={busy} />
         ))}
+      {/* In the toolbar it would push the buttons beside it out of view. Phones have
+          it in the top strip. */}
+      {view === 'overlay' && derivedDoc && (
+        <div className="absolute bottom-2 left-2 hidden w-56 items-center gap-2.5 rounded-md border border-line bg-surface/95 px-2.5 py-1.5 text-xs text-ink-2 backdrop-blur lg:flex">
+          Original
+          <div className="min-w-0 flex-1">
+            <Slider
+              ariaLabel="Opacity of the original"
+              value={overlayOpacity}
+              min={0}
+              max={100}
+              unit="%"
+              onChange={setOverlayOpacity}
+            />
+          </div>
+        </div>
+      )}
       {view === 'difference' &&
         (score ? (
           <DiffPane pz={pz} score={score} primary />
@@ -124,8 +147,8 @@ export function StudioStage({
           />
         ))}
 
-      {/* Empty-result notice, centred on the traced pane (the right half in
-                split view). Not shown over "original". */}
+      {/* Empty-result notice, centered on the traced pane (the right half in
+          split view). Not shown over "original". */}
       {emptyNotice && view !== 'original' && (
         <div
           className={`animate-in-fade pointer-events-none absolute inset-y-0 z-10 flex items-center justify-center p-6 ${
@@ -145,27 +168,28 @@ export function StudioStage({
       )}
 
       {/* Trace-in-progress overlay. pointer-events-none keeps pan/zoom live
-                while the trace runs off-thread. */}
+          while the trace runs off-thread. */}
       {busy && (
         <div className="animate-in-fade pointer-events-none absolute inset-0 overflow-hidden">
           {progressFraction <= 0 && <div className="trace-sweep" />}
-          <div className="absolute left-1/2 top-3 w-64 max-w-[80%] -translate-x-1/2">
-            <div className="pointer-events-auto rounded-xl border border-line bg-surface/90 px-3 py-2 shadow-sm backdrop-blur">
+          <div className={`absolute flex justify-center px-3 ${overTrace}`}>
+            <div className="pointer-events-auto w-64 max-w-full rounded-xl border border-line bg-surface/95 px-3 py-2 shadow-sm backdrop-blur">
               <div className="flex items-center gap-2 text-xs font-medium text-accent">
                 <Loader2 size={13} className="shrink-0 animate-spin" />
                 <span className="min-w-0 flex-1 truncate">{progress || 'Tracing…'}</span>
                 {progressFraction > 0 && (
                   <span className="shrink-0 tabular-nums text-ink-2">{Math.round(progressFraction * 100)}%</span>
                 )}
-                <button
-                  type="button"
-                  onClick={stop}
-                  className="-mr-1 flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-ink-2 transition-colors hover:bg-surface-3 hover:text-bad"
-                  title="Stop tracing (keeps the current result)"
-                >
-                  <X size={12} />
-                  Stop
-                </button>
+                <Tooltip label={derivedDoc ? 'Stop tracing (keeps the current result)' : 'Stop tracing'}>
+                  <button
+                    type="button"
+                    onClick={stop}
+                    className="-mr-1 flex min-h-6 shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-ink-2 transition-colors hover:bg-surface-3 hover:text-bad"
+                  >
+                    <X size={12} />
+                    Stop
+                  </button>
+                </Tooltip>
               </div>
               <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-surface-3">
                 <div
@@ -180,9 +204,13 @@ export function StudioStage({
 
       {/* On-stage cue that the canvas is in marker-placement mode. */}
       {tool === 'mark' && !busy && (
-        <div className="animate-in-fade pointer-events-none absolute left-1/2 top-3 z-10 -translate-x-1/2">
+        <div
+          className={`animate-in-fade pointer-events-none absolute inset-x-0 z-10 flex justify-center px-3 ${
+            view === 'split' ? 'top-10' : 'top-3'
+          }`}
+        >
           <span
-            className={`flex items-center gap-2 rounded-full border bg-surface/90 px-3 py-1 text-xs font-medium shadow-sm backdrop-blur ${
+            className={`flex items-center gap-2 rounded-2xl border bg-surface/95 px-3 py-1 text-xs font-medium shadow-sm backdrop-blur ${
               markMode === 'flat'
                 ? 'border-amber-400/50 text-amber-600 dark:text-amber-400'
                 : markMode === 'remove'
@@ -190,16 +218,16 @@ export function StudioStage({
                   : 'border-emerald-400/50 text-emerald-600 dark:text-emerald-400'
             }`}
           >
-            <MapPin size={13} />
+            <MapPin size={13} className="shrink-0" />
             {markMode === 'flat'
-              ? 'Click a region to paint it one flat colour'
+              ? 'Click a region to paint it one flat color'
               : markMode === 'remove'
-                ? 'Click a section to remove it and let its neighbours fill the gap'
+                ? 'Click a region to remove it and let its neighbors fill the gap'
                 : 'Click a region to keep it as its own shape'}
             <button
               type="button"
               onClick={() => setTool('pan')}
-              className="pointer-events-auto -mr-1 ml-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink"
+              className="pointer-events-auto -mr-1 ml-1 inline-flex min-h-6 shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink"
             >
               <Check size={12} />
               Done
@@ -213,19 +241,18 @@ export function StudioStage({
 
 function Chip({ children }: { children: React.ReactNode }) {
   return (
-    <span className="pointer-events-none absolute left-2 top-2 rounded border border-line bg-surface/80 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-muted backdrop-blur">
+    <span className="pointer-events-none absolute left-2 top-2 whitespace-nowrap rounded border border-line bg-surface/95 px-1.5 py-0.5 text-[11px] uppercase tracking-wide text-muted backdrop-blur">
       {children}
     </span>
   )
 }
 
+/** Empty while a trace runs: the progress pill above it says so. */
 function StagePlaceholder({ busy, idle = 'No result yet' }: { busy: boolean; idle?: string }) {
   return (
     <div className="flex h-full items-center justify-center">
-      {busy ? (
-        <Loader2 size={22} className="animate-spin text-muted" />
-      ) : (
-        <span className="text-xs text-muted">{idle}</span>
+      {!busy && (
+        <span className="rounded-md border border-line bg-surface/95 px-2.5 py-1 text-xs text-muted">{idle}</span>
       )}
     </div>
   )

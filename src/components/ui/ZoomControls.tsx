@@ -30,7 +30,7 @@ export function ZoomControls({
       </IconBtn>
       <ActionButton
         label="Reset zoom"
-        note="Back to 100% and re-centred."
+        note="Back to 100% and centered."
         onClick={pz.reset}
         className="h-7 min-w-[3.1rem] rounded-md px-1.5 font-mono text-xs tabular-nums text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink"
         ariaLabel="Reset zoom"
@@ -47,7 +47,7 @@ export function ZoomControls({
       <IconBtn
         title="Fit to view"
         onClick={pz.reset}
-        reason={pz.atDefault ? 'The view is already fitted and centred.' : null}
+        reason={pz.atDefault ? 'The view is already fitted and centered.' : null}
         className={fitClassName}
       >
         <Scan size={15} />

@@ -3,7 +3,7 @@
 // delete; raw passthrough markup (defs, gradients…) gets visibility only.
 
 import type { CSSProperties } from 'react'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { AlertTriangle, Eye, EyeOff, Info, Trash2, X } from '../ui/icons'
 import type { DocItem, EditableDoc, PathItem, RawItem } from '../../lib/path/types'
 import { normalizeHex } from '../../lib/colorUtils'
@@ -12,13 +12,14 @@ import { primaryPath, selectedShapeCount, type ShapeSelection, shapePieces } fro
 import { Tooltip } from '../ui/Tooltip'
 import type { CanvasHighlight } from './EditorCanvas'
 import { PaletteEditor } from './PaletteEditor'
+import { count } from './studio/count'
 
 type RGB = { r: number; g: number; b: number; a?: number }
 
 /** Swatch background: a CSS preview of the gradient when present, else the flat fill. */
 function swatchStyle(item: PathItem): CSSProperties {
   const g = item.gradient
-  // A stroke-only path has no fill, so the swatch is a ring in the stroke colour
+  // A stroke-only path has no fill, so the swatch is a ring in the stroke color
   // rather than a solid chip that would suggest the shape is filled.
   if (isStrokeOnly(item)) {
     return {
@@ -91,14 +92,14 @@ function RawNotices({ items, pathCount }: { items: DocItem[]; pathCount: number 
   return (
     <div className="flex flex-col gap-1.5 border-b border-line px-3 py-2.5">
       {pathCount === 0 && (
-        <p className="text-[11px] text-muted">
+        <p className="text-xs text-muted">
           Nothing here can be edited node by node, so the SVG is kept as it is below.
         </p>
       )}
       {notices.map((n, i) => (
         <div
           key={i}
-          className={`flex items-start gap-1.5 rounded-md border px-2 py-1.5 text-[11px] leading-snug ${
+          className={`flex items-start gap-1.5 rounded-md border px-2 py-1.5 text-xs leading-snug ${
             n.warn
               ? 'border-amber-400/40 bg-amber-400/10 text-amber-700 dark:text-amber-300'
               : 'border-line bg-surface-3 text-ink-2'
@@ -117,7 +118,8 @@ function RawNotices({ items, pathCount }: { items: DocItem[]; pathCount: number 
 }
 
 export interface PathsPanelProps {
-  doc: EditableDoc
+  /** Null before the first trace lands. */
+  doc: EditableDoc | null
   /** Whole paths and single shapes, several at once (lib/path/shapeSelection.ts). */
   selection: ShapeSelection
   /** A row click: the whole path; `additive` (Shift / Ctrl / ⌘) adds it to the selection or takes it out. */
@@ -149,13 +151,44 @@ export interface PathsPanelProps {
  *  slide-over (lg–xl) or bottom sheet (below lg) instead. */
 export function PathsPanel(props: PathsPanelProps) {
   return (
-    <aside className="hidden w-[260px] shrink-0 flex-col border-l border-line bg-surface xl:flex">
+    <aside aria-label="Paths" className="hidden w-[260px] shrink-0 flex-col border-l border-line bg-surface xl:flex">
       <PathsPanelBody {...props} />
     </aside>
   )
 }
 
-export function PathsPanelBody({
+export function PathsPanelBody({ doc, ...rest }: PathsPanelProps) {
+  if (doc) return <PathList doc={doc} {...rest} />
+  // The column is there before the first trace, so the canvas doesn't jump when it lands.
+  return (
+    <>
+      <PanelHeader />
+      <p className="px-4 py-3 text-xs leading-snug text-muted">Each shape gets a row here once the image is traced.</p>
+    </>
+  )
+}
+
+/** The sheets below xl have a title bar of their own, so only the counts show there. */
+function PanelHeader({ paths, children }: { paths?: number; children?: ReactNode }) {
+  return (
+    <header
+      className={`h-11 shrink-0 items-center gap-2 border-b border-line px-4 ${paths === undefined ? 'hidden xl:flex' : 'flex'}`}
+    >
+      <h2 className="hidden text-sm font-semibold text-ink xl:block">Paths</h2>
+      {paths !== undefined && (
+        <>
+          <span className="hidden rounded-full bg-surface-3 px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-ink-2 xl:block">
+            {paths}
+          </span>
+          <span className="text-xs text-muted xl:hidden">{count(paths, 'path')}</span>
+        </>
+      )}
+      <span className="ml-auto text-xs text-muted">{children}</span>
+    </header>
+  )
+}
+
+function PathList({
   doc,
   selection,
   onPickItem,
@@ -169,7 +202,7 @@ export function PathsPanelBody({
   onPaletteChange,
   onHighlight,
   readOnly = false,
-}: PathsPanelProps) {
+}: PathsPanelProps & { doc: EditableDoc }) {
   const rowRefs = useRef(new Map<string, HTMLDivElement>())
   const selectedPathId = primaryPath(selection)
 
@@ -199,13 +232,7 @@ export function PathsPanelBody({
   let pathIndex = 0
   return (
     <>
-      <header className="flex items-center gap-2 border-b border-line px-4 py-3">
-        <h2 className="text-sm font-semibold text-ink">Paths</h2>
-        <span className="rounded-full bg-surface-3 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-ink-2">
-          {pathCount}
-        </span>
-        <span className="ml-auto text-xs text-muted">{nodeCount} nodes</span>
-      </header>
+      <PanelHeader paths={pathCount}>{count(nodeCount, 'node')}</PanelHeader>
 
       <RawNotices items={doc.items} pathCount={pathCount} />
 
@@ -251,7 +278,7 @@ export function PathsPanelBody({
               <X size={13} />
               Clear selection
             </button>
-            <p className="px-1 pt-1 text-center text-[11px] text-muted">
+            <p className="px-1 pt-1 text-center text-xs text-muted">
               {selectionSummary(doc, selection)} · Shift-click adds more
             </p>
           </>
@@ -263,7 +290,7 @@ export function PathsPanelBody({
         // resolves) and scroll inside it; shrink-0 + max-h keep it and the path
         // list from crushing each other.
         <div className="flex max-h-[55%] shrink-0 flex-col border-t border-line">
-          <h3 className="shrink-0 px-4 pb-1 pt-2.5 text-xs font-semibold text-ink">Palette</h3>
+          <h3 className="shrink-0 px-3 pb-1 pt-2.5 text-xs font-semibold text-ink">Palette</h3>
           <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 pb-3">
             <PaletteEditor
               autoPalette={autoPalette ?? []}
@@ -281,7 +308,9 @@ export function PathsPanelBody({
 /* ------------------------------------------------------------------- rows */
 
 // Rows are divs (not <button>s): they nest the swatch's color input and the
-// eye/trash buttons, which invalid-HTML button nesting would break.
+// eye/trash buttons, which invalid-HTML button nesting would break. A click
+// anywhere on the row selects; for the keyboard and screen readers its name is
+// the button.
 function PathRow({
   item,
   index,
@@ -311,21 +340,16 @@ function PathRow({
   let nodes = 0
   for (const sp of item.subPaths) nodes += sp.nodes.length
 
+  const select = (e: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }) =>
+    onSelect(e.shiftKey || e.ctrlKey || e.metaKey)
+
   return (
     <div
       ref={rowRef}
-      role="button"
-      tabIndex={0}
-      onClick={(e) => onSelect(e.shiftKey || e.ctrlKey || e.metaKey)}
+      onClick={select}
       // Hovering the row locates THIS path on the canvas (and clears on leave).
       onPointerEnter={() => onHighlight?.({ id: item.id })}
       onPointerLeave={() => onHighlight?.(null)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault()
-          onSelect(e.shiftKey || e.ctrlKey || e.metaKey)
-        }
-      }}
       className={`flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 transition-colors ${
         selected ? 'bg-accent-soft' : 'hover:bg-surface-3'
       }`}
@@ -341,7 +365,7 @@ function PathRow({
               isStrokeOnly(item)
                 ? 'Recolor stroke'
                 : item.gradient
-                  ? 'Recolor (replaces the gradient with a solid colour)'
+                  ? 'Recolor (replaces the gradient with a solid color)'
                   : translucent
                     ? `Recolor · ${Math.round((item.fillOpacity ?? 1) * 100)}% opacity`
                     : 'Recolor'
@@ -351,7 +375,7 @@ function PathRow({
               onClick={(e) => e.stopPropagation()}
               // Checker behind the stroke ring too: a white ring on the white
               // panel would be invisible.
-              className={`relative h-[18px] w-[18px] shrink-0 cursor-pointer overflow-hidden rounded border border-line ${
+              className={`relative h-[18px] w-[18px] shrink-0 cursor-pointer overflow-hidden rounded border border-line has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent ${
                 translucent || isStrokeOnly(item) ? 'checkerboard' : ''
               }`}
               style={translucent ? undefined : swatchStyle(item)}
@@ -373,22 +397,36 @@ function PathRow({
         )
       })()}
 
-      <span className={`truncate text-xs ${item.visible ? 'text-ink' : 'text-faint'}`}>Path {index}</span>
+      <button
+        type="button"
+        aria-pressed={selected}
+        onClick={(e) => {
+          e.stopPropagation()
+          select(e)
+        }}
+        className={`shrink-0 whitespace-nowrap rounded text-left text-xs ${item.visible ? 'text-ink' : 'text-faint'}`}
+      >
+        Path {index}
+      </button>
       {part && (
-        <span className="shrink-0 text-[10px] tabular-nums text-accent">
-          {part.picked} of {part.total} {part.total === 1 ? 'shape' : 'shapes'}
+        <span className="shrink-0 text-[11px] tabular-nums text-accent">
+          {part.picked} of {part.total}
+          <span className="sr-only"> shapes selected</span>
         </span>
       )}
-      <span className="ml-auto shrink-0 font-mono text-[10px] tabular-nums text-muted">{nodes}</span>
+      <Tooltip label={count(nodes, 'node')}>
+        <span className="ml-auto shrink-0 font-mono text-[11px] tabular-nums text-muted">{nodes}</span>
+      </Tooltip>
 
       <RowIconBtn
         title={item.visible ? 'Hide (left out of the export)' : 'Show'}
+        ariaLabel={`${item.visible ? 'Hide' : 'Show'} path ${index}`}
         onClick={onToggleVisible}
         disabled={readOnly}
       >
         {item.visible ? <Eye size={13} /> : <EyeOff size={13} />}
       </RowIconBtn>
-      <RowIconBtn title="Delete path" onClick={onDelete} disabled={readOnly}>
+      <RowIconBtn title="Delete path" ariaLabel={`Delete path ${index}`} onClick={onDelete} disabled={readOnly}>
         <Trash2 size={13} />
       </RowIconBtn>
     </div>
@@ -400,7 +438,7 @@ function selectionSummary(doc: EditableDoc, selection: ShapeSelection): string {
   const whole = [...selection.values()].every((pick) => pick === 'all')
   const n = whole ? selection.size : selectedShapeCount(doc, selection)
   const noun = whole ? 'path' : 'shape'
-  return `${n} ${noun}${n === 1 ? '' : 's'} selected`
+  return `${count(n, noun)} selected`
 }
 
 function RawRow({
@@ -422,12 +460,13 @@ function RawRow({
       <span className="ml-auto" />
       <RowIconBtn
         title={item.visible ? 'Hide (left out of the export)' : 'Show'}
+        ariaLabel={`${item.visible ? 'Hide' : 'Show'} ${label}`}
         onClick={onToggleVisible}
         disabled={readOnly}
       >
         {item.visible ? <Eye size={13} /> : <EyeOff size={13} />}
       </RowIconBtn>
-      <RowIconBtn title="Delete" onClick={onDelete} disabled={readOnly}>
+      <RowIconBtn title="Delete" ariaLabel={`Delete ${label}`} onClick={onDelete} disabled={readOnly}>
         <Trash2 size={13} />
       </RowIconBtn>
     </div>
@@ -436,20 +475,23 @@ function RawRow({
 
 function RowIconBtn({
   title,
+  ariaLabel,
   onClick,
   disabled = false,
   children,
 }: {
   title: string
+  /** Says which row it acts on; the tooltip has the row beside it. */
+  ariaLabel: string
   onClick: () => void
   disabled?: boolean
-  children: React.ReactNode
+  children: ReactNode
 }) {
   return (
     <Tooltip label={title}>
       <button
         type="button"
-        aria-label={title}
+        aria-label={ariaLabel}
         disabled={disabled}
         onClick={(e) => {
           e.stopPropagation()

@@ -3,7 +3,7 @@ import { sleep } from '../helpers.mjs'
 export const GROUP = { id: 'vectorize', order: 40, title: 'Vectorize' }
 
 const visible = (locator) => locator.filter({ visible: true }).first()
-/** `exact` matters in the paths list, where a row's name contains its buttons' names. */
+/** `exact` matters in the paths list, where "Path 1" is also in the names of its row's buttons. */
 const button = (page, name, exact = false) => visible(page.getByRole('button', { name, exact }))
 const slider = (page, nth) => page.locator('aside input[type=range]').filter({ visible: true }).nth(nth)
 

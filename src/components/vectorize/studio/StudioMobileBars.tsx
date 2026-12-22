@@ -1,7 +1,7 @@
-// The mobile chrome: the top strip (view, tool, undo, export) and the bottom action bar.
+// The mobile chrome: the top strip (view, tool, undo, zoom, copy) and the bottom
+// action bar (settings, paths, download).
 
-import type { ReactNode } from 'react'
-import { FormatMenu, type MenuToggle } from '../../ui/FormatMenu'
+import { FormatMenu, type MenuLink, type MenuToggle } from '../../ui/FormatMenu'
 import type { VectorFormat } from '../../../lib/export/vectorFormats'
 import {
   Check,
@@ -17,7 +17,6 @@ import {
   Undo,
 } from '../../ui/icons'
 import type { PanZoom } from '../../../hooks/usePanZoom'
-import type { EditableDoc } from '../../../lib/path/types'
 import { Button } from '../../ui/Button'
 import { Segmented } from '../../ui/controls'
 import { PopoverSlider } from '../../ui/PopoverSlider'
@@ -26,7 +25,6 @@ import { BarIconButton, StudioActionBar, StudioTopBar } from '../../studio/Studi
 import type { Tool, ViewMode } from './types'
 
 export function StudioMobileTopBar({
-  leading,
   view,
   setViewMode,
   tool,
@@ -40,11 +38,8 @@ export function StudioMobileTopBar({
   pz,
   copied,
   onCopy,
-  onDownload,
-  exportToggles,
   svgText,
 }: {
-  leading?: ReactNode
   view: ViewMode
   setViewMode: (v: ViewMode) => void
   tool: Tool
@@ -58,15 +53,12 @@ export function StudioMobileTopBar({
   pz: PanZoom
   copied: boolean
   onCopy: () => Promise<void>
-  onDownload: (format?: VectorFormat) => void
-  /** The download menu's options (separate shapes, selected path only). */
-  exportToggles: readonly MenuToggle[]
   svgText: string | null
 }) {
   return (
     <StudioTopBar>
-      {leading}
       <Segmented<ViewMode>
+        ariaLabel="View"
         value={view}
         onChange={setViewMode}
         options={[
@@ -76,14 +68,19 @@ export function StudioMobileTopBar({
           { value: 'difference', label: 'Difference' },
         ]}
       />
-      <div className={view === 'original' || view === 'difference' ? 'pointer-events-none opacity-50' : ''}>
+      <div
+        inert={view === 'original' || view === 'difference'}
+        className={view === 'original' || view === 'difference' ? 'opacity-50' : ''}
+      >
         <Segmented<Tool>
+          ariaLabel="Tool"
           value={tool === 'mark' ? 'pan' : tool}
           onChange={setTool}
           options={[
             {
               value: 'pan',
               title: 'Pan & zoom',
+              ariaLabel: 'Pan',
               label: (
                 <>
                   <Hand size={13} /> Pan
@@ -93,6 +90,7 @@ export function StudioMobileTopBar({
             {
               value: 'node',
               title: 'Edit nodes',
+              ariaLabel: 'Edit nodes',
               label: (
                 <>
                   <MousePointer2 size={13} /> Edit
@@ -128,15 +126,6 @@ export function StudioMobileTopBar({
         <BarIconButton title="Copy SVG" onClick={() => void onCopy()} disabled={!svgText}>
           {copied ? <Check size={17} /> : <Copy size={17} />}
         </BarIconButton>
-        <FormatMenu
-          label="Download"
-          onPick={onDownload}
-          toggles={exportToggles}
-          disabled={!svgText}
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
-        >
-          <Download size={17} />
-        </FormatMenu>
       </div>
     </StudioTopBar>
   )
@@ -145,50 +134,59 @@ export function StudioMobileTopBar({
 export function StudioMobileActionBar({
   setTraceSheetOpen,
   setPathsSheetOpen,
-  derivedDoc,
   stats,
   applied,
   applyLabel,
   appliedLabel,
   onApply,
+  onDownload,
+  exportToggles,
+  exportLink,
   svgText,
 }: {
   setTraceSheetOpen: (open: boolean) => void
   setPathsSheetOpen: (open: boolean) => void
-  derivedDoc: EditableDoc | null
+  /** Null before the first trace. */
   stats: { paths: number } | null
   applied: boolean
   applyLabel?: string
   appliedLabel?: string
   /** A host's Apply (the icon sheet's "Done"); no button without one. */
   onApply?: () => void
+  onDownload: (format?: VectorFormat) => void
+  /** The download menu's options (separate shapes, selected path only). */
+  exportToggles: readonly MenuToggle[]
+  /** Where else the result can go, as the menu's last row. */
+  exportLink?: MenuLink
   svgText: string | null
 }) {
   return (
     <StudioActionBar>
+      {/* With a Done button as well, four labelled buttons fit a phone only without their icons. */}
       <Button
         variant="secondary"
-        className="h-10"
-        icon={<SlidersHorizontal size={16} />}
+        className="h-10 shrink-0 whitespace-nowrap px-3 max-[379px]:px-2.5"
+        icon={!onApply && <SlidersHorizontal size={16} />}
         onClick={() => setTraceSheetOpen(true)}
+        data-after-stop
       >
-        Trace
+        Settings
       </Button>
-      {derivedDoc && (
-        <Button
-          variant="secondary"
-          className="h-10"
-          icon={<Layers size={16} />}
-          onClick={() => setPathsSheetOpen(true)}
-        >
-          {`Paths${stats ? ` (${stats.paths})` : ''}`}
-        </Button>
-      )}
+      <Button
+        variant="secondary"
+        className="h-10 shrink-0 whitespace-nowrap px-3 tabular-nums max-[379px]:px-2.5"
+        icon={!onApply && <Layers size={16} />}
+        onClick={() => setPathsSheetOpen(true)}
+        disabled={!stats}
+        aria-label={stats ? `Paths (${stats.paths})` : 'Paths'}
+      >
+        Paths{stats ? ` ${stats.paths}` : ''}
+      </Button>
       <div className="flex-1" />
       {onApply && (
         <Button
           variant="primary"
-          className="h-10"
+          className="h-10 shrink-0 px-3"
           icon={applied ? <CheckCheck size={16} /> : <Check size={16} />}
           onClick={onApply}
           disabled={!svgText}
@@ -196,6 +194,17 @@ export function StudioMobileActionBar({
           {applied ? (appliedLabel ?? 'Applied') : (applyLabel ?? 'Apply')}
         </Button>
       )}
+      <FormatMenu
+        label="Download"
+        onPick={onDownload}
+        toggles={exportToggles}
+        link={exportLink}
+        disabled={!svgText}
+        className={`btn h-10 shrink-0 ${onApply ? 'btn-secondary w-10 px-0' : 'btn-primary px-3 max-[379px]:w-10 max-[379px]:px-0'}`}
+      >
+        <Download size={16} />
+        {!onApply && <span className="max-[379px]:hidden">Download</span>}
+      </FormatMenu>
     </StudioActionBar>
   )
 }

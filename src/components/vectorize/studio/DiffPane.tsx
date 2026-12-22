@@ -88,7 +88,7 @@ export function DiffPane({ pz, score, primary = false }: { pz: PanZoom; score: T
 function HeatLegend({ score, probe }: { score: TraceScore; probe: DiffProbe | null }) {
   const ramp = Array.from({ length: 7 }, (_, i) => heatCss(i / 6)).join(', ')
   return (
-    <div className="pointer-events-none absolute bottom-2 left-2 rounded-md border border-line bg-surface/85 px-2 py-1.5 font-mono text-[10px] tabular-nums text-muted backdrop-blur">
+    <div className="pointer-events-none absolute bottom-2 left-2 rounded-md border border-line bg-surface/95 px-2 py-1.5 font-mono text-[11px] tabular-nums text-muted backdrop-blur">
       <div>
         mean {score.meanDeltaE.toFixed(2)} · p95 {score.p95DeltaE.toFixed(2)}
       </div>

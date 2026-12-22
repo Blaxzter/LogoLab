@@ -60,8 +60,12 @@ export function usePublishTrace({
     if (!enabled || busy || !svgText || !derivedDoc) return
     if (docKeyRef.current !== inputKey) return
     // A Clean SVG pass the user hasn't changed is the working image already, just
-    // re-serialized: writing it would turn merely opening the tab into an edit.
-    if (cleanFromExisting && !dirtyRef.current && !forceColorOn) return
+    // re-serialized: writing it would turn merely opening the tab into an edit. Once
+    // an edit has been written (`traceInput` is set), undoing it has to be too.
+    if (cleanFromExisting && !dirtyRef.current && !forceColorOn && !useStore.getState().traceInput) {
+      publish.cancel()
+      return
+    }
     const [, , w, h] = derivedDoc.viewBox
     publish(svgText, w, h, inputKey)
   }, [enabled, busy, svgText, derivedDoc, cleanFromExisting, forceColorOn, inputKey, publish])

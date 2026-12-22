@@ -1,4 +1,4 @@
-// Where a context menu opens: its own .ts so a test can reach it (node strips types from .ts, not .tsx).
+// Where a menu opens: its own .ts so a test can reach it (node strips types from .ts, not .tsx).
 
 const MARGIN = 8
 
@@ -17,4 +17,27 @@ export function placeMenu(x: number, y: number, w: number, h: number, vw: number
     return Math.max(MARGIN, Math.min(p, view - size - MARGIN))
   }
   return { left: axis(x, w, vw), top: axis(y, h, vh) }
+}
+
+/**
+ * Place a `w`×`h` menu under the button that opens it, right edges in line; above
+ * the button where it does not fit below and there is more room. `maxHeight` is the
+ * room it got: a menu taller than that scrolls.
+ */
+export function placeDropdown(
+  button: { top: number; right: number; bottom: number },
+  w: number,
+  h: number,
+  vw: number,
+  vh: number,
+  gap = 6,
+) {
+  const below = vh - MARGIN - button.bottom - gap
+  const above = button.top - gap - MARGIN
+  const up = h > below && above > below
+  return {
+    left: Math.max(MARGIN, Math.min(button.right - w, vw - w - MARGIN)),
+    top: up ? button.top - gap - Math.min(h, above) : button.bottom + gap,
+    maxHeight: up ? above : below,
+  }
 }

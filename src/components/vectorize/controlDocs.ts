@@ -78,7 +78,7 @@ export const CONTROL_DOCS: ControlDoc[] = [
     label: 'Despeckle',
     hint: 'Removes anti-aliasing slivers and stray specks.',
     blurb:
-      'Removes tiny stray regions before tracing. None keeps every speck, including the anti-aliasing slivers along edges: accurate, but messy and heavy on nodes. Medium drops stray dots and fringe. High also merges small areas and near-identical colours. That gives the cleanest output, but it can swallow small details you meant to keep, like dots, thin outlines or punctuation.',
+      'Removes tiny stray regions before tracing. None keeps every speck, including the anti-aliasing slivers along edges: accurate, but messy and heavy on nodes. Medium drops stray dots and fringe. High also merges small areas and near-identical colors. That gives the cleanest output, but it can swallow small details you meant to keep, like dots, thin outlines or punctuation.',
     example: synthetic('despeckle'),
     variants: [
       { label: 'None', patch: { despeckle: 0 } },
@@ -89,9 +89,9 @@ export const CONTROL_DOCS: ControlDoc[] = [
   {
     id: 'fidelity',
     label: 'Fidelity',
-    hint: 'Snaps near-circles, near-lines and shared centres to exact shapes.',
+    hint: 'Snaps near-circles, near-lines and shared centers to exact shapes.',
     blurb:
-      'After tracing, near-circles, near-lines and shared centres are snapped to perfect shapes, but only when the snap moves the outline by less than this many pixels. Off keeps the traced outline exactly as it came out. The default (1.5px) straightens the obvious circles and lines. High (6px) lets shapes move further, which suits clean, regular icons; on organic artwork it can make shapes too regular.',
+      'After tracing, near-circles, near-lines and shared centers are snapped to perfect shapes, but only when the snap moves the outline by less than this many pixels. Off keeps the traced outline exactly as it came out. The default (1.5px) straightens the obvious circles and lines. High (6px) lets shapes move further, which suits clean, regular icons; on organic artwork it can make shapes too regular.',
     example: synthetic('fidelity'),
     variants: [
       { label: 'Off', patch: { fidelity: 0 } },
@@ -104,7 +104,7 @@ export const CONTROL_DOCS: ControlDoc[] = [
     label: 'Region detail',
     hint: 'How finely the image is split into shapes.',
     blurb:
-      'How finely the image is split into shapes before tracing. Auto merges similar colours into a few large regions, which suits smooth gradients. Medium and High keep subtler regions as shapes of their own, like the soft blend where translucent shapes overlap. Higher values recover those overlaps but can break a smooth gradient into flat bands, and they trace more slowly. To keep just one area, place a region marker there instead of raising this for the whole image.',
+      'How finely the image is split into shapes before tracing. Auto merges similar colors into a few large regions, which suits smooth gradients. Medium and High keep subtler regions as shapes of their own, like the soft blend where translucent shapes overlap. Higher values recover those overlaps but can break a smooth gradient into flat bands, and they trace more slowly. To keep just one area, place a region marker there instead of raising this for the whole image.',
     example: bundled('petals', 'petals.png'),
     baseOpts: { mode: 'color' },
     variants: [
@@ -118,7 +118,7 @@ export const CONTROL_DOCS: ControlDoc[] = [
     label: 'Mark regions',
     hint: 'Pin a spot to keep it separate, or to make it flat.',
     blurb:
-      'A region marker tells the tracer how to treat one spot when it splits the image into regions. Separate keeps a distinct shape there: two regions with different markers never merge, and a marked region is never absorbed. Use it to recover something the automatic merge would swallow, like the soft blend where translucent shapes overlap. Flat does the same and also paints the region one solid colour instead of a fitted gradient. If the tracer has fused two flat sections into one “weird gradient”, mark each side as Flat to get two clean solids. Turn on Place markers, pick the kind, then click the image (either pane) to drop a marker; click a marker to remove it. To split a region from its neighbour, mark both sides. Areas without markers trace exactly as before.',
+      'A region marker tells the tracer how to treat one spot when it splits the image into regions. Separate keeps a distinct shape there: two regions with different markers never merge, and a marked region is never absorbed. Use it to recover something the automatic merge would swallow, like the soft blend where translucent shapes overlap. Flat does the same and also paints the region one solid color instead of a fitted gradient. If the tracer has fused two flat sections into one “weird gradient”, mark each side as Flat to get two clean solids. Turn on Place markers, pick the kind, then click the image (either pane) to drop a marker; click a marker to remove it. To split a region from its neighbor, mark both sides. Areas without markers trace exactly as before.',
     example: synthetic('overlaps'),
     baseOpts: { mode: 'color' },
     exampleOnly: true,
@@ -134,7 +134,7 @@ export const CONTROL_DOCS: ControlDoc[] = [
             { x: 0.43, y: 0.5 }, // top ∩ bottom-left
             { x: 0.57, y: 0.5 }, // top ∩ bottom-right
             { x: 0.5, y: 0.625 }, // bottom-left ∩ bottom-right
-            { x: 0.5, y: 0.543 }, // triple centre
+            { x: 0.5, y: 0.543 }, // triple center
           ],
         },
       },
@@ -143,9 +143,9 @@ export const CONTROL_DOCS: ControlDoc[] = [
   {
     id: 'gradients',
     label: 'Gradients',
-    hint: 'Export smooth colour ramps as real SVG gradients instead of flat bands.',
+    hint: 'Export smooth color ramps as real SVG gradients instead of flat bands.',
     blurb:
-      'When on, a region whose pixels follow a smooth colour ramp is exported as one SVG linear or radial gradient instead of being cut into flat colour bands. Off forces flat fills: more shapes, each one simpler. On reproduces a smooth blend with a single gradient, so you get fewer shapes, a smaller file and a closer match to the source. Turn it off only if you want a posterised, banded look.',
+      'When on, a region whose pixels follow a smooth color ramp is exported as one SVG linear or radial gradient instead of being cut into flat color bands. Off forces flat fills: more shapes, each one simpler. On reproduces a smooth blend with a single gradient, so you get fewer shapes, a smaller file and a closer match to the source. Turn it off only if you want a posterized, banded look.',
     example: bundled('nebula', 'nebula.png'),
     baseOpts: { mode: 'color' },
     variants: [
@@ -158,7 +158,7 @@ export const CONTROL_DOCS: ControlDoc[] = [
     label: 'Mode',
     hint: 'Picked for each image by counting its inks: one gives Mono (one clean shape), more give Color.',
     blurb:
-      'Whether the art is traced as colour regions or as a single-ink silhouette. Each image picks for itself: the studio counts the inks it actually uses, counting tones that are only shading of one ink as that ink. It picks Mono when there is exactly one, because a one-ink mark traced in colour gets cut in two along the line where its light side turns into its shadow side. It also sets the mono cut from the ink and background it measured, flips it when the ink is the lighter of the two, and paints the result in the ink’s own colour instead of black. Clicking the other mode overrides the pick for this image (a picked Mono still gets the measured cut and the flip); the next image is decided afresh.',
+      'Whether the art is traced as color regions or as a single-ink silhouette. Each image picks for itself: the studio counts the inks it actually uses, counting tones that are only shading of one ink as that ink. It picks Mono when there is exactly one, because a one-ink mark traced in color gets cut in two along the line where its light side turns into its shadow side. It also sets the mono cut from the ink and background it measured, flips it when the ink is the lighter of the two, and paints the result in the ink’s own color instead of black. Clicking the other mode overrides the pick for this image (a picked Mono still gets the measured cut and the flip); the next image is decided afresh.',
     example: bundled('petals', 'petals.png'),
     variants: [
       { label: 'Color', patch: { mode: 'color' } },
@@ -183,7 +183,7 @@ export const CONTROL_DOCS: ControlDoc[] = [
     label: 'Strokes',
     hint: 'For line art: trace each line as a stroke with a width instead of a filled outline.',
     blurb:
-      'Line art (a monoline icon, a diagram, a sheet of music) is drawn with a pen of one width. A filled outline traces both edges of every pen line, so you get twice the edges and no width you can change. Strokes traces the middle of each line instead and measures how wide the ink is. The result is open and closed paths with a stroke width you can adjust, and ends and corners you can move as single points. Ink that no stroke explains (a note head, the dot of an i) still becomes a fill. In Mono, Strokes uses the same cut and Invert setting. In Colour, all the inks are traced as one drawing so crossing lines stay whole, and each stroke takes the colour it runs through.',
+      'Line art (a monoline icon, a diagram, a sheet of music) is drawn with a pen of one width. A filled outline traces both edges of every pen line, so you get twice the edges and no width you can change. Strokes traces the middle of each line instead and measures how wide the ink is. The result is open and closed paths with a stroke width you can adjust, and ends and corners you can move as single points. Ink that no stroke explains (a note head, the dot of an i) still becomes a fill. In Mono, Strokes uses the same cut and Invert setting. In Color, all the inks are traced as one drawing so crossing lines stay whole, and each stroke takes the color it runs through.',
     example: bundled('outline', 'outline.svg'),
     baseOpts: { mode: 'mono', threshold: 128, invert: true },
     variants: [
@@ -211,7 +211,7 @@ export const CONTROL_DOCS: ControlDoc[] = [
     label: 'Threshold',
     hint: 'Pixels darker than this become solid; lighter ones drop out.',
     blurb:
-      'The black/white cutoff in Mono mode. Every pixel darker than the threshold becomes solid; lighter ones drop out entirely. Low keeps only the darkest core, so shapes get thin and may break up. Mid is balanced. High also picks up lighter greys, giving thicker, better-connected shapes, but it starts to catch background noise and anti-aliasing too.',
+      'The black/white cutoff in Mono mode. Every pixel darker than the threshold becomes solid; lighter ones drop out entirely. Low keeps only the darkest core, so shapes get thin and may break up. Mid is balanced. High also picks up lighter grays, giving thicker, better-connected shapes, but it starts to catch background noise and anti-aliasing too.',
     example: synthetic('threshold'),
     baseOpts: { mode: 'mono' },
     variants: [

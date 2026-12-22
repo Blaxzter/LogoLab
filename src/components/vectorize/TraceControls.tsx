@@ -13,6 +13,7 @@ import type { VectorizeOptions } from '../../types'
 import type { InkColorMode, InkModePlan } from '../../lib/traceInput/ink'
 import { CONTROL_DOCS_BY_ID } from './controlDocs'
 import { ControlInfoDialog } from './ControlInfoDialog'
+import { count } from './studio/count'
 import { BestSettings, type BestSettingsProps } from './BestSettings'
 import { AI_UPSCALE_MAX_PX, aiUpscaleFactor } from '../../lib/traceInput/aiUpscale'
 import {
@@ -36,8 +37,8 @@ export interface TraceControlsProps {
   sourceMaxDim?: number
   /** What Auto enlargement decided on the last run (null before one, or on the AI path). */
   autoUpscale?: MonoUpscalePlan | null
-  /** Colour-vs-mono choice: `auto` defers to the ink probe (src/lib/traceInput/ink.ts). */
-  /** `auto` while the image's own reading decides; a manual Color/Mono pick otherwise. */
+  /** `auto` while the image's own reading decides (the ink probe, src/lib/traceInput/ink.ts);
+   *  a manual Color/Mono pick otherwise. */
   colorMode: InkColorMode
   onColorMode: (m: InkColorMode) => void
   /** What the image reads as with nobody overriding it (offered back after a pick). */
@@ -75,10 +76,15 @@ export interface TraceControlsProps {
   onMarkModeChange: (m: 'separate' | 'flat' | 'remove') => void
   onClearMarkers: () => void
   busy: boolean
-  /** Params changed while the doc carries manual edits — re-trace discards them. */
-  staleEdits: boolean
-  /** A trace was Stopped, so the shown result lags the current settings (no edits at risk). */
-  staleOpts?: boolean
+  /** A trace is on screen. */
+  hasResult: boolean
+  /** It carries hand edits, which the next trace discards. */
+  edited: boolean
+  /**
+   * Why the result lags the settings: they changed while it carried hand edits
+   * ('edits'), those edits are undone since ('settings'), or a trace was stopped.
+   */
+  stale: 'edits' | 'settings' | 'stopped' | null
   onTrace: () => void
   /** Open the "How it works" pipeline explainer. */
   onShowHelp: () => void
@@ -99,7 +105,7 @@ function readingOf(p: InkModePlan): string {
     }${p.invert ? ' and inverted' : ''}${p.recolor ? `, painted ${p.recolor}` : ''}.`
   if (p.colourBecause === 'ramps') return 'one ink, but it holds gradients that one flat ink would lose → Color.'
   if (p.colourBecause === 'third-colour')
-    return 'one ink, plus a third colour that ink and paper alone cannot paint → Color.'
+    return 'one ink, plus a third color that ink and paper alone cannot paint → Color.'
   // One ink too close to the background in luminance for a cut (common on transparency).
   return p.inks === 1 ? 'one ink, too close to the background to cut → Color.' : `${p.inks} inks → Color.`
 }
@@ -115,10 +121,13 @@ function pct(f: number): string {
 }
 
 /** Desktop rail — the 320px column. Below lg it's hidden; the same body renders
- *  inside the studio's "Trace" bottom sheet instead (see VectorizeStudio). */
+ *  inside the studio's settings bottom sheet instead (see VectorizeStudio). */
 export function TraceControls(props: TraceControlsProps) {
   return (
-    <aside className="hidden w-[320px] shrink-0 flex-col border-r border-line bg-surface lg:flex">
+    <aside
+      aria-label="Trace settings"
+      className="hidden w-[320px] shrink-0 flex-col border-r border-line bg-surface lg:flex"
+    >
       <TraceControlsBody {...props} />
     </aside>
   )
@@ -150,8 +159,9 @@ export function TraceControlsBody({
   onMarkModeChange,
   onClearMarkers,
   busy,
-  staleEdits,
-  staleOpts = false,
+  hasResult,
+  edited,
+  stale,
   onTrace,
   onShowHelp,
   canReset,
@@ -167,12 +177,17 @@ export function TraceControlsBody({
       ? `Mono · threshold ${opts.threshold}${opts.invert ? ' · inverted' : ''}${opts.centerline ? ' · strokes' : ''}`
       : `Smoothing ${opts.smoothing}${opts.centerline ? ' · strokes' : ''}`
     : 'Cleaning SVG markup'
-  // Force colour repaints every shape; a collapsed "Flat fills" hid where the colours went.
+  // Only what the card below offers. Force colour repaints every shape; a collapsed
+  // "Flat fills" hid where the colours went.
   const colorSummary = forceColorOn
     ? `All shapes ${forceColor}`
-    : opts.mode === 'color' && opts.gradients !== false && !opts.centerline
-      ? 'Gradients on'
-      : 'Flat fills'
+    : tracing && opts.mode === 'color' && !opts.centerline
+      ? opts.gradients !== false
+        ? 'Gradients on'
+        : 'Flat fills'
+      : opts.removeBackground
+        ? 'Background removed'
+        : 'Background kept'
 
   // Controls that have no effect on this image fold into one collapsed list that
   // names each and says why, rather than silently doing nothing or vanishing.
@@ -182,7 +197,7 @@ export function TraceControlsBody({
   // the pipeline does.
   const flatArt = opts.mode === 'mono' || opts.gradients === false || opts.centerline === true
   const detailWhy = !flatArt
-    ? `High only raises the size limit for flat art. Gradient and photo colour stays at ${RASTER_MAX_DIM}px so merging regions doesn't get bogged down. Turn Gradients off or switch to Mono to use it.`
+    ? `High only raises the size limit for flat art. Gradient and photo color stays at ${RASTER_MAX_DIM}px so merging regions doesn't get bogged down. Turn Gradients off or switch to Mono to use it.`
     : sourceMaxDim != null && sourceMaxDim <= RASTER_MAX_DIM_FLAT
       ? `Your image is ${sourceMaxDim}px on its longest side, already within the ${RASTER_MAX_DIM_FLAT}px Balanced limit. Detail never enlarges an image, so High has no extra pixels to read.`
       : null
@@ -215,7 +230,7 @@ export function TraceControlsBody({
     if (upscaleMode === 'ai')
       return `AI enlarges a small image ×${sourceMaxDim ? aiUpscaleFactor(sourceMaxDim) || 2 : '2–4'} before tracing (waifu2x, running in your browser: a one-time ~17–19 MB download, then a few seconds per trace). In our tests it gave cleaner corners and fewer nodes than tracing the image small.`
     if (opts.mode !== 'mono')
-      return 'Auto enlarges mono art only, because colour tracing would pick up every blended in-between tone. For a small colour image, use AI.'
+      return 'Auto enlarges mono art only, because color tracing would pick up every blended in-between tone. For a small color image, use AI.'
     if (!autoUpscale)
       return `Auto enlarges a mono image before tracing when it is small (toward ${TRACE_TARGET_PX}px) or its strokes are thin (toward ${MONO_TARGET_STROKE_PX}px). It uses plain bilinear scaling and never goes past the size limit.`
     if (autoUpscale.scale > 1)
@@ -224,7 +239,9 @@ export function TraceControlsBody({
         : `Auto enlarged this image ×${autoUpscale.scale} before tracing: at ${sourceMaxDim}px it is small, and small images trace better enlarged toward ${TRACE_TARGET_PX}px.`
     if (autoUpscale.room < 2)
       return `Auto traced this image at its own size: at ${sourceMaxDim}px it is more than half the ${cap}px limit.`
-    return `Auto traced this image at its own size: its strokes are ${autoUpscale.thickness ?? '—'}px, thick enough for the tracer.`
+    return autoUpscale.thickness == null
+      ? 'Auto traced this image at its own size.'
+      : `Auto traced this image at its own size: its strokes are ${autoUpscale.thickness}px, thick enough for the tracer.`
   })()
 
   const inert: { label: string; why: string }[] = []
@@ -237,7 +254,7 @@ export function TraceControlsBody({
     if (opts.mode === 'mono')
       inert.push({
         label: 'Region detail, Region markers, Gradients, Layering',
-        why: 'Mono traces one ink against the background, so there are no colour regions to split, mark or fill with a gradient, and the ink already sits on one paper rectangle, so there is nothing to stack. Switch Mode to Color to use them.',
+        why: 'Mono traces one ink against the background, so there are no color regions to split, mark or fill with a gradient, and the ink already sits on one paper rectangle, so there is nothing to stack. Switch Mode to Color to use them.',
       })
     else {
       inert.push({
@@ -247,7 +264,7 @@ export function TraceControlsBody({
       if (opts.centerline)
         inert.push({
           label: 'Gradients, Region markers, Layering',
-          why: 'Strokes paints each line in one flat colour (the ink it runs through), finds the inks from the palette alone, and always lays strokes over each other. Turn Strokes off to use gradients, region markers or layering.',
+          why: 'Strokes paints each line in one flat color (the ink it runs through), finds the inks from the palette alone, and always lays strokes over each other. Turn Strokes off to use gradients, region markers or layering.',
         })
     }
     if (detailWhy && !showDetail) inert.push({ label: 'Detail (Balanced / High)', why: detailWhy })
@@ -264,13 +281,17 @@ export function TraceControlsBody({
       : [{ from: 0, to: monoGuide.deadOff }]
     : undefined
 
+  const overridden = colorMode !== 'auto' && suggestedPlan != null && suggestedPlan.mode !== opts.mode
+  const reading = overridden ? suggestedPlan : colorMode === 'auto' ? inkPlan : suggestedPlan
+
   return (
     <>
       {/* Scrollable settings; the action below stays pinned. */}
       <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-ink">Vectorize</h2>
-          <div className="flex items-center gap-1">
+          {/* The settings sheet below lg has a title bar of its own. */}
+          <h2 className="hidden text-sm font-semibold text-ink lg:block">Vectorize</h2>
+          <div className="flex items-center gap-1 max-lg:-ml-2">
             <ActionButton
               label="Reset"
               reason={canReset ? null : 'These are already the settings this image starts with.'}
@@ -314,29 +335,33 @@ export function TraceControlsBody({
         )}
 
         {tracing && (
-          <Field label="Mode" hint={d.mode.hint} onInfo={info('mode')}>
+          // The general rule only until this image has a reading of its own to show.
+          <Field label="Mode" hint={reading ? undefined : d.mode.hint} onInfo={info('mode')}>
             {/* Shows what the trace IS. The image picks it (the ink probe); clicking the
-                other one overrides it for this image only. */}
+                other one overrides it for this image only, and clicking back to what
+                the image reads as ends the override. */}
             <Segmented<'color' | 'mono'>
               value={opts.mode}
-              onChange={onColorMode}
+              onChange={(m) => {
+                if (m !== opts.mode) onColorMode(suggestedPlan?.mode === m ? 'auto' : m)
+              }}
               options={[
                 { value: 'color', label: 'Color' },
                 { value: 'mono', label: 'Mono' },
               ]}
             />
-            {colorMode === 'auto' && inkPlan && (
-              <p className="text-xs leading-snug text-muted">Picked for this image: {readingOf(inkPlan)}</p>
+            {reading && !overridden && (
+              <p className="text-xs leading-snug text-muted">Picked for this image: {readingOf(reading)}</p>
             )}
-            {colorMode !== 'auto' && suggestedPlan && suggestedPlan.mode !== opts.mode && (
+            {reading && overridden && (
               <p className="text-xs leading-snug text-muted">
-                You picked {opts.mode === 'mono' ? 'Mono' : 'Color'}. The image reads as {readingOf(suggestedPlan)}{' '}
+                You picked {opts.mode === 'mono' ? 'Mono' : 'Color'}. The image reads as {readingOf(reading)}{' '}
                 <button
                   type="button"
                   onClick={() => onColorMode('auto')}
                   className="font-medium text-accent underline-offset-2 hover:underline"
                 >
-                  Use {suggestedPlan.mode === 'mono' ? 'Mono' : 'Color'}
+                  Use {reading.mode === 'mono' ? 'Mono' : 'Color'}
                 </button>
               </p>
             )}
@@ -472,16 +497,16 @@ export function TraceControlsBody({
             title="Region markers"
             summary={
               marking
-                ? `Placing · ${markerCount} marker${markerCount === 1 ? '' : 's'}`
+                ? `Placing · ${count(markerCount, 'marker')}`
                 : markerCount > 0
-                  ? `${markerCount} marker${markerCount === 1 ? '' : 's'}`
+                  ? count(markerCount, 'marker')
                   : undefined
             }
           >
             {/* No master switch: with no markers placed the trace is unchanged. */}
             <p className="text-xs leading-snug text-muted">
-              Mark a spot to keep its region <em>separate</em> from its neighbour, paint it one <em>flat</em> colour, or{' '}
-              <em>remove</em> it and let the neighbours fill the gap. With no markers, the output is unchanged.
+              Mark a spot to keep its region <em>separate</em> from its neighbor, paint it one <em>flat</em> color, or{' '}
+              <em>remove</em> it and let the neighbors fill the gap. With no markers, the output is unchanged.
             </p>
 
             {/* Placement mode: click to seed (on) vs pan freely (off). */}
@@ -524,24 +549,24 @@ export function TraceControlsBody({
                     markMode === mode ? `bg-surface-3 ${active}` : 'text-ink-2 hover:bg-surface-2'
                   }`}
                 >
-                  <span className="h-2.5 w-2.5 rounded-full" style={{ background: dot }} />
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: dot }} />
                   {label}
                 </button>
               ))}
             </div>
             <p className="text-xs leading-snug text-muted">
               {markMode === 'flat'
-                ? 'Flat: paints the section one solid colour. If it was fused with a different colour into a fake gradient, one marker splits it off along the colour edge.'
+                ? 'Flat: paints the region one solid color. If it was fused with a different color into a fake gradient, one marker splits it off along the color edge.'
                 : markMode === 'remove'
-                  ? 'Remove: dissolves the clicked section and grows the colours around it into the gap until they meet in the middle, so no hole is left. Applies on the next trace.'
-                  : 'Separate: keeps this region distinct and leaves its fitted paint (gradient or flat) as it is. If two regions merged that should not have, mark both sides to put the border on the colour edge.'}
+                  ? 'Remove: dissolves the clicked region and grows the colors around it into the gap until they meet in the middle, so no hole is left.'
+                  : 'Separate: keeps this region distinct and leaves its fitted paint (gradient or flat) as it is. If two regions merged that should not have, mark both sides to put the border on the color edge.'}
             </p>
 
             {markerCount > 0 && (
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-1.5 text-xs text-ink-2">
                   <MapPin size={12} className="text-emerald-500" />
-                  {markerCount} marker{markerCount === 1 ? '' : 's'}
+                  {count(markerCount, 'marker')}
                   {flatCount > 0 ? ` · ${flatCount} flat` : ''}
                   {removeCount > 0 ? ` · ${removeCount} remove` : ''}
                 </span>
@@ -574,7 +599,7 @@ export function TraceControlsBody({
               label="Layering"
               hint={
                 opts.layering === 'stacked'
-                  ? 'A shape paints under the shapes in front of it: fewer nodes, no hairline seams between colours, shapes stay whole when you move them.'
+                  ? 'A shape paints under the shapes in front of it: fewer nodes, no hairline seams between colors, shapes stay whole when you move them.'
                   : 'Shapes fit edge to edge like a jigsaw: nothing overlaps, and a shape has a hole wherever another sits inside it.'
               }
             >
@@ -601,14 +626,14 @@ export function TraceControlsBody({
             {forceColorOn ? (
               <ColorField value={forceColor} onChange={onForceColor} />
             ) : (
-              <p className="text-xs leading-snug text-muted">Paint every shape in one colour.</p>
+              <p className="text-xs leading-snug text-muted">Paint every shape in one color.</p>
             )}
           </Field>
         </Collapsible>
 
         {/* Options that don't apply to this image, with the reason. */}
         {inert.length > 0 && (
-          <Collapsible title="Looking for another option?" summary={`${inert.length} don’t apply to this image`}>
+          <Collapsible title="Looking for another option?" summary="Why some options are hidden">
             <p className="text-xs leading-snug text-muted">
               These can’t change this trace, so they are tucked away here. Each one says what would make it apply.
             </p>
@@ -623,49 +648,85 @@ export function TraceControlsBody({
           </Collapsible>
         )}
 
-        <div className="mt-auto border-t border-line pt-4">
-          <p className="text-[0.7rem] leading-relaxed text-faint">
-            Click a shape to select it, Shift-click to add more · V pan · A edit nodes · M mark regions · ⌫ delete the
-            selected nodes, or with none selected the selected shapes (each filled from its neighbour) · double-click a
-            segment to add a node.
-          </p>
-        </div>
+        <Shortcuts canMark={tracing && opts.mode === 'color'} />
       </div>
 
       {/* Pinned action footer. */}
       <div className="flex shrink-0 flex-col gap-3 border-t border-line bg-surface p-4">
-        {(staleEdits || staleOpts) && (
-          <div className="flex items-start gap-2 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs leading-snug text-warn">
-            <AlertTriangle size={14} className="mt-px shrink-0" />
+        {stale && (
+          <div className="flex items-start gap-2 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs leading-snug text-ink-2">
+            <AlertTriangle size={14} className="mt-px shrink-0 text-warn" />
             <span>
-              {staleEdits
-                ? 'Settings changed since the last trace. Re-tracing applies them and discards your path edits.'
-                : 'Tracing was stopped, so this result may not match the current settings. Re-trace to apply them.'}
+              {stale === 'edits'
+                ? 'Settings changed since the last trace. Tracing again applies them and discards your path edits.'
+                : stale === 'settings'
+                  ? 'Settings changed since the last trace. Trace again to apply them.'
+                  : hasResult
+                    ? 'Tracing was stopped, so this result may not match the settings. Trace again to apply them.'
+                    : 'Tracing was stopped.'}
             </span>
           </div>
         )}
 
+        {/* Settings trace by themselves, so with a current result this only repeats it:
+            the next step is Download. `aria-disabled` and not `disabled`, which would
+            drop the focus from the button that was just pressed. */}
         <Button
-          variant="primary"
+          variant={hasResult && !stale ? 'secondary' : 'primary'}
           block
           icon={<WandSparkles size={16} />}
-          onClick={onTrace}
-          disabled={busy}
+          onClick={busy ? undefined : onTrace}
+          aria-disabled={busy || undefined}
+          data-after-stop
           className="h-11 text-[0.95rem] font-semibold shadow-sm"
         >
           {busy
-            ? 'Tracing…'
-            : staleEdits
-              ? 'Re-trace (discard edits)'
-              : staleOpts
-                ? 'Re-trace'
-                : tracing
-                  ? 'Trace'
-                  : 'Clean SVG'}
+            ? tracing
+              ? 'Tracing…'
+              : 'Cleaning…'
+            : !hasResult
+              ? tracing
+                ? 'Trace'
+                : 'Clean SVG'
+              : `${tracing ? 'Trace' : 'Clean'} again${edited ? ' (discard edits)' : ''}`}
         </Button>
       </div>
 
       {infoId && <ControlInfoDialog controlId={infoId} onClose={() => setInfoId(null)} />}
     </>
+  )
+}
+
+/** The studio's keyboard, for a device that has one. */
+function Shortcuts({ canMark }: { canMark: boolean }) {
+  const rows: [keys: string[], what: string][] = [
+    [['Shift', 'click'], 'Select more shapes'],
+    [['V'], 'Pan and select'],
+    [['A'], 'Edit nodes'],
+    ...(canMark ? [[['M'], 'Mark regions'] as [string[], string]] : []),
+    [['Double-click'], 'Add a node to a segment'],
+    [['Del'], 'Delete what is selected'],
+  ]
+  return (
+    <div className="mt-auto hidden border-t border-line pt-4 lg:block">
+      <h3 className="mb-2 text-xs font-semibold text-ink-2">Shortcuts</h3>
+      <dl className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1.5 text-xs text-muted">
+        {rows.map(([keys, what]) => (
+          <div key={what} className="contents">
+            <dt className="flex gap-1">
+              {keys.map((k) => (
+                <kbd
+                  key={k}
+                  className="rounded border border-line-strong bg-surface-2 px-1.5 py-0.5 font-sans text-[11px] leading-none text-ink-2"
+                >
+                  {k}
+                </kbd>
+              ))}
+            </dt>
+            <dd>{what}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
   )
 }

@@ -376,7 +376,7 @@ export function segmentImage(
     if (f >= opts.minFacing && f > opts.tauA * t) vetoed.add(k)
   }
 
-  report(0.42, 'Sampling colours')
+  report(0.42, 'Sampling colors')
   // --- Step 3b: gather per-segment samples (original colours) ------------------
   // Also accumulate each segment's exact colour sum (every pixel, not the strided
   // sample) so Step-3c's candidate gate compares true region means.

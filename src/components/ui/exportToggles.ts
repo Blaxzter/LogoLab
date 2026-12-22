@@ -12,15 +12,16 @@ export function vectorExportToggles(
   prefs: ExportPrefs,
   set: typeof setExportPref,
   hasSelection: boolean,
+  /** `selectionNoun`: what is selected, in the plural. */
   opts: { separateShapes?: boolean; selectionNoun?: string } = {},
 ): MenuToggle[] {
-  const noun = opts.selectionNoun ?? 'path'
+  const noun = opts.selectionNoun ?? 'paths'
   const out: MenuToggle[] = []
   if (opts.separateShapes !== false) {
     out.push({
       id: 'separate-shapes',
       label: 'Separate shapes',
-      note: 'One path per shape, not per colour, so each can be picked alone in an editor. Shapes that touch stay together.',
+      note: 'One path per shape, not per color, so an editor can pick each one alone. Shapes that touch stay together.',
       checked: prefs.separateShapes,
       onChange: (v) => set('separateShapes', v),
     })
@@ -30,7 +31,7 @@ export function vectorExportToggles(
     label: `Selected ${noun} only`,
     note: hasSelection
       ? `Download and Copy write only the selected ${noun}, in place on the same canvas.`
-      : `Select a ${noun} first. Download and Copy then write only it.`,
+      : `Select some ${noun} first. Download and Copy then write only those.`,
     checked: prefs.selectionOnly,
     onChange: (v) => set('selectionOnly', v),
     disabled: !hasSelection,

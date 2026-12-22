@@ -18,6 +18,7 @@ export function useDocEdits({
   skipRetraceRef,
   setOpts,
   forgetPath,
+  uneditedRef,
 }: {
   doc: EditableDoc | null
   forceColorOn: boolean
@@ -30,6 +31,8 @@ export function useDocEdits({
   setOpts: SetOpts
   /** Take a deleted path out of the selection. */
   forgetPath: (id: string) => void
+  /** Documents that carry no hand edits (useUndoRedo.ts). */
+  uneditedRef: RefObject<WeakSet<EditableDoc>>
 }) {
   // biome-ignore lint/correctness/useExhaustiveDependencies(dirtyRef): a ref, read when the code runs
   const commitDoc = useCallback(
@@ -68,6 +71,8 @@ export function useDocEdits({
   // biome-ignore lint/correctness/useExhaustiveDependencies(setOpts): a state setter, stable
   // biome-ignore lint/correctness/useExhaustiveDependencies(optsRef.current.palette): a ref, read when the code runs
   // biome-ignore lint/correctness/useExhaustiveDependencies(skipRetraceRef): a ref, read when the code runs
+  // biome-ignore lint/correctness/useExhaustiveDependencies(uneditedRef.current.has): a ref, read when the code runs
+  // biome-ignore lint/correctness/useExhaustiveDependencies(uneditedRef.current.add): a ref, read when the code runs
   const handlePaletteChange = useCallback(
     (palette: { r: number; g: number; b: number; a?: number }[] | null) => {
       const old = optsRef.current.palette ?? null
@@ -92,17 +97,17 @@ export function useDocEdits({
           // release event. A bare preview left the opacity out of history, so the
           // next edit's undo entry was cut from before it and undoing that edit
           // stripped the opacity too.
-          historyCommitMerged(
-            {
-              ...cur!,
-              items: cur!.items.map((it) => {
-                if (it.kind !== 'path') return it
-                const hex = normalizeHex(it.fill)
-                return hex && remap.has(hex) ? { ...it, fillOpacity: remap.get(hex) } : it
-              }),
-            },
-            `palette-alpha:${[...remap.keys()].join(',')}`,
-          )
+          const next: EditableDoc = {
+            ...cur!,
+            items: cur!.items.map((it) => {
+              if (it.kind !== 'path') return it
+              const hex = normalizeHex(it.fill)
+              return hex && remap.has(hex) ? { ...it, fillOpacity: remap.get(hex) } : it
+            }),
+          }
+          // The palette holds the opacity, so a re-trace keeps it: not a hand edit.
+          if (uneditedRef.current.has(cur!)) uneditedRef.current.add(next)
+          historyCommitMerged(next, `palette-alpha:${[...remap.keys()].join(',')}`)
           skipRetraceRef.current = true // canvas already updated; no re-trace needed
         }
       }

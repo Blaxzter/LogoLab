@@ -84,6 +84,27 @@ const ICONS = {
   x: 'X',
 }
 
+/**
+ * Parts of lucide's own drawing that upstream hides until the hover. An icon has
+ * to be recognizable while nobody points at it, so these start drawn and the
+ * animation takes them away before it brings them back.
+ */
+const DRAWN_AT_REST = {
+  'wand-sparkles': ['sparkleA', 'sparkleB', 'sparkleC'],
+}
+
+function drawAtRest(variants, keys) {
+  for (const key of keys) {
+    const { initial, animate } = variants[key]
+    for (const prop of Object.keys(initial)) {
+      const frames = animate[prop]
+      const shown = frames.at(-1)
+      initial[prop] = shown
+      animate[prop] = [shown, ...frames]
+    }
+  }
+}
+
 const REPO = 'https://github.com/respeak-io/lucide-motion-vue'
 let root = process.argv[2]
 if (!root) {
@@ -267,6 +288,7 @@ const lines = [
 ]
 for (const [name, exportName] of Object.entries(ICONS)) {
   const data = port(name)
+  drawAtRest(data.variants, DRAWN_AT_REST[name] ?? [])
   lines.push(`/** ${name} (${data.source}) */`)
   lines.push(
     `export const ${exportName}: MotionIconData = ${toJs({ name, elements: data.elements, variants: data.variants })}`,

@@ -27,6 +27,7 @@ export function ActionButton({
   side,
   pressed,
   ariaLabel,
+  takesFocus,
   children,
 }: {
   /** Tooltip title. Keep it starting with any visible text on the button. */
@@ -42,6 +43,8 @@ export function ActionButton({
   pressed?: boolean
   /** Accessible name, when it should differ from the tooltip title. */
   ariaLabel?: string
+  /** Marks the button that gets the focus when the one just pressed goes away (`data-takes-focus`). */
+  takesFocus?: boolean
   children: ReactNode
 }) {
   const off = isOff(reason)
@@ -52,6 +55,7 @@ export function ActionButton({
         aria-label={ariaLabel ?? label}
         aria-disabled={off || undefined}
         aria-pressed={pressed}
+        data-takes-focus={takesFocus || undefined}
         onClick={off ? undefined : onClick}
         className={className}
       >

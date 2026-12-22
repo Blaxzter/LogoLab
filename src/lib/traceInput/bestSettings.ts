@@ -68,8 +68,8 @@ export const CANDIDATE_LABELS: Record<CandidateId, string> = {
   strokes: 'Mono · strokes',
   mono: 'Mono',
   flat: 'Flat · gradients off',
-  backplate: 'Flat · gradient backdrop',
-  gradients: 'Colour · gradients on',
+  backplate: 'Flat · gradient behind',
+  gradients: 'Color · gradients on',
 }
 
 /**
@@ -184,17 +184,26 @@ export function pickWinner(
   return [winner, ...byDe.filter((s) => s !== winner)]
 }
 
+/** What the simpler file gains. Not its node count: a winner can have more of them. */
+const SIMPLER_BECAUSE: Record<CandidateId, string> = {
+  strokes: 'draws one ink as strokes',
+  mono: 'needs only one ink',
+  flat: 'uses flat fills instead of gradients',
+  backplate: 'keeps gradients to the background',
+  gradients: 'keeps the gradients',
+}
+
 /**
- * Why the winner won, when ΔE alone would have picked another: "Mono is within 0.3
- * ΔE of the closest match, and simpler." Null when it is also the closest match.
+ * Why the winner won, when ΔE alone would have picked another: "Looks the same as the
+ * closest match (within 0.3 ΔE) and needs only one ink." Null when it is also the
+ * closest match.
  */
-export function winnerNote(ranked: readonly (CandidateScore & { candidate?: { label: string } })[]): string | null {
+export function winnerNote(ranked: readonly CandidateScore[]): string | null {
   if (ranked.length < 2) return null
   const [winner, ...rest] = ranked
   const closest = rest.reduce((m, s) => (s.meanDeltaE < m.meanDeltaE ? s : m), winner)
   if (closest === winner || closest.meanDeltaE >= winner.meanDeltaE) return null
-  const label = winner.candidate?.label ?? CANDIDATE_LABELS[winner.id]
-  return `${label} is within ${SIMPLER_WINS_DE} ΔE of the closest match, and simpler.`
+  return `Looks the same as the closest match (within ${SIMPLER_WINS_DE} ΔE) and ${SIMPLER_BECAUSE[winner.id]}.`
 }
 
 /* ------------------------------------------------------------ the scoreboard */
