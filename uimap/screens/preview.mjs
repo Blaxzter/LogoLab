@@ -63,7 +63,7 @@ export const SCREENS = [
     setup: async (page) => {
       await upload(page, 'notes.txt', 'text/plain', 'hello')
       await page
-        .getByText(/image file/i)
+        .getByText(/not an image|image file/i)
         .first()
         .waitFor()
     },
@@ -186,7 +186,7 @@ export const SCREENS = [
       const icon = page
         .locator('section')
         .filter({ hasText: 'iOS home screen' })
-        .getByRole('button', { name: /position the logo/i })
+        .getByRole('button', { name: /logo position/i })
       await page
         .getByRole('button', { name: /device frame/i })
         .first()
@@ -197,6 +197,21 @@ export const SCREENS = [
       await page.mouse.down()
       await page.mouse.move(b.x + 80, b.y + 40, { steps: 4 })
       await page.mouse.up()
+    },
+  },
+  {
+    id: 'preview-screenshot-error',
+    title: 'The phone screenshot cannot be read',
+    path: '/preview',
+    note: 'Picked a text file as the phone screenshot: the old one stays.',
+    setup: async (page) => {
+      await example(page, 'Bloom')
+      await page
+        .locator('section')
+        .filter({ hasText: 'iOS home screen' })
+        .locator('input[type="file"]')
+        .setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') })
+      await page.getByRole('main').getByRole('alert').waitFor()
     },
   },
   {

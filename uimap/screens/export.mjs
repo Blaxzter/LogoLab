@@ -93,16 +93,43 @@ export const SCREENS = [
     id: 'export-brand',
     title: 'Naming the icon set',
     path: '/export',
-    note: 'The brand name goes into the manifest and the file name.',
+    note: 'The name goes into the manifest, the README and the file name.',
     setup: async (page) => {
       await pick(page, 'Aurora')
-      const field = sidebar(page).getByPlaceholder('Acme')
-      if (!(await field.isVisible()))
-        await sidebar(page)
-          .getByRole('button', { name: /^Branding/ })
-          .click()
-      await field.fill('Aurora Labs')
-      await field.scrollIntoViewIfNeeded()
+      await page.getByRole('main').getByRole('textbox', { name: 'App name' }).fill('Aurora Labs')
+    },
+  },
+  {
+    id: 'export-transparent',
+    title: 'White line art without a card',
+    path: '/export',
+    note: 'Apple and maskable icons must be opaque, so they get a ground the mark reads on.',
+    setup: async (page) => {
+      await pick(page, 'Outline')
+      await sidebar(page).getByRole('button', { name: 'Transparent' }).click()
+      await page.mouse.move(700, 60)
+    },
+  },
+  {
+    id: 'export-small-logo',
+    title: 'A logo too small for the large icons',
+    path: '/export',
+    note: 'A 48 px PNG: the preview card says so and offers Vectorize.',
+    setup: async (page) => {
+      const png = await page.evaluate(() => {
+        const c = document.createElement('canvas')
+        c.width = c.height = 48
+        const ctx = c.getContext('2d')
+        ctx.fillStyle = '#e0559a'
+        ctx.arc(24, 24, 22, 0, 7)
+        ctx.fill()
+        return c.toDataURL('image/png').split(',')[1]
+      })
+      await page
+        .getByRole('main')
+        .locator('input[type="file"]')
+        .setInputFiles({ name: 'small.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') })
+      await page.getByText(/look soft/).waitFor()
     },
   },
   {
@@ -194,7 +221,10 @@ export const FLOWS = [
     steps: [
       { screen: 'export-empty', do: 'Loads her PNG, then opens Vectorize.' },
       { screen: 'export-journey-trace', do: 'Waits for the trace, downloads the SVG, then opens Export.' },
-      { screen: 'export-journey-icons', do: 'Checks that the icons show the traced logo, then opens Branding.' },
+      {
+        screen: 'export-journey-icons',
+        do: 'Checks that the icons show the traced logo, then goes to the name field.',
+      },
       { screen: 'export-brand', do: 'Types her company name and downloads the zip.' },
     ],
   },

@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react'
 import { LogoMark } from './LogoMark'
 import { useAppearance, useEnv } from '../../state/store'
-import { hexToRgb } from '../../lib/colorUtils'
+import { mockBrand, mockTint } from './mock'
 
 /**
  * Social profile mock (X / Mastodon flavor) that stress-tests the circular
@@ -36,11 +36,15 @@ export default function SocialAvatar() {
         icon: '#536471',
       }
 
-  const handle = '@' + (env.brandName || 'brand').toLowerCase().replace(/[^a-z0-9]+/g, '')
+  const { name, slug } = mockBrand(env.brandName)
+  const handle = `@${slug}`
   const banner = bannerGradient(app.cardColor, dark)
 
   return (
-    <div className="flex w-full flex-col" style={{ height: 360, backgroundColor: chrome.bg, color: chrome.text }}>
+    <div
+      className="flex h-full w-full flex-col pb-4"
+      style={{ minHeight: 360, backgroundColor: chrome.bg, color: chrome.text }}
+    >
       {/* Cover banner */}
       <div className="relative h-[96px] w-full shrink-0" style={{ background: banner }}>
         {/* Large circular avatar overlapping the banner */}
@@ -53,21 +57,20 @@ export default function SocialAvatar() {
 
       {/* Header actions */}
       <div className="flex justify-end px-4 pt-3">
-        <button
-          type="button"
+        <span
           className="rounded-full px-4 py-1.5 text-[14px] font-bold"
           style={{ backgroundColor: chrome.followBg, color: chrome.followText }}
         >
           Follow
-        </button>
+        </span>
       </div>
 
       {/* Identity block */}
       <div className="px-4 pt-3.5">
-        <h3 className="text-[18px] font-extrabold leading-tight" style={{ color: chrome.text }}>
-          {env.brandName}
-        </h3>
-        <p className="text-[14px] leading-tight" style={{ color: chrome.sub }}>
+        <p className="truncate text-[18px] font-extrabold leading-tight" style={{ color: chrome.text }}>
+          {name}
+        </p>
+        <p className="truncate text-[14px] leading-tight" style={{ color: chrome.sub }}>
           {handle}
         </p>
         <p className="mt-1.5 text-[14px] leading-snug" style={{ color: chrome.text }}>
@@ -89,7 +92,7 @@ export default function SocialAvatar() {
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5 text-[14px] leading-tight">
             <span className="truncate font-bold" style={{ color: chrome.text }}>
-              {env.brandName}
+              {name}
             </span>
             <span className="truncate" style={{ color: chrome.sub }}>
               {handle} · 2h
@@ -145,8 +148,7 @@ function ActionIcon({ kind }: { kind: 'reply' | 'repost' | 'like' }) {
 
 /** On-brand cover gradient seeded from the card color. */
 function bannerGradient(cardColor: string, dark: boolean): string {
-  const rgb = hexToRgb(cardColor) ?? { r: 91, g: 91, b: 214 }
-  const a = (alpha: number) => `rgba(${rgb.r},${rgb.g},${rgb.b},${alpha})`
+  const a = mockTint(cardColor)
   if (dark) {
     return `linear-gradient(120deg, ${a(0.55)}, ${a(0.2)} 55%, rgba(21,32,43,0.9))`
   }
