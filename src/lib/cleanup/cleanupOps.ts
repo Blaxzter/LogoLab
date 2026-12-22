@@ -33,20 +33,40 @@ export type CleanupTool = 'magic' | 'color' | 'erase' | 'restore' | 'keep' | 're
 export type ClickTool = Exclude<CleanupTool, 'erase' | 'restore'>
 
 /**
- * A guided keep/remove pin, stored normalized (0–1) to the image so it survives
- * a crop. The pin list is studio state (not persisted, not in undo); the type
- * lives with the tools because it is the hook's vocabulary.
+ * A guided keep/remove pin, normalized (0–1) to the working image. Not stored
+ * across a reload: its effect is already in the pixels.
  */
 export type KeepRemoveMarker = { x: number; y: number; kind: 'keep' | 'remove' }
 
 export type KeyColor = ReturnType<typeof colorAt>
 
+/** Input types that hold no text. A slider keeps the focus after it is moved, so it must not count as a field. */
+const NOT_TEXT = new Set(['range', 'checkbox', 'radio', 'color', 'button', 'submit', 'reset', 'file'])
+
 /** True for a text-entry target, where Space and Ctrl+Z belong to the field. */
 export function isFormField(t: EventTarget | null): boolean {
-  return (
-    t instanceof HTMLElement &&
-    (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')
-  )
+  if (!(t instanceof HTMLElement)) return false
+  if (t.tagName === 'INPUT') return !NOT_TEXT.has((t as HTMLInputElement).type)
+  return t.isContentEditable || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT'
+}
+
+/**
+ * Longest side of the working pixels. Image models commonly emit ~2K, so a lower
+ * cap would throw resolution away before any edit; the AI mask is computed at the
+ * model's 1024 and scaled up to fit (see aiRemove.ts).
+ */
+export const MAX_SIDE = 2048
+
+/** An SVG has no pixels of its own to keep, and a 24 px icon cut out at 24 px is a blur in every preview. */
+const MIN_SVG_SIDE = 1024
+
+/** The size Cleanup works at for an image of `w`×`h`: never above MAX_SIDE, and only an SVG is enlarged. */
+export function workingSize(w: number, h: number, isSvg: boolean): { w: number; h: number } {
+  const longest = Math.max(w, h)
+  if (!(longest > 0)) return { w: 1, h: 1 }
+  const side = Math.min(MAX_SIDE, isSvg ? Math.max(MIN_SVG_SIDE, longest) : longest)
+  const k = side / longest
+  return { w: Math.max(1, Math.round(w * k)), h: Math.max(1, Math.round(h * k)) }
 }
 
 /** True when two buffers are byte-identical (a missing buffer counts as equal). */
@@ -94,28 +114,34 @@ export function applyClickTool(
   return { affected, key }
 }
 
-/** Status line after a single-click tool ran (`affected` 0 = nothing happened). */
-export function clickToolStatus(tool: ClickTool, affected: number): string {
-  if (tool === 'keep') {
-    return affected > 0
-      ? `Kept ${affected.toLocaleString()} px (restored region)`
-      : 'Nothing to restore there. Raise the tolerance or pick a clearer spot.'
-  }
-  if (affected === 0) return 'Nothing there is within tolerance. Try raising it.'
-  if (tool === 'remove') return `Removed ${affected.toLocaleString()} px (marker region)`
-  return `Removed ${affected.toLocaleString()} px (${tool === 'magic' ? 'contiguous' : 'by color'})`
+/**
+ * Status line after a single-click tool ran (`affected` 0 = nothing happened).
+ * `wasClear`: the clicked pixel was already transparent, where no tolerance helps.
+ */
+export function clickToolStatus(tool: ClickTool, affected: number, wasClear: boolean): string {
+  const px = `${affected.toLocaleString()} px`
+  if (tool === 'keep')
+    return affected > 0 ? `Brought back ${px}` : 'Nothing to bring back there. Try another spot or raise Tolerance.'
+  if (affected === 0)
+    return wasClear ? 'That spot is already transparent.' : 'Nothing there is within tolerance. Try raising it.'
+  return `Removed ${px} (${tool === 'color' ? 'this color everywhere' : 'connected area'})`
 }
+
+/** The config files arrive before the model and are a few kB: 100% of those is not the download. */
+const MODEL_BYTES = 5e6
 
 /** The AI run's progress line. */
 export function aiProgressLabel(p: AiProgress): string {
-  return p.phase === 'download'
-    ? `Downloading model${p.percent != null ? ` (${p.percent}%)` : '…'}`
-    : 'Removing background…'
+  if (p.phase === 'process') return 'Removing the background…'
+  if (p.percent == null || (p.total ?? 0) < MODEL_BYTES) return 'Downloading AI model…'
+  // Everything is here; the runtime still has to build the session from it.
+  if (p.percent >= 100) return 'Preparing the AI model…'
+  return `Downloading AI model (${p.percent}%)`
 }
 
 /**
  * Where an auto-trim would crop to, or why it can't: 'empty' (fully
- * transparent) or 'tight' (no pad and the alpha bbox is already the frame).
+ * transparent) or 'tight' (the padded box is already the frame).
  */
 export function trimBounds(
   working: ImageData,
@@ -123,8 +149,12 @@ export function trimBounds(
 ): { x: number; y: number; w: number; h: number } | 'empty' | 'tight' {
   const bounds = alphaBounds(working)
   if (!bounds) return 'empty'
-  if (pad === 0 && bounds.x === 0 && bounds.y === 0 && bounds.w === working.width && bounds.h === working.height)
-    return 'tight'
+  const tight =
+    bounds.x === pad &&
+    bounds.y === pad &&
+    bounds.w + 2 * pad === working.width &&
+    bounds.h + 2 * pad === working.height
+  if (tight) return 'tight'
   return bounds
 }
 

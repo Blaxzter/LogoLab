@@ -78,6 +78,23 @@ export function usePanZoom(opts: PanZoomOptions = {}) {
     })
   }, [])
 
+  /** The box changed size (a split view halves it): keep what was in its middle in the middle. */
+  const refit = useCallback((from: { width: number; height: number }, to: { width: number; height: number }) => {
+    setTransform((prev) => {
+      const { scale } = prev
+      // The content is centred in the box, so its own middle is the fixed reference.
+      const moved = (v: number, a: number, b: number) => b / 2 - scale * ((a / 2 - v) / scale - a / 2 + b / 2)
+      const at = clampXY(
+        scale,
+        moved(prev.x, from.width, to.width),
+        moved(prev.y, from.height, to.height),
+        to.width,
+        to.height,
+      )
+      return at.x === prev.x && at.y === prev.y ? prev : { scale, ...at }
+    })
+  }, [])
+
   const reset = useCallback(() => setTransform({ scale: 1, x: 0, y: 0 }), [])
 
   const boxRect = (): DOMRect | null => {
@@ -122,6 +139,7 @@ export function usePanZoom(opts: PanZoomOptions = {}) {
     contentStyle,
     zoomAround,
     panBy,
+    refit,
     zoomIn,
     zoomOut,
     reset,

@@ -721,32 +721,47 @@ function morphMatte(img: ImageData, radius: number, max: boolean): number {
 }
 
 /**
- * Feather the matte: separable box blur of the ALPHA plane only (RGB untouched),
- * run three times so the combined kernel approximates a gaussian. Each box pass
- * sweeps a sliding-window running sum horizontally then vertically over a
- * (2*radius+1) window. Mutates `img`. `radius` ≥ 0 (a no-op at 0). Returns pixels
- * whose alpha changed.
+ * Feather the matte: separable box blur of the alpha plane, run three times so the
+ * combined kernel approximates a gaussian. Each box pass sweeps a sliding-window
+ * running sum horizontally then vertically over a (2*radius+1) window.
+ *
+ * Half of a feather lands OUTSIDE the edge, on pixels that still hold the removed
+ * background's color, and the soft edge itself is a mix with it: a light halo
+ * around the logo. Those take the cutout's own color instead: the same blur,
+ * weighted by alpha. Opaque pixels keep their RGB, but for the outermost ring,
+ * which a cut can leave mixed and opaque. Mutates `img`. `radius` ≥ 0 (a no-op at 0). Returns pixels whose
+ * alpha changed.
  */
 export function featherAlpha(img: ImageData, radius: number): number {
   const r = Math.floor(radius)
   if (r <= 0) return 0
   const { width: w, height: h, data } = img
-  // Work on a copy of the alpha plane; settle three box passes, then write back.
-  const a = new Float32Array(w * h)
-  for (let i = 0, o = 3; i < a.length; i++, o += 4) a[i] = data[o]
   const tmp = new Float32Array(w * h)
-  for (let pass = 0; pass < 3; pass++) {
-    boxBlurH(a, tmp, w, h, r)
-    boxBlurV(tmp, a, w, h, r)
+  const blurred = (value: (o: number) => number): Float32Array => {
+    const plane = new Float32Array(w * h)
+    for (let i = 0; i < plane.length; i++) plane[i] = value(i * 4)
+    for (let pass = 0; pass < 3; pass++) {
+      boxBlurH(plane, tmp, w, h, r)
+      boxBlurV(tmp, plane, w, h, r)
+    }
+    return plane
   }
+  const a = blurred((o) => data[o + 3])
+  // Blurred alpha of the last opaque pixel at a straight edge is about half.
+  const RIM = 0.6 * 255
+  const rgb = [0, 1, 2].map((c) => blurred((o) => data[o + c] * data[o + 3]))
 
   let affected = 0
-  for (let i = 0, o = 3; i < a.length; i++, o += 4) {
+  for (let i = 0, o = 0; i < a.length; i++, o += 4) {
+    // Not compared rounded: an edge pixel can land on the alpha it had. Inside an
+    // even see-through area the blur really changes nothing, and neither does this.
+    if (Math.abs(a[i] - data[o + 3]) < 0.01) continue
+    if (a[i] > 0 && (data[o + 3] < 255 || a[i] < RIM))
+      for (let c = 0; c < 3; c++) data[o + c] = Math.round(rgb[c][i] / a[i])
     const v = Math.round(a[i])
-    if (data[o] !== v) {
-      data[o] = v
-      affected++
-    }
+    if (data[o + 3] === v) continue
+    data[o + 3] = v
+    affected++
   }
   return affected
 }

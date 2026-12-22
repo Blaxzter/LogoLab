@@ -6,9 +6,9 @@
 // reports a 0-width rect and breaks the imgCoords painting math on return, so
 // non-result views hide it with classes instead.
 //
-// Keep/remove markers are studio state; the hook reports placements via
-// onMarkerPlaced, and the pins are cleared whenever the working buffer changes
-// (source swap, Reset, AI, or a resize).
+// The rail's settings are state here; everything that belongs to the IMAGE (the
+// cutout, the pins, the history, whether the fill is on) lives in the hook, which
+// keeps it across tabs and reloads (cleanupSession.ts).
 //
 // There is no Apply: the hook writes every change into the app's working logo.
 
@@ -16,22 +16,22 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useCheckerClass, useLogo, useStore } from '../../state/store'
 import { usePanZoom } from '../../hooks/usePanZoom'
 import { useIsStudioCompact } from '../../hooks/useIsMobile'
-import { useCleanupCanvas, type CleanupTool, type KeepRemoveMarker } from '../../hooks/useCleanupCanvas'
+import { useCleanupCanvas, type CleanupTool } from '../../hooks/useCleanupCanvas'
 import { Sheet } from '../ui/Sheet'
 import type { MenuToggle } from '../ui/FormatMenu'
 import { useExportPrefs } from '../../lib/export/exportPrefs'
+import { workingSize } from '../../lib/cleanup/cleanupOps'
 import { CleanupControls, CleanupControlsBody } from './CleanupControls'
 import { CleanupStage, PaintingCanvas } from './CleanupStage'
 import { CleanupToolbar, CleanupTopStrip, type ViewMode } from './CleanupToolbar'
 import { CleanupActionBar, CleanupStatusBar } from './CleanupFooter'
-import { cleanupSeed, loadCleanupSettings, saveCleanupPixels, saveCleanupSettings } from './cleanupSession'
+import { loadCleanupSettings, saveCleanupSettings } from './cleanupSession'
 
 export function CleanupStudio() {
   const logo = useLogo()
   const checkerClass = useCheckerClass()
   const pz = usePanZoom({ maxScale: 16 })
   const isMobile = useIsStudioCompact()
-  const assetKey = useStore((s) => s.assetKey)
 
   // ----------------------------------------------------------- studio state
   // Seeded from the last session (see cleanupSession.ts). Read once, in the
@@ -48,7 +48,6 @@ export function CleanupStudio() {
   // soft edges (0 = off). See defringe() in bgRemove.ts.
   const [defringeStrength, setDefringeStrength] = useState(stored.defringeStrength)
   const [ghostOpacity, setGhostOpacity] = useState(stored.ghostOpacity)
-  const [matteOn, setMatteOn] = useState(stored.matteOn)
   const [matteColor, setMatteColor] = useState(stored.matteColor)
   // Edge-refine / trim slider values (the op runs on its own Apply button).
   const [edgeShift, setEdgeShift] = useState(stored.edgeShift)
@@ -57,21 +56,6 @@ export function CleanupStudio() {
   const [trimPad, setTrimPad] = useState(stored.trimPad)
   // Flat-recolor target for monochrome logos (Recolor → Apply).
   const [recolorColor, setRecolorColor] = useState(stored.recolorColor)
-  // Guided pins: normalized (0–1), not persisted, not in undo.
-  const [markers, setMarkers] = useState<KeepRemoveMarker[]>([])
-
-  const clearMarkers = useCallback(() => setMarkers([]), [])
-
-  const onMarkerPlaced = useCallback((nx: number, ny: number, kind: 'keep' | 'remove') => {
-    setMarkers((m) => [...m, { x: nx, y: ny, kind }])
-  }, [])
-
-  // Un-applied pixels from the last session, if they belong to this image.
-  // Boxed so cleanupSeed runs once: `useRef(cleanupSeed(assetKey))` would still
-  // call it (and claim from the boot payload) on every render.
-  const seedBox = useRef<{ seed: ReturnType<typeof cleanupSeed> } | null>(null)
-  if (!seedBox.current) seedBox.current = { seed: cleanupSeed(assetKey) }
-  const seedWorking = seedBox.current.seed
 
   const cleanup = useCleanupCanvas({
     pz,
@@ -80,30 +64,31 @@ export function CleanupStudio() {
     softness,
     brushSize,
     defringeStrength,
-    matteOn,
     matteColor,
-    onMarkerPlaced,
-    seedWorking,
   })
   const {
     canvasRef,
     setStage,
+    setPane,
     ready,
-    revision,
-    snapshotWorking,
     undoLen,
     redoLen,
-    modified,
-    loads,
+    markers,
+    clearMarkers,
+    matteOn,
+    setMatteOn,
+    entrySvg,
     aiBusy,
     aiStatus,
-    aiDevice,
     status,
     brushCursor,
     spacePan,
     dims,
     frame,
     scaleRef,
+    onStagePointerDown,
+    onStagePointerMove,
+    onStagePointerEnd,
     handlePointerDown,
     handlePointerMove,
     endStroke,
@@ -135,7 +120,6 @@ export function CleanupStudio() {
       brushSize,
       defringeStrength,
       ghostOpacity,
-      matteOn,
       matteColor,
       edgeShift,
       feather,
@@ -151,7 +135,6 @@ export function CleanupStudio() {
     brushSize,
     defringeStrength,
     ghostOpacity,
-    matteOn,
     matteColor,
     edgeShift,
     feather,
@@ -159,36 +142,6 @@ export function CleanupStudio() {
     trimPad,
     recolorColor,
   ])
-
-  // The cutout itself, saved on every `revision` bump. Gated on `ready` so the
-  // mount pass can't store an empty buffer over the one it is about to restore.
-  useEffect(() => {
-    if (!ready) return
-    void saveCleanupPixels(assetKey, snapshotWorking, modified)
-  }, [ready, revision, modified, assetKey, snapshotWorking])
-
-  // -------------------------------------------------- marker lifecycle clears
-  // The hook owns no marker state, so pins are dropped here whenever the pixels
-  // are replaced; otherwise they'd float over a different image.
-  // `loads`, not logo.src: this studio's own writes change the src too.
-  useEffect(() => {
-    clearMarkers()
-  }, [loads, clearMarkers])
-  // A dims change (crop, differently-sized undo/redo) invalidates pin positions.
-  const dimsKey = dims ? `${dims.w}x${dims.h}` : 'none'
-  useEffect(() => {
-    clearMarkers()
-  }, [dimsKey, clearMarkers])
-
-  const onReset = useCallback(() => {
-    clearMarkers()
-    handleReset()
-  }, [clearMarkers, handleReset])
-  // AI replaces the whole working buffer, so any pins now point at stale regions.
-  const onAi = useCallback(() => {
-    clearMarkers()
-    void handleAi()
-  }, [clearMarkers, handleAi])
 
   // ------------------------------------------------- edge-refine apply wiring
   // Shrink↔Grow: one signed slider, dispatched to grow/shrink by sign/magnitude.
@@ -231,6 +184,10 @@ export function CleanupStudio() {
   const removeCount = markers.length - keepCount
 
   const originalSrc = logo.originalSrc ?? logo.src
+  // As wide as the pixels being worked on, so the two halves of the split match.
+  const original = useStore((s) => s.originalMeta)
+  const drawn = original ? workingSize(original.naturalWidth, original.naturalHeight, original.isSvg) : null
+  const originalSize = drawn && frame ? { w: frame.pw, h: (frame.pw * drawn.h) / drawn.w } : drawn
 
   // Below lg the desktop-only split pane is unusably narrow, so fall back to the
   // single result pane (the mobile view-mode strip omits "split" entirely).
@@ -263,6 +220,13 @@ export function CleanupStudio() {
       scale={pz.scale}
     />
   )
+
+  // On a phone the tool sheet covers the picture, so a one-click action closes it
+  // to show what it did. (Closing a closed sheet, on desktop, is a no-op.)
+  const closingSheet = (run: () => void) => () => {
+    setToolsOpen(false)
+    run()
+  }
 
   // One prop bag feeds both the desktop rail and the mobile tool sheet, so the
   // two render identical controls and can never drift.
@@ -301,13 +265,12 @@ export function CleanupStudio() {
     onMatteOn: setMatteOn,
     matteColor,
     onMatteColor: setMatteColor,
-    onAuto: handleAuto,
-    onAi,
-    onReset,
+    onAuto: closingSheet(handleAuto),
+    onAi: closingSheet(() => void handleAi()),
+    onReset: closingSheet(handleReset),
     ready,
     aiBusy,
-    aiStatus,
-    aiDevice,
+    entrySvg,
   }
 
   return (
@@ -349,10 +312,12 @@ export function CleanupStudio() {
         {/* -------------------------------------------------------- stage */}
         <CleanupStage
           setStage={setStage}
+          setPane={setPane}
           checkerClass={checkerClass}
           isMarker={isMarker}
           view={view}
           originalSrc={originalSrc}
+          originalSize={originalSize}
           dims={dims}
           frame={frame}
           markers={markers}
@@ -365,13 +330,24 @@ export function CleanupStudio() {
           aiStatus={aiStatus}
           tool={tool}
           onDone={() => setTool('magic')}
+          spacePan={spacePan}
+          failed={status.error != null}
+          onPointerDown={onStagePointerDown}
+          onPointerMove={onStagePointerMove}
+          onPointerEnd={onStagePointerEnd}
         />
 
         {/* ------------------------------------------ status bar (desktop) */}
         <CleanupStatusBar status={status} dims={dims} tool={tool} />
 
         {/* ----------------------------------------- action bar (mobile) */}
-        <CleanupActionBar onTools={() => setToolsOpen(true)} onDownload={download} aiBusy={aiBusy} ready={ready} />
+        <CleanupActionBar
+          onTools={() => setToolsOpen(true)}
+          onDownload={download}
+          aiBusy={aiBusy}
+          ready={ready}
+          status={status}
+        />
       </div>
 
       {/* Mobile tool sheet — the full rail, in a bottom sheet. */}

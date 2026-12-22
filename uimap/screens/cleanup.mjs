@@ -194,7 +194,7 @@ export const SCREENS = [
     id: 'cleanup-back',
     title: 'Back from another tab',
     path: '/cleanup',
-    note: 'The cutout is on every tab; this is what Cleanup shows on return.',
+    note: 'The cutout is on every tab. On return the original, the cutout and the undo steps are all still here.',
     setup: async (page) => {
       await open(page, 'Petals')
       await autoRemove(page)
@@ -202,6 +202,7 @@ export const SCREENS = [
       await page.getByRole('heading', { name: 'Previews' }).waitFor()
       await tab(page, 'Cleanup')
       await canvas(page).waitFor()
+      await undoReady(page)
       await sleep(300)
     },
   },
@@ -209,6 +210,7 @@ export const SCREENS = [
     id: 'cleanup-small-svg',
     title: 'A 24 px SVG',
     path: '/cleanup',
+    note: 'Worked on at 1024 px, so the cutout stays sharp. The rail says that a change turns it into a PNG.',
     setup: async (page) => {
       const svg =
         '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect width="24" height="24" fill="#fff"/><circle cx="12" cy="12" r="9" fill="#5b5bd6"/><path d="M8 12l3 3 5-6" stroke="#fff" stroke-width="2" fill="none"/></svg>'
@@ -240,6 +242,23 @@ export const SCREENS = [
       await open(page, 'Petals')
       await button(page, 'Tools').click()
       await page.getByRole('dialog', { name: 'Tools' }).waitFor()
+    },
+  },
+  {
+    id: 'cleanup-phone-done',
+    title: 'Background removed on a phone',
+    path: '/cleanup',
+    viewport: 'phone',
+    note: 'The tool sheet closes to show the result; the bar says what happened.',
+    settle: 500,
+    setup: async (page) => {
+      await open(page, 'Petals')
+      await button(page, 'Tools').click()
+      await page
+        .getByRole('dialog', { name: 'Tools' })
+        .getByRole('button', { name: /^Auto-remove/ })
+        .click()
+      await undoReady(page)
     },
   },
 ]
