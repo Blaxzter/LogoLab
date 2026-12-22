@@ -161,7 +161,7 @@ function ActionToast() {
   if (!notice) return null
   return (
     <Toast
-      icon={<Check size={15} />}
+      icon={notice.tone === 'error' ? <AlertTriangle size={15} className="text-bad" /> : <Check size={15} />}
       onDismiss={() => dismissNotice(notice.id)}
       hold={{
         onPointerEnter: () => setHeld(true),
@@ -192,7 +192,7 @@ export function Toasts() {
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-none fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-1/2 z-50 flex w-[min(24rem,calc(100vw-2rem))] -translate-x-1/2 flex-col items-center gap-2"
+      className="pointer-events-none fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-1/2 z-50 flex w-[min(26rem,calc(100vw-2rem))] -translate-x-1/2 flex-col items-center gap-2"
     >
       <FailureToast />
       <ActionToast />

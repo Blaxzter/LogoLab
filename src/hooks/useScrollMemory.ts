@@ -1,4 +1,4 @@
-import { useLayoutEffect, type RefObject } from 'react'
+import { useLayoutEffect, useRef, type RefObject } from 'react'
 import { useLocation, useNavigationType } from 'react-router-dom'
 
 /** Where each history entry was scrolled to, for this page load. */
@@ -14,12 +14,16 @@ const positions = new Map<string, number>()
 export function useScrollMemory(ref: RefObject<HTMLElement | null>, reset: unknown): void {
   const { key, pathname } = useLocation()
   const type = useNavigationType()
+  const shown = useRef<string | null>(null)
   // biome-ignore lint/correctness/useExhaustiveDependencies(reset): not read, only a reason to run again
   // biome-ignore lint/correctness/useExhaustiveDependencies(pathname): a new query on the same page keeps its place
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
-    el.scrollTop = type === 'POP' ? (positions.get(key) ?? 0) : 0
+    // A page loaded directly counts as POP too, so only a new history entry may return to a place.
+    const arrived = shown.current !== key
+    shown.current = key
+    el.scrollTop = arrived && type === 'POP' ? (positions.get(key) ?? 0) : 0
     const remember = () => positions.set(key, el.scrollTop)
     el.addEventListener('scroll', remember, { passive: true })
     return () => el.removeEventListener('scroll', remember)

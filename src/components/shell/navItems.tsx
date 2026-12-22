@@ -39,6 +39,20 @@ export const REPO_URL = 'https://github.com/Blaxzter/LogoLab'
  */
 export const LAB_VIEWS: { to: string; label: string; blurb: string; icon: React.ReactNode }[] = [
   {
+    to: '/labs/how',
+    label: 'How it works',
+    blurb:
+      'The tracer one rule at a time: regions, shared edges, sub-pixel placement, corners, arcs and junctions, each shown switched off and on.',
+    icon: <BookOpen size={15} />,
+  },
+  {
+    to: '/labs/bench',
+    label: 'Benchmark',
+    blurb:
+      'Why pixel scores can’t judge an SVG, then the full comparison against VTracer, Potrace and StarVector: results, head to head, every case as nodes and kinks.',
+    icon: <Trophy size={15} />,
+  },
+  {
     to: '/labs/pipeline',
     label: 'Pipeline debug',
     blurb: 'Every intermediate stage: smoothing, discontinuity, regions, paints.',
@@ -60,22 +74,8 @@ export const LAB_VIEWS: { to: string; label: string; blurb: string; icon: React.
   {
     to: '/labs/gallery',
     label: 'Gallery',
-    blurb: 'How the tracer renders art it can’t be scored on: the brand-logo set, and anything you drop in.',
+    blurb: 'How the tracer renders art it can’t be scored on, such as an image of your own.',
     icon: <Images size={15} />,
-  },
-  {
-    to: '/labs/how',
-    label: 'How it works',
-    blurb:
-      'The tracer one rule at a time: regions, shared edges, sub-pixel placement, corners, arcs and junctions, each shown switched off and on.',
-    icon: <BookOpen size={15} />,
-  },
-  {
-    to: '/labs/bench',
-    label: 'Benchmark',
-    blurb:
-      'Why pixel scores can’t judge an SVG, then the full comparison against VTracer, Potrace and StarVector: results, head to head, every case as nodes and kinks.',
-    icon: <Trophy size={15} />,
   },
   {
     to: '/labs/profiler',

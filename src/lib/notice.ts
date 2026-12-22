@@ -7,6 +7,8 @@ export interface Notice {
   /** Raising the same id again replaces the notice and restarts its time. */
   id: string
   message: string
+  /** 'error': it did not work, so no check mark. */
+  tone?: 'error'
   action?: { label: string; run: () => void }
   /** ms on screen. The stack holds it while the pointer or the focus is on it. */
   ms: number

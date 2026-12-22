@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Loader2, Shapes, X } from '../ui/icons'
-import { useStore } from '../../state/store'
+import { useDialogFocus } from '../../hooks/useDialogFocus'
+import { adoptLogo } from '../../hooks/useLogoUpload'
 import { loadLogoFile, prefersDarkChecker } from '../../lib/image'
 import { Tooltip } from '../ui/Tooltip'
 import type { VectorizeOptions } from '../../types'
@@ -31,7 +32,7 @@ const EXAMPLES: Example[] = [
   {
     file: 'doodle.png',
     name: 'Doodle',
-    blurb: 'Coloured line art, traced as strokes with every line in its own ink.',
+    blurb: 'Colored line art, traced as strokes with every line in its own ink.',
     trace: { centerline: true },
   },
   { file: 'summit.svg', name: 'Summit', blurb: 'One-color mark. Try Recolor & Invert.' },
@@ -123,9 +124,10 @@ export function ExampleCard({
   return (
     <button
       type="button"
-      onClick={onClick}
-      disabled={disabled}
-      className="scene-card group flex items-center gap-3 p-3 text-left disabled:opacity-60"
+      // Not `disabled`, which would drop the focus while the picked one loads.
+      aria-disabled={disabled}
+      onClick={() => !disabled && onClick()}
+      className="scene-card group flex items-center gap-3 p-3 text-left aria-disabled:cursor-default aria-disabled:opacity-60"
     >
       <ExampleThumb url={url} busy={busy} fit={fit} />
       <div className="min-w-0">
@@ -153,8 +155,6 @@ export function ExampleGrid({
   /** Grid column classes; defaults to a two-column layout. */
   className?: string
 }) {
-  const setLogo = useStore((s) => s.setLogo)
-  const clearLogo = useStore((s) => s.clearLogo)
   const [loadingFile, setLoadingFile] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -170,19 +170,23 @@ export function ExampleGrid({
         const file = new File([blob], ex.file, { type: blob.type || 'image/svg+xml' })
         // Decode before clearing, so a failure leaves the current logo alone.
         const patch = await loadLogoFile(file)
-        clearLogo()
-        setLogo({ ...patch, traceHints: ex.trace })
+        adoptLogo({ ...patch, traceHints: ex.trace })
         onPicked?.()
       } catch {
         setError('Could not load that example. Check your connection and try again.')
         setLoadingFile(null)
       }
     },
-    [loadingFile, clearLogo, setLogo, onPicked],
+    [loadingFile, onPicked],
   )
 
   return (
     <div className="flex flex-col gap-3">
+      {error && (
+        <p role="alert" className="text-sm text-bad">
+          {error}
+        </p>
+      )}
       <div className={`grid gap-3 ${className ?? 'sm:grid-cols-2'}`}>
         {EXAMPLES.map((ex) => (
           <ExampleCard
@@ -197,12 +201,14 @@ export function ExampleGrid({
           />
         ))}
       </div>
-      {error && <p className="text-xs text-bad">{error}</p>}
     </div>
   )
 }
 
 function ExamplesDialog({ onClose }: { onClose: () => void }) {
+  const panelRef = useRef<HTMLDivElement>(null)
+  useDialogFocus(panelRef)
+
   // Capture phase + stopPropagation so Escape closes only this dialog, not an
   // open <Sheet> underneath it.
   useEffect(() => {
@@ -217,20 +223,23 @@ function ExamplesDialog({ onClose }: { onClose: () => void }) {
   }, [onClose])
 
   return createPortal(
-    <div
-      className="fixed inset-0 z-[60] flex items-center justify-center p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Example logos"
-    >
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
       <button
         type="button"
-        aria-label="Close"
+        tabIndex={-1}
+        aria-hidden
         onClick={onClose}
         className="absolute inset-0 bg-ink/40 backdrop-blur-sm dark:bg-black/55"
       />
 
-      <div className="panel animate-in-fade relative z-10 flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden">
+      <div
+        ref={panelRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Example logos"
+        className="panel animate-in-fade relative z-10 flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden outline-none"
+      >
         <div className="flex items-start justify-between border-b border-line p-5">
           <div>
             <h2 className="text-base font-semibold text-ink">Example logos</h2>
@@ -251,7 +260,7 @@ function ExamplesDialog({ onClose }: { onClose: () => void }) {
         </div>
 
         <div className="overflow-y-auto p-5">
-          <ExampleGrid onPicked={onClose} />
+          <ExampleGrid className="sm:grid-cols-2 lg:grid-cols-3" onPicked={onClose} />
         </div>
       </div>
     </div>,

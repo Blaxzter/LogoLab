@@ -32,6 +32,45 @@ export const SCREENS = [
     },
   },
   {
+    id: 'shell-start-fresh',
+    title: 'Start fresh asks once more',
+    path: '/preview',
+    note: 'The first press turns the button into the question; it goes back by itself.',
+    setup: async (page) => {
+      await example(page, 'Bloom')
+      await header(page, /^Saved/).click()
+      const card = page.getByRole('dialog', { name: 'Saved session' })
+      await card.getByRole('button', { name: 'Start fresh' }).click()
+      await card.getByRole('button', { name: /discard/i }).waitFor()
+    },
+  },
+  {
+    id: 'shell-cleared',
+    title: 'Logo cleared, with Undo',
+    path: '/preview',
+    note: 'After the Clear button in the header, the menu or the logo tile.',
+    setup: async (page) => {
+      await example(page, 'Bloom')
+      await header(page, 'Clear logo').click()
+      await page.getByRole('button', { name: 'Undo' }).waitFor()
+      await page.mouse.move(700, 600)
+    },
+  },
+  {
+    id: 'shell-not-an-image',
+    title: 'Replace with a file that is not an image',
+    path: '/preview',
+    note: 'The loaded logo stays and the tile says why.',
+    setup: async (page) => {
+      await example(page, 'Bloom')
+      await page
+        .locator('input[type="file"][accept*=".svg"]')
+        .first()
+        .setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('notes') })
+      await page.getByRole('alert').first().waitFor()
+    },
+  },
+  {
     id: 'shell-restored',
     title: 'Back after a reload',
     path: '/preview',
@@ -146,6 +185,17 @@ export const SCREENS = [
 ]
 
 export const FLOWS = [
+  {
+    id: 'shell-undo-clear',
+    title: 'Get a cleared logo back',
+    persona: 'Nora',
+    goal: 'Not lose the work to one wrong click.',
+    steps: [
+      { screen: 'shell-cleared', do: 'Presses Undo in the notice' },
+      { screen: 'shell-saved', do: 'Checks that the work is saved, and tries Start fresh' },
+      { screen: 'shell-start-fresh', do: 'Reads the question and leaves it' },
+    ],
+  },
   {
     id: 'shell-report-a-trace',
     title: 'Tell the makers something went wrong',

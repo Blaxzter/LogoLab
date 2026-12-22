@@ -14,9 +14,6 @@ export type ResolvedTheme = 'light' | 'dark'
 
 export const THEME_STORAGE_KEY = 'logolab-theme'
 
-/** Light → dark → system → light. */
-export const THEME_ORDER: ThemeMode[] = ['light', 'dark', 'system']
-
 const darkQuery = () => window.matchMedia('(prefers-color-scheme: dark)')
 
 function readStoredMode(): ThemeMode {
@@ -54,8 +51,6 @@ interface ThemeState {
   /** The theme actually on screen (mode with `system` resolved). */
   resolved: ResolvedTheme
   setMode: (mode: ThemeMode) => void
-  /** Step to the next mode in {@link THEME_ORDER}. */
-  cycle: () => void
 }
 
 export const useTheme = create<ThemeState>((set, get) => {
@@ -88,10 +83,6 @@ export const useTheme = create<ThemeState>((set, get) => {
       const r = resolveTheme(next)
       applyResolved(r)
       set({ mode: next, resolved: r })
-    },
-    cycle: () => {
-      const order = THEME_ORDER
-      get().setMode(order[(order.indexOf(get().mode) + 1) % order.length])
     },
   }
 })

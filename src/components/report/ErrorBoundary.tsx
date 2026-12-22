@@ -13,12 +13,12 @@
 //   Report an issue — a prefilled GitHub issue with options, image shape, build
 //     and stack (see lib/report/issueReport).
 
-import { Component, Fragment, useState, type ErrorInfo, type ReactNode } from 'react'
+import { Component, Fragment, type ErrorInfo, type ReactNode } from 'react'
 import { AlertTriangle, RefreshCw, RotateCcw, Trash2 } from '../ui/icons'
 import { logError } from '../../lib/report/errorLog'
 import { collectReportContext } from '../../lib/report/reportContext'
 import { errorLabel, errorStack, isChunkLoadError } from '../../lib/report/issueReport'
-import { startFreshSession } from '../../lib/persist/session'
+import { useStartFresh } from '../shell/useStartFresh'
 import { CopyReportButton, ReportIssueLink, type ReportSubject } from './ReportIssue'
 
 interface Props {
@@ -151,7 +151,7 @@ function CrashScreen({
   again: boolean
   onReset: () => void
 }) {
-  const [clearing, setClearing] = useState(false)
+  const startOver = useStartFresh('Start over')
 
   // React.lazy caches a failed chunk load, so remounting can never fix it; offer
   // a reload instead.
@@ -159,11 +159,6 @@ function CrashScreen({
 
   // Context comes from getDerivedStateFromError, not collected on demand.
   const subject: ReportSubject = { what, kind: 'crash', error, componentStack, context }
-
-  const startOver = () => {
-    setClearing(true)
-    void startFreshSession()
-  }
 
   const details = [errorLabel(error), errorStack(error), componentStack ? `\nComponent stack:${componentStack}` : '']
     .filter(Boolean)
@@ -228,13 +223,13 @@ function CrashScreen({
           )}
 
           <button
-            type="button"
-            onClick={startOver}
-            disabled={clearing}
-            className={`btn h-9 gap-2 text-sm disabled:opacity-60 ${again ? 'btn-primary' : 'btn-secondary'}`}
+            {...startOver.buttonProps}
+            className={`btn h-9 gap-2 text-sm ${
+              startOver.armed ? 'btn-secondary border-bad text-bad' : again ? 'btn-primary' : 'btn-secondary'
+            }`}
           >
             <Trash2 size={15} />
-            {clearing ? 'Clearing…' : 'Start over'}
+            {startOver.label}
           </button>
 
           <ReportIssueLink subject={subject} />
@@ -242,7 +237,7 @@ function CrashScreen({
           <CopyReportButton subject={subject} />
         </div>
 
-        <p className="mt-3 text-[0.68rem] leading-snug text-faint">
+        <p className="mt-3 text-xs leading-snug text-muted">
           The report opens a prefilled GitHub issue with the options, the image size, the build, this session's errors
           and the stack. Nothing else is included, and nothing is sent until you post it. Start over discards everything
           stored in this browser.

@@ -153,7 +153,7 @@ function Header({ onOpenMenu, onReport }: { onOpenMenu: () => void; onReport: ()
           Every tooltip here is `side="bottom"`: there is no room above a
           control at the top of the viewport. */}
       <div className="col-start-3 flex items-center justify-end gap-3">
-        <div className="hidden items-center gap-3 xl:flex">
+        <div className="hidden items-center gap-1.5 xl:flex 2xl:gap-3">
           {logo.src && (
             <Tooltip label="Clear the loaded logo" side="bottom">
               <button
@@ -171,7 +171,7 @@ function Header({ onOpenMenu, onReport }: { onOpenMenu: () => void; onReport: ()
           )}
           {/* When the session was last saved. */}
           <SavedChip />
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5 2xl:gap-1">
             {/* Only rendered while the browser is offering an install. */}
             <InstallAppButton />
             {/* The MCP server setup; its only desktop entry point. */}

@@ -135,10 +135,13 @@ function SidebarBody() {
                   <ColorField value={app.tintColor} onChange={(v) => setAppearance({ tintColor: v })} />
                 </Field>
               )}
-              <Toggle checked={app.invert} onChange={(v) => setAppearance({ invert: v })} label="Invert colors" />
+              {/* The tint replaces every color, so inverting them first would show nothing. */}
+              {!app.tintEnabled && (
+                <Toggle checked={app.invert} onChange={(v) => setAppearance({ invert: v })} label="Invert colors" />
+              )}
             </Collapsible>
 
-            {/* Theme and page background only drive the Preview scenes; the brand
+            {/* Theme and splash background only drive the Preview scenes; the brand
                 name also names the PWA manifest. */}
             <Collapsible title={isPreview ? 'Environment' : 'Branding'} summary={envSummary}>
               {isPreview && (
@@ -168,7 +171,7 @@ function SidebarBody() {
                 </Field>
               )}
               {isPreview && (
-                <Field label="Page background">
+                <Field label="Splash screen background">
                   <ColorField value={env.pageBg} onChange={(v) => setEnv({ pageBg: v })} />
                 </Field>
               )}
@@ -182,7 +185,7 @@ function SidebarBody() {
                   value={env.brandName}
                   onChange={(v) => setEnv({ brandName: v })}
                   placeholder="Acme"
-                  maxLength={24}
+                  maxLength={45}
                 />
               </Field>
             </Collapsible>

@@ -1,6 +1,6 @@
 import { Monitor, Moon, Sun } from '../ui/icons'
 import type { LucideIcon } from '../ui/icons'
-import { useTheme, type ThemeMode } from '../../theme'
+import { resolveTheme, useTheme, type ThemeMode } from '../../theme'
 import { Tooltip } from '../ui/Tooltip'
 
 const ICON: Record<ThemeMode, LucideIcon> = {
@@ -9,10 +9,15 @@ const ICON: Record<ThemeMode, LucideIcon> = {
   system: Monitor,
 }
 
-const NEXT: Record<ThemeMode, ThemeMode> = {
-  light: 'dark',
-  dark: 'system',
-  system: 'light',
+/**
+ * From System to the theme that is NOT showing, so the first click is one you can
+ * see, then to the other one, then back to System.
+ */
+const nextMode = (mode: ThemeMode): ThemeMode => {
+  const system = resolveTheme('system')
+  if (mode === system) return 'system'
+  if (mode === 'system') return system === 'dark' ? 'light' : 'dark'
+  return system
 }
 
 const MODE_LABEL: Record<ThemeMode, string> = {
@@ -22,19 +27,21 @@ const MODE_LABEL: Record<ThemeMode, string> = {
 }
 
 /**
- * Header icon button — cycles light → dark → system, matching the 8×8
- * icon-button styling of the GitHub link / SupportPopover beside it.
+ * Header icon button that steps through the three modes ({@link nextMode}), matching
+ * the 8×8 icon-button styling of the GitHub link / SupportPopover beside it.
  */
 export function ThemeToggleButton() {
   const mode = useTheme((s) => s.mode)
-  const cycle = useTheme((s) => s.cycle)
+  const setMode = useTheme((s) => s.setMode)
+  // Read so the label follows the system's theme while the mode is System.
+  useTheme((s) => s.resolved)
   const Icon = ICON[mode]
-  const label = `Theme: ${MODE_LABEL[mode]}. Switch to ${MODE_LABEL[NEXT[mode]]}.`
+  const label = `Theme: ${MODE_LABEL[mode]}. Switch to ${MODE_LABEL[nextMode(mode)]}.`
   return (
     <Tooltip label={label} side="bottom">
       <button
         type="button"
-        onClick={cycle}
+        onClick={() => setMode(nextMode(mode))}
         aria-label={label}
         className="flex h-8 w-8 items-center justify-center rounded-lg text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink"
       >
@@ -59,7 +66,7 @@ export function ThemeToggleSegmented() {
   const mode = useTheme((s) => s.mode)
   const setMode = useTheme((s) => s.setMode)
   return (
-    <div className="flex h-12 items-center justify-between rounded-lg px-3">
+    <div className="flex h-12 shrink-0 items-center justify-between rounded-lg px-3">
       <span className="text-sm font-medium text-ink-2">Theme</span>
       <div role="radiogroup" aria-label="Theme" className="flex items-center rounded-lg bg-surface-3 p-0.5">
         {SEGMENTS.map(({ mode: m, Icon }) => {

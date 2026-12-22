@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Bot, Check, Copy, ExternalLink, Terminal, X } from '../ui/icons'
 import { Tooltip } from '../ui/Tooltip'
+import { useDialogFocus } from '../../hooks/useDialogFocus'
 
 /**
  * "Use LogoLab from your AI agent": install instructions for the MCP server,
@@ -29,7 +30,7 @@ const TOOLS: { name: string; blurb: string }[] = [
   { name: 'trace_icon', blurb: 'only the vectorization: a clean, editable SVG.' },
   {
     name: 'export_icons',
-    blurb: 'an existing SVG/PNG → PWA, favicon, Tauri, Electron, Android, iOS or extension icons.',
+    blurb: 'an SVG or PNG → PWA, favicon, Tauri, Electron, Android, iOS or extension icons.',
   },
   { name: 'split_icon_sheet', blurb: 'a grid of icons on one canvas → one traced SVG per icon.' },
   { name: 'inspect_icon', blurb: 'shows what the tracer would decide, before it runs.' },
@@ -80,7 +81,7 @@ function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) 
 function Command({ children }: { children: string }) {
   return (
     <div className="flex items-start gap-2">
-      <code className="min-w-0 flex-1 overflow-x-auto rounded-md bg-surface-3 px-2.5 py-2 font-mono text-[0.7rem] leading-relaxed break-all text-ink-2">
+      <code className="min-w-0 flex-1 overflow-x-auto rounded-md bg-surface-3 px-2.5 py-2 font-mono text-[0.7rem] leading-relaxed wrap-anywhere whitespace-pre-wrap text-ink-2">
         {children}
       </code>
       <CopyButton text={children} />
@@ -90,6 +91,8 @@ function Command({ children }: { children: string }) {
 
 export function AgentSetupDialog({ onClose }: { onClose: () => void }) {
   const [client, setClient] = useState<Client>('claude')
+  const panelRef = useRef<HTMLDivElement>(null)
+  useDialogFocus(panelRef)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
@@ -109,20 +112,25 @@ export function AgentSetupDialog({ onClose }: { onClose: () => void }) {
     : ''
 
   return createPortal(
-    <div
-      className="fixed inset-0 z-[60] flex items-center justify-center p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Use LogoLab from your AI agent"
-    >
+    // Pinned to the top, not centered: each client's instructions have their own
+    // length, and the row of clients would move under the pointer.
+    <div className="fixed inset-0 z-[60] flex items-start justify-center p-4 pt-[7vh]">
       <button
         type="button"
-        aria-label="Close"
+        tabIndex={-1}
+        aria-hidden
         onClick={onClose}
         className="absolute inset-0 bg-ink/40 backdrop-blur-sm dark:bg-black/55"
       />
 
-      <div className="panel animate-in-fade relative z-10 flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden">
+      <div
+        ref={panelRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Use LogoLab from your AI agent"
+        className="panel animate-in-fade relative z-10 flex max-h-[86vh] w-full max-w-2xl flex-col overflow-hidden outline-none"
+      >
         <div className="flex items-start justify-between border-b border-line p-5">
           <div>
             <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
@@ -153,10 +161,9 @@ export function AgentSetupDialog({ onClose }: { onClose: () => void }) {
             <span className="field-label">What your agent gets</span>
             <ul className="mt-2 space-y-1.5">
               {TOOLS.map((t) => (
-                <li key={t.name} className="flex gap-2 text-xs text-muted">
-                  <code className="shrink-0 font-mono text-[0.7rem] text-ink-2">{t.name}</code>
-                  <span className="text-line">·</span>
-                  <span className="min-w-0">{t.blurb}</span>
+                <li key={t.name} className="grid gap-x-3 text-xs text-muted sm:grid-cols-[8rem_1fr]">
+                  <code className="font-mono text-[0.7rem] leading-4 text-ink-2">{t.name}</code>
+                  <span>{t.blurb}</span>
                 </li>
               ))}
             </ul>
@@ -169,6 +176,7 @@ export function AgentSetupDialog({ onClose }: { onClose: () => void }) {
                 <button
                   key={c.id}
                   type="button"
+                  aria-pressed={client === c.id}
                   onClick={() => setClient(c.id)}
                   className={`btn btn-secondary h-8 px-3 text-xs ${client === c.id ? 'is-active' : ''}`}
                 >
@@ -259,13 +267,11 @@ export function AgentSetupDialog({ onClose }: { onClose: () => void }) {
             </div>
           </div>
 
-          <div className="flex flex-col gap-2 text-[0.7rem] text-muted">
+          <div className="flex flex-col gap-2 text-xs text-muted">
             <p>
               Then ask your agent: <em>“turn icon.png into this site's favicon and PWA icons”</em>.
             </p>
-            <p>
-              Needs Node 22+. It runs on your machine and reads and writes your files directly. Nothing is uploaded.
-            </p>
+            <p>Needs Node 22+. It reads and writes your files directly.</p>
           </div>
 
           {checkoutCmd && (
@@ -328,7 +334,13 @@ export function AgentSetupButton({
   return (
     <>
       <button type="button" onClick={openIt} className={`btn btn-${variant} ${className}`}>
-        <Terminal size={15} />
+        {variant === 'ghost' ? (
+          <span className="grid h-5 w-5 place-items-center">
+            <Terminal size={16} />
+          </span>
+        ) : (
+          <Terminal size={15} />
+        )}
         {AGENT_LABEL}
       </button>
       {open && <AgentSetupDialog onClose={() => setOpen(false)} />}

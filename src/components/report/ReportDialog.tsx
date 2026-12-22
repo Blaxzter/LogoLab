@@ -5,10 +5,12 @@
 // (`.github/ISSUE_TEMPLATE/`). Crash screens and failed traces skip this and
 // link to the bug form directly, since they already know it's a bug.
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Bug, ChevronLeft, ExternalLink, Lightbulb, X } from '../ui/icons'
+import { useDialogFocus } from '../../hooks/useDialogFocus'
 import { diagnosticsText, type ReportKind } from '../../lib/report/issueReport'
+import { Tooltip } from '../ui/Tooltip'
 import { buildReport, CopyReportButton, ReportIssueLink, type ReportSubject } from './ReportIssue'
 
 type Choice = Extract<ReportKind, 'problem' | 'idea'>
@@ -39,7 +41,7 @@ const PATHS: Record<
   idea: {
     icon: Lightbulb,
     title: 'Something is missing',
-    blurb: 'A feature, a preset, an export format: anything LogoLab doesn’t do yet.',
+    blurb: 'A feature, a preset or an export format that LogoLab doesn’t have.',
     asks: [
       'What you were trying to get done, as well as the feature you pictured.',
       'How you imagine it working, if you have a picture of it.',
@@ -50,6 +52,14 @@ const PATHS: Record<
 
 export function ReportDialog({ onClose }: { onClose: () => void }) {
   const [choice, setChoice] = useState<Choice | null>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  useDialogFocus(panelRef)
+
+  /** Both steps drop the button that was pressed, so the focus goes back to the panel. */
+  const step = (next: Choice | null) => {
+    setChoice(next)
+    panelRef.current?.focus()
+  }
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
@@ -58,20 +68,23 @@ export function ReportDialog({ onClose }: { onClose: () => void }) {
   }, [onClose])
 
   return createPortal(
-    <div
-      className="fixed inset-0 z-[60] flex items-center justify-center p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Report a problem"
-    >
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
       <button
         type="button"
-        aria-label="Close"
+        tabIndex={-1}
+        aria-hidden
         onClick={onClose}
         className="absolute inset-0 bg-ink/40 backdrop-blur-sm dark:bg-black/55"
       />
 
-      <div className="panel animate-in-fade relative z-10 flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden">
+      <div
+        ref={panelRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Report a problem"
+        className="panel animate-in-fade relative z-10 flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden outline-none"
+      >
         <div className="flex items-start justify-between gap-3 border-b border-line p-5">
           <div className="min-w-0">
             <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
@@ -79,23 +92,25 @@ export function ReportDialog({ onClose }: { onClose: () => void }) {
             </h2>
             <p className="mt-1 text-xs leading-relaxed text-muted">
               {choice
-                ? 'The next step opens GitHub with a form. Nothing is sent until you post it there.'
+                ? 'The next step opens a form on GitHub. Nothing is sent until you post it.'
                 : 'Both become a GitHub issue, each with its own form.'}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="btn btn-ghost -mr-1.5 -mt-1.5 h-8 w-8 shrink-0 px-0"
-          >
-            <X size={16} />
-          </button>
+          <Tooltip label="Close">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="btn btn-ghost -mr-1.5 -mt-1.5 h-8 w-8 shrink-0 px-0"
+            >
+              <X size={16} />
+            </button>
+          </Tooltip>
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto p-5">
           {choice ? (
-            <Guidance choice={choice} onBack={() => setChoice(null)} onClose={onClose} />
+            <Guidance choice={choice} onBack={() => step(null)} onClose={onClose} />
           ) : (
             <div className="flex flex-col gap-2.5">
               {(Object.keys(PATHS) as Choice[]).map((key) => {
@@ -105,7 +120,7 @@ export function ReportDialog({ onClose }: { onClose: () => void }) {
                   <button
                     key={key}
                     type="button"
-                    onClick={() => setChoice(key)}
+                    onClick={() => step(key)}
                     className="flex items-start gap-3 rounded-xl border border-line bg-surface-2 p-4 text-left transition-colors hover:border-accent hover:bg-accent-soft/40"
                   >
                     <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-surface-3 text-accent">
@@ -129,6 +144,7 @@ export function ReportDialog({ onClose }: { onClose: () => void }) {
 
 function Guidance({ choice, onBack, onClose }: { choice: Choice; onBack: () => void; onClose: () => void }) {
   const path = PATHS[choice]
+  const Icon = path.icon
   const subject: ReportSubject = { what: 'LogoLab', kind: choice }
   // Shown in the disclosure below so the user sees exactly what the link carries.
   const attached = diagnosticsText(buildReport(subject))
@@ -179,6 +195,7 @@ function Guidance({ choice, onBack, onClose }: { choice: Choice; onBack: () => v
           subject={subject}
           className="btn btn-primary h-9 gap-2 text-sm"
           onClick={onClose}
+          icon={<Icon size={15} className="shrink-0" />}
           showExternal={false}
         >
           {path.cta}

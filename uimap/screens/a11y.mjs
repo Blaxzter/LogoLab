@@ -54,6 +54,7 @@ export const SCREENS = [
     title: 'View list, opened with the arrow keys',
     note: 'The compact view picker in the Vectorize toolbar.',
     path: '/preview',
+    viewport: 'laptop',
     setup: async (page) => {
       await traced(page)
       const picker = page.getByRole('main').getByRole('combobox').filter({ visible: true }).first()
