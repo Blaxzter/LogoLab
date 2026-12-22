@@ -756,8 +756,9 @@ to undo:
 ## The session is persisted, so studio state has TWO homes now
 
 Every studio's state used to be session-only. It isn't: a reload restores the upload, the
-appearance, the trace options and markers, the traced document (hand edits included), an
-un-applied cleanup cutout, the whole icon sheet with its traces, and the editor's drawing.
+appearance, the trace options and markers, the traced document (hand edits included), the
+open cleanup cutout (its original, the cutout without the fill, the pins; not the undo steps),
+the whole icon sheet with its traces, and the editor's drawing.
 `src/lib/persist/` owns it, and the split is by WHEN a value is needed, not by size:
 
 * **localStorage** for anything that must be right in the FIRST painted frame — the stores and
@@ -804,8 +805,10 @@ themselves, debounced; switching tabs carries whatever is on it. Three things th
   unchanged Clean-SVG pass; the Editor keeps its `doc !== opened` guard (below).
 * **A tab that remounts must come back to its own state**, or the next write overwrites edits:
   Vectorize keeps its doc in a module slot (`studioSession.ts` `live`), the Editor follows the
-  plate by `seenKey` (another tab moved `assetKey` → reopen from the logo), Cleanup's reload
-  guard (`appliedSrcRef`) and `loads` tell its own writes from a new source.
+  plate by `seenKey` (another tab moved `assetKey` → reopen from the logo), Cleanup keeps its
+  pixels, pins and undo steps in a slot too (`cleanupSession.ts`, `takeWork`) and tells its own
+  writes from a new source by `src` (`syncedSrcRef`). Whether the Background fill is on belongs
+  to that slot, not to the settings: stored as a setting, it painted the next logo white on open.
 
 The icon sheet's per-tile studio is the exception: it passes `onApply`, keeps its "Done"
 button, and never touches the logo.
@@ -864,6 +867,36 @@ is in the editor's chunk, and `harfbuzzjs` is excluded from Vite's dep pre-bundl
 it finds its WASM via `import.meta.url`. The SVG export can write text as live `<text>`
 (the toolbar's "SVG text" toggle) through `serializeDoc`'s `group` hook. `model.ts` ships in
 the npm package and must not import the text engine.
+
+## Taking work away offers it back; one notice, one announcer, one dialog hook
+
+Clear, replacing a logo or a sheet, and a re-split go through with an **Undo** in the toast
+stack (`src/lib/notice.ts`) instead of a confirm. Four things that are easy to undo:
+
+* **Never drop the logo without that offer.** `src/state/removeLogo.ts` wraps `clearLogo` and
+  `setLogo` with it. A lazy tab with state of its own registers it with `keepAcrossClear`
+  (Vectorize, Cleanup and the Editor do), or Undo brings back a logo without its work.
+* **Decode a new file BEFORE the old logo goes** (`loadLogoFile` rejects): a damaged file must
+  not cost the loaded one.
+* **`announce()` speaks outcomes, once** (`src/lib/announce.ts`), through the one permanent live
+  region. A region added together with its text is not read out; progress ticks are noise.
+* **Dialogs and popovers use `useDialogFocus`**, and window-level shortcuts return early on
+  `overlayOpen()`: otherwise ⌫ in an open menu deletes the shape behind it.
+
+What a user reads is US English (`test/visible-spelling.test.ts`); comments may spell as they like.
+
+## The UI map: every screen, recorded from the running app
+
+`tools/uimap/` (generic, own README) records each state listed in `uimap/screens/*.mjs` from a
+build and lays them out as one zoomable page, with user flows and the findings of
+`uimap/review.json` pinned on. A recipe acts on visible roles and names, so when one breaks,
+the control it used was renamed or lost. Changed a screen? Record before and after and look:
+
+```
+node tools/uimap/capture.mjs --dir dist --label after
+node tools/uimap/build.mjs --label after --compare before
+node tools/uimap/serve.mjs .uimap/site 5710
+```
 
 ## A crash costs you ONE panel, and the report is the point
 
