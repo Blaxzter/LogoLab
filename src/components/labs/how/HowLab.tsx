@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { usePanZoom } from '../../../hooks/usePanZoom'
-import { ExternalLink } from '../../ui/icons'
+import { ArrowLeft, ExternalLink } from '../../ui/icons'
 import { ZoomControls } from '../../ui/ZoomControls'
 import { MAX_ZOOM } from '../CaseRow'
 import { LabZoomContext } from '../LabPage'
@@ -38,7 +38,7 @@ const METRIC: Record<
   string,
   { label: string; digits: number; mean: number; unit?: string; better: 'lower' | 'higher' }
 > = {
-  meanDeltaE: { label: 'Colour error (ΔE)', digits: 2, mean: 3, better: 'lower' },
+  meanDeltaE: { label: 'Color error (ΔE)', digits: 2, mean: 3, better: 'lower' },
   chamfer: { label: 'Edge error', digits: 2, mean: 3, unit: 'px', better: 'lower' },
   docNodes: { label: 'Nodes', digits: 0, mean: 1, better: 'lower' },
   tangentBreaks: { label: 'Kinks on smooth curves', digits: 0, mean: 1, better: 'lower' },
@@ -87,7 +87,7 @@ const placesFor = (c: ShowPaired, d: number): number => {
 }
 
 const A = ({ href, children }: { href: string; children: ReactNode }) => (
-  <a className="text-accent underline-offset-2 hover:underline" href={href} target="_blank" rel="noreferrer">
+  <a className="text-accent underline underline-offset-2" href={href} target="_blank" rel="noreferrer">
     {children}
   </a>
 )
@@ -96,7 +96,10 @@ export default function HowLab() {
   const p = HOW.pipeline
   return (
     <article className="mx-auto max-w-5xl px-4 pb-16 pt-6 sm:px-6">
-      <p className="text-xs font-semibold uppercase tracking-wide text-accent">Labs</p>
+      <Link to="/labs" className="btn btn-ghost -ml-2 h-8 gap-1.5 px-2 text-xs" aria-label="All labs">
+        <ArrowLeft size={14} />
+        Labs
+      </Link>
       <h1 className="mt-2 max-w-[24ch] text-3xl font-bold tracking-tight text-ink sm:text-4xl">
         How the vectorizer works
       </h1>
@@ -117,11 +120,11 @@ export default function HowLab() {
         </p>
         <ul>
           <li>
-            Most icons are a handful of solid colours. For those the tracer finds the palette and gives each pixel to
-            one of its colours; an anti-aliased pixel along an edge is a mix of two colours and goes to one of the two.
+            Most icons are a handful of solid colors. For those the tracer finds the palette and gives each pixel to one
+            of its colors; an anti-aliased pixel along an edge is a mix of two colors and goes to one of the two.
           </li>
           <li>
-            A black mark on white, or any single colour on a plain ground, is cut into ink and paper. The cut is made on
+            A black mark on white, or any single color on a plain ground, is cut into ink and paper. The cut is made on
             coverage: a pixel half covered by ink is exactly on the edge, and art on a transparent background is first
             composited over the paper, so a thin line keeps its drawn width. A small image is enlarged before the cut,
             by up to 3× for its size and up to 4× when its thinnest strokes are under about 3 px wide.
@@ -130,7 +133,7 @@ export default function HowLab() {
             Art with shading or gradients goes through a smoothness segmentation in the spirit of{' '}
             <A href="https://doi.org/10.1002/cpa.3160420503">Mumford and Shah (1989)</A>: the image is approximated by
             regions that are smooth inside and separated by sharp edges. Each region then gets the simplest paint that
-            explains it: a flat colour, a linear gradient or a radial one.
+            explains it: a flat color, a linear gradient or a radial one.
           </li>
         </ul>
         <p>
@@ -144,12 +147,12 @@ export default function HowLab() {
           The region map becomes a planar graph. Where two regions touch, their boundary is one edge. Where three or
           more meet, the edges end at a shared vertex. Each edge is fitted once, and both regions on either side of it
           refer to that same edge, so two shapes cannot leave a gap or overlap between them, and moving an edge in the
-          editor moves both neighbours. In the figure above, the face has {p.regions} regions (one per colour, and a
+          editor moves both neighbors. In the figure above, the face has {p.regions} regions (one per color, and a
           region can be several pieces), {p.edges} edges and {p.vertices} vertices.
         </p>
         <p>
-          VTracer and AutoTrace trace each colour region as its own closed shape and stack the shapes, so a boundary
-          between two colours is traced twice, once for each side. Potrace traces a single colour. The closest published
+          VTracer and AutoTrace trace each color region as its own closed shape and stack the shapes, so a boundary
+          between two colors is traced twice, once for each side. Potrace traces a single color. The closest published
           structure to LogoLab’s graph is the{' '}
           <A href="https://doi.org/10.1145/2601097.2601169">vector graphics complex</A> of Dalstein, Ronfard and van de
           Panne (2014). A layered SVG, with shapes painted on top of each other, is derived from the graph at the end
@@ -165,7 +168,7 @@ export default function HowLab() {
             The region map puts every boundary on the pixel grid, but the true edge is usually somewhere inside a pixel.
             The source’s anti-aliased pixels record how much of each pixel the shape covered. Before any curve is
             fitted, each boundary point is moved along the boundary’s normal to where the coverage between the two
-            colours crosses one half. Near corners and at the border of the image that reading is unreliable, and there
+            colors crosses one half. Near corners and at the border of the image that reading is unreliable, and there
             the point stays on the grid.
           </p>
         }
@@ -190,7 +193,7 @@ export default function HowLab() {
         after={
           <p>
             On the emoji it changes {moved('cornerVeto', 'meanDeltaE')} of the {HOW.heldOutCases} traces, and there it
-            costs a little: with it on they carry slightly more kinks and colour error. It exists for art like this
+            costs a little: with it on they carry slightly more kinks and color error. It exists for art like this
             checkerboard: with it off, the small cells in the lower-right quarter are close enough to circles for the
             snap to take them for circles.
           </p>
@@ -245,7 +248,7 @@ export default function HowLab() {
         }
         after={
           <p>
-            On the held-out emoji this rule does not pay for itself. With it off, colour error is better by{' '}
+            On the benchmark emoji this rule does not pay for itself. With it off, color error is better by{' '}
             {better('junctionReseat', 'meanDeltaE')} ΔE and edge error by {better('junctionReseat', 'chamfer')} px per
             icon, both tiny, and nodes and kinks stay within noise. It helps on in-sample cases like these petals, so it
             stays on, and it is a candidate for a narrower trigger.
@@ -279,7 +282,7 @@ export default function HowLab() {
           </li>
           <li>
             Where one outline runs straight through a junction and the other stops there, the stopped shape is completed
-            underneath its neighbour, either along edges that already exist or along a new hidden edge that stays under
+            underneath its neighbor, either along edges that already exist or along a new hidden edge that stays under
             the shape in front.
           </li>
         </ul>
@@ -294,28 +297,29 @@ export default function HowLab() {
           A drawing made of lines is better as strokes than as outlines of strokes. With Strokes on, the ink cut goes to
           a second engine that finds the middle of every line, measures its width, and writes it as a stroked path. Ink
           that no stroke explains, such as a filled dot or a note head, is traced as a filled shape by the planar
-          tracer. In colour, all the inks are traced together as one drawing, so a red line crossing a blue one stays
-          two whole lines, and each stroke is coloured afterwards by the ink under it.
+          tracer. In color, all the inks are traced together as one drawing, so a red line crossing a blue one stays two
+          whole lines, and each stroke is colored afterwards by the ink under it.
         </p>
       </Section>
 
       <Section title="What each rule is worth">
         <p>
-          Every rule above was switched off on its own and the benchmark run again on the {HOW.heldOutCases} held-out
-          emoji. The table gives the mean change per icon with the rule off, and a 95% interval from a paired bootstrap.
-          The arrow on each column says which way is better, and a rule helps where switching it off moves a score
-          against the arrow. Bold marks a change whose interval excludes zero, and the small number after the interval
-          is how many of the {HOW.heldOutCases} emoji that score changes on.
+          Every rule above was switched off on its own and the benchmark run again on its {HOW.heldOutCases} emoji. The
+          table gives the mean change per icon with the rule off, and a 95% interval from a paired bootstrap. The arrow
+          on each column says which way is better, and a rule helps where switching it off moves a score against the
+          arrow. Bold marks a change whose interval excludes zero, and the small number after the interval is how many
+          of the {HOW.heldOutCases} emoji that score changes on.
         </p>
         <WorthTable />
         <p>
-          The held-out set is the emoji test split of{' '}
-          <Link className="text-accent underline-offset-2 hover:underline" to="/labs/bench">
+          The emoji are the 100 from SVG-Bench’s test split in{' '}
+          <Link className="text-accent underline underline-offset-2" to="/labs/bench">
             the benchmark
           </Link>
-          . Most rules were built against the in-sample test cases, so on these emoji a rule can move fewer cases than
-          it was written for, or none. Two were not: through junctions and line tangents were reviewed and accepted on
-          these same emoji, so their rows are not out-of-sample evidence.
+          . Tracer changes were not measured on them until 2026-10-20; since then they have been, so they are no longer
+          unseen. Most rules were built against the in-sample test cases, so on these emoji a rule can move fewer cases
+          than it was written for, or none. Two were not: through junctions and line tangents were reviewed and accepted
+          on these same emoji, so their rows are not out-of-sample evidence.
         </p>
       </Section>
 
@@ -327,14 +331,14 @@ export default function HowLab() {
         </p>
         <p>
           Before a tracer change, a snapshot of every test case is frozen. The{' '}
-          <Link className="text-accent underline-offset-2 hover:underline" to="/labs/ab">
+          <Link className="text-accent underline underline-offset-2" to="/labs/ab">
             A/B lab
           </Link>{' '}
           then shows which cases moved and where, which is how a fix for one shape is caught changing another.
         </p>
         <p>
           The{' '}
-          <Link className="text-accent underline-offset-2 hover:underline" to="/labs/bench">
+          <Link className="text-accent underline underline-offset-2" to="/labs/bench">
             benchmark
           </Link>{' '}
           runs LogoLab and other tracers on the same images, with the published image metrics next to the drawing
@@ -347,7 +351,7 @@ export default function HowLab() {
           <li>
             P. Selinger.{' '}
             <A href="https://potrace.sourceforge.net/potrace.pdf">Potrace: a polygon-based tracing algorithm</A>. 2003.
-            The standard one-colour tracer.
+            The standard one-color tracer.
           </li>
           <li>
             D. Mumford, J. Shah.{' '}
@@ -488,7 +492,7 @@ function Census({ r }: { r: HowRule }) {
   if (!c || c.meanDiff === undefined) return null
   return (
     <p>
-      Over the {HOW.heldOutCases} held-out emoji, switching it off changes the {m.label.toLowerCase()} on {c.moved} of
+      Over the {HOW.heldOutCases} benchmark emoji, switching it off changes the {m.label.toLowerCase()} on {c.moved} of
       them, by {sign(c.meanDiff, placesFor(c, m.mean))}
       {m.unit ?? ''} per icon on average [{c.lo?.toFixed(placesFor(c, m.mean))}, {c.hi?.toFixed(placesFor(c, m.mean))}].
     </p>
@@ -616,10 +620,10 @@ function PipelineFigure() {
             <img src={`${base}/pixels.png`} alt="The source pixels, an emoji at 512 px" />
           </Panel>
           <Panel label="2. Regions" note={`${p.regions} regions`} aspect={aspect} pixelated>
-            <img src={`${base}/regions.png`} alt="Each region in its own colour" />
+            <img src={`${base}/regions.png`} alt="Each region in its own color" />
           </Panel>
           <Panel label="3. Shared edges" note={`${p.edges} edges, ${p.vertices} vertices`} aspect={aspect}>
-            <img src={`${base}/edges.svg`} alt="Each boundary as one edge, in its own colour" />
+            <img src={`${base}/edges.svg`} alt="Each boundary as one edge, in its own color" />
           </Panel>
           <Panel label="4. SVG" note={`${p.paths} paths, ${p.nodes} nodes`} aspect={aspect}>
             <SvgArt url={`${base}/trace.svg`} />
@@ -628,7 +632,7 @@ function PipelineFigure() {
       </LabZoomContext.Provider>
       <figcaption className="mt-3 max-w-[72ch] text-[0.85rem] leading-relaxed text-muted">
         The stages of one trace: the pixels are grouped into regions, each region boundary becomes one shared edge
-        (coloured one per edge here, with a dot where edges meet, inside or at the image border), and the fitted edges
+        (colored one per edge here, with a dot where edges meet, inside or at the image border), and the fitted edges
         are written out as the SVG, its nodes drawn on top. This figure uses the tracer’s tiled defaults. Scroll over a
         panel to zoom; all four move together.
       </figcaption>

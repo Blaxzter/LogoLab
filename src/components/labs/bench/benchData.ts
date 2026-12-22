@@ -90,7 +90,7 @@ export const METRICS: Metric[] = [
     better: 'lower',
     group: 'pixel',
     digits: 2,
-    help: 'Mean CIE76 colour error of the render against the authored render. The studio’s status bar shows the same number.',
+    help: 'Mean CIE76 color error of the render against the authored render. The studio’s status bar shows the same number.',
   },
   {
     key: 'chamfer',
@@ -283,7 +283,7 @@ export const TOOL_INFO: Record<string, ToolInfo> = {
     label: 'LogoLab',
     family: 'logolab',
     blurb:
-      'The headline row, and what users get: the MCP traceIcon path. The ink probe picks Mono or Colour, the gradient probe decides on ramps, and small mono art is enlarged, with no per-case knowledge. Since v9 the MCP’s `search` is on by default: it traces each of those choices and keeps the probes’ pick unless another is clearly closer to the source, at about three to four times the time.',
+      'The headline row, and what users get: the MCP traceIcon path. The ink probe picks Mono or Color, the gradient probe decides on ramps, and small mono art is enlarged, with no per-case knowledge. Since v9 the MCP’s `search` is on by default: it traces each of those choices and keeps the probes’ pick unless another is clearly closer to the source, at about three to four times the time.',
   },
   'logolab-gate': {
     label: 'LogoLab (oracle)',
@@ -294,12 +294,12 @@ export const TOOL_INFO: Record<string, ToolInfo> = {
   'vtracer-default': {
     label: 'VTracer',
     family: 'external',
-    blurb: 'VTracer 0.6.4, CLI defaults (colour, stacked, spline).',
+    blurb: 'VTracer 0.6.4, CLI defaults (color, stacked, spline).',
   },
   'vtracer-poster': {
     label: 'VTracer poster',
     family: 'external',
-    blurb: 'VTracer 0.6.4 `--preset poster` (colour precision 8).',
+    blurb: 'VTracer 0.6.4 `--preset poster` (color precision 8).',
   },
   'vtracer-swept': {
     label: 'VTracer swept',
@@ -317,19 +317,19 @@ export const TOOL_INFO: Record<string, ToolInfo> = {
     label: 'AutoTrace',
     family: 'external',
     blurb:
-      'AutoTrace 0.40.0 with no flags, on a PPM of the same raster (this build reads no PNG). Every exact colour is traced, so each anti-aliased edge tone becomes its own sliver. StarVector’s paper reports it on SVG-Emoji.',
+      'AutoTrace 0.40.0 with no flags, on a PPM of the same raster (this build reads no PNG). Every exact color is traced, so each anti-aliased edge tone becomes its own sliver. StarVector’s paper reports it on SVG-Emoji.',
   },
   'autotrace-swept': {
     label: 'AutoTrace swept',
     family: 'external',
     blurb:
-      'The best of a 32-config sweep of AutoTrace (colour count, despeckle level, error threshold) picked on the in-sample corpora only (bench/compare/sweepAutotrace.ts), as VTracer swept is.',
+      'The best of a 32-config sweep of AutoTrace (color count, despeckle level, error threshold) picked on the in-sample corpora only (bench/compare/sweepAutotrace.ts), as VTracer swept is.',
   },
   'imagetracer-default': {
     label: 'ImageTracer',
     family: 'external',
     blurb:
-      'ImageTracer.js 1.2.6 with its default preset: 16 colours, then each colour layer traced to lines and quadratic curves. It strokes every path 1 px in its own colour to hide the seams between layers, so only its picture can be scored.',
+      'ImageTracer.js 1.2.6 with its default preset: 16 colors, then each color layer traced to lines and quadratic curves. It strokes every path 1 px in its own color to hide the seams between layers, so only its picture can be scored.',
   },
   'imagetracer-fills': {
     label: 'ImageTracer fills',
@@ -341,7 +341,7 @@ export const TOOL_INFO: Record<string, ToolInfo> = {
     label: 'ImageTracer swept',
     family: 'external',
     blurb:
-      'The best of a 24-config sweep of ImageTracer.js (colours, line and curve thresholds, path omission, always unstroked) picked on the in-sample corpora only (bench/compare/sweepImagetracer.ts), as VTracer swept is.',
+      'The best of a 24-config sweep of ImageTracer.js (colors, line and curve thresholds, path omission, always unstroked) picked on the in-sample corpora only (bench/compare/sweepImagetracer.ts), as VTracer swept is.',
   },
   'trazor-auto': {
     label: 'Trazor auto',
@@ -352,7 +352,7 @@ export const TOOL_INFO: Record<string, ToolInfo> = {
   'trazor-default': {
     label: 'Trazor default',
     family: 'external',
-    blurb: 'The Trazor engine at commit 090b914 with DEFAULT_SETTINGS: colour, classic chain, stacked, 16 colours.',
+    blurb: 'The Trazor engine at commit 090b914 with DEFAULT_SETTINGS: color, classic chain, stacked, 16 colors.',
   },
   'trazor-logo': {
     label: 'Trazor logo',
@@ -403,7 +403,7 @@ export const TOOL_INFO: Record<string, ToolInfo> = {
     label: 'LogoLab Strokes',
     family: 'logolab',
     blurb:
-      'The line corpora’s headline: the MCP traceIcon path with mode=mono and `strokes` (the Strokes toggle). It draws centreline strokes with a measured width.',
+      'The line corpora’s headline: the MCP traceIcon path with mode=mono and `strokes` (the Strokes toggle). It draws centerline strokes with a measured width.',
   },
   'logolab-outline': {
     label: 'LogoLab outline',
@@ -417,10 +417,10 @@ export const TOOL_INFO: Record<string, ToolInfo> = {
       'AutoTrace 0.40.0 `-centerline` on the luma<128 PBM, as Potrace gets it. It writes 1 px strokes and reads no width.',
   },
   'potrace-bin': {
-    label: 'Potrace (binarised)',
+    label: 'Potrace (binarized)',
     family: 'external',
     blurb:
-      'SVG-Bench’s protocol: every case cut at luma 128 and traced in black, so it cannot get a colour right. It is here because the paper reports it.',
+      'SVG-Bench’s protocol: every case cut at luma 128 and traced in black, so it cannot get a color right. It is here because the paper reports it.',
   },
   'logolab-abl-stacked-grad': STACKED_GRAD,
   // The same row in local runs older than v8. Without this entry it would count as a tool
@@ -477,7 +477,7 @@ export const CORPUS_INFO: Record<string, CorpusInfo> = {
     heldOut: true,
     seen: true,
     blurb:
-      '300 brand marks from gilbarbara/logos at a pinned commit, stratified by colour count, gradients and wordmark vs symbol, picked in sha1 order. Strokes, masks and filters are kept (pixel metrics only). Brands in LogoLab’s own gallery corpus are excluded. The boundary solve’s settings (2026-11-06 to 11-12) were measured on these 300 together with the emoji, so they are not unseen. This is the headline corpus for logos. CC0 covers the artwork; the marks remain their owners’ trademarks.',
+      '300 brand marks from gilbarbara/logos at a pinned commit, stratified by color count, gradients and wordmark vs symbol, picked in sha1 order. Strokes, masks and filters are kept (pixel metrics only). Brands in LogoLab’s own gallery corpus are excluded. The boundary solve’s settings (2026-11-06 to 11-12) were measured on these 300 together with the emoji, so they are not unseen. This is the headline corpus for logos. CC0 covers the artwork; the marks remain their owners’ trademarks.',
     source: 'gilbarbara/logos (GitHub), pinned commit + per-file sha256 (bench/compare/manifests/logos-cc0.json)',
     sourceUrl: 'https://github.com/gilbarbara/logos',
     license: 'CC0 1.0 (artwork; marks are trademarks)',
@@ -808,7 +808,7 @@ export const RANK_METRICS: Record<CorpusKind, RankMetric[]> = {
     { key: 'sbDino', label: 'DINO', better: 'higher', ground: false },
   ],
   line: [
-    { key: 'clCentre', label: 'Centre px', better: 'lower', ground: true },
+    { key: 'clCentre', label: 'Center px', better: 'lower', ground: true },
     { key: 'clMissed', label: 'Missed px', better: 'lower', ground: true },
     { key: 'clWidthErr', label: 'Width err', better: 'lower', ground: true },
     { key: 'clPathsDelta', label: '|Paths Δ|', better: 'lower', abs: true, ground: true },

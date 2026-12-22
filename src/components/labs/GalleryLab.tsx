@@ -6,7 +6,7 @@
 // their path geometry and svgGround refuses to score them) and anything you drop in.
 //
 // The logo SVGs load via import.meta.glob (see ../../bench/logoCorpus): the corpus is full after
-// `npm run fetch:logos` and shows an empty-state hint in any build that didn't fetch them.
+// `npm run fetch:logos` and shows an empty state in any build that didn't fetch them.
 
 import { useMemo, useRef, useState } from 'react'
 import { Upload } from '../ui/icons'
@@ -141,7 +141,7 @@ export default function GalleryLab() {
         storageKey="lab:gallery"
         title="Gallery"
         subtitle="How the tracer currently renders these — no score, just look"
-        status={run.status}
+        status={cases.length === 0 ? '' : run.status}
         running={run.running}
         progress={run.progress}
         box={ui.box}
@@ -165,6 +165,7 @@ export default function GalleryLab() {
                   <button
                     type="button"
                     className="btn btn-ghost h-7 px-2 text-xs disabled:opacity-40"
+                    aria-label="Previous page"
                     disabled={page <= 0}
                     onClick={() => setUi({ page: page - 1 })}
                   >
@@ -176,6 +177,7 @@ export default function GalleryLab() {
                   <button
                     type="button"
                     className="btn btn-ghost h-7 px-2 text-xs disabled:opacity-40"
+                    aria-label="Next page"
                     disabled={page >= pages - 1}
                     onClick={() => setUi({ page: page + 1 })}
                   >
@@ -192,34 +194,27 @@ export default function GalleryLab() {
             />
             <Tooltip
               side="bottom"
-              label="Add an image from disk and trace it (session only — object URLs die on reload). You can also drop one anywhere on this page."
+              label="Trace an image of your own. It stays here until you reload the page. You can also drop one anywhere on this page."
             >
-              <label className="btn btn-secondary h-7 cursor-pointer gap-1.5 px-2 text-xs">
-                <Upload size={13} />
-                Add image
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0]
-                    if (f) void addFile(f)
-                    e.target.value = ''
-                  }}
-                />
-              </label>
+              <AddImage onFile={addFile} className="h-7 px-2 text-xs" />
             </Tooltip>
           </>
         }
         about={<GalleryAbout />}
       >
         {empty && (
-          <div className="px-4 py-8">
-            <NoteBox tone="warn">
-              The logo corpus isn't present in this build. It's a private, git-ignored set of brand marks (not
-              redistributed). Run <code>npm run fetch:logos</code> to download it into <code>examples/logos/</code>,
-              then reload — or just drop an image here.
-            </NoteBox>
+          <div className="mx-auto flex max-w-md flex-col items-center gap-3 px-4 py-16 text-center">
+            <h2 className="text-base font-semibold text-ink">Trace an image of your own</h2>
+            <p className="text-sm leading-relaxed text-muted">
+              The brand-logo set is not part of this site. Add an image, or drop one anywhere on this page, to see how
+              it traces.
+            </p>
+            <AddImage onFile={addFile} className="h-9 px-4 text-sm" />
+            {import.meta.env.DEV && (
+              <p className="text-xs text-muted">
+                <code>npm run fetch:logos</code> downloads the set into <code>examples/logos/</code>.
+              </p>
+            )}
           </div>
         )}
         {run.results.map(({ case: c, value: r, error }) => {
@@ -249,6 +244,28 @@ export default function GalleryLab() {
         {run.pending && <PendingRow title={run.pending.title} note={run.pending.note} />}
       </LabPage>
     </div>
+  )
+}
+
+function AddImage({ onFile, className, ...rest }: { onFile: (f: File) => Promise<void>; className: string }) {
+  return (
+    <label
+      {...rest}
+      className={`btn btn-secondary cursor-pointer gap-1.5 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent ${className}`}
+    >
+      <Upload size={13} />
+      Add image
+      <input
+        type="file"
+        accept="image/*"
+        className="sr-only"
+        onChange={(e) => {
+          const f = e.target.files?.[0]
+          if (f) void onFile(f)
+          e.target.value = ''
+        }}
+      />
+    </label>
   )
 }
 

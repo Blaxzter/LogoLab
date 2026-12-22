@@ -11,10 +11,12 @@ import { legalInfo, legalInfoComplete } from '../../lib/legalInfo'
 export default function Impressum() {
   return (
     <LegalShell>
-      <h1>Impressum</h1>
-      <p className="lead">Legal notice in accordance with § 5 DDG (Digitale-Dienste-Gesetz).</p>
+      <h1 lang="de">Impressum</h1>
+      <p className="lead">
+        Legal notice in accordance with § 5 DDG (<span lang="de">Digitale-Dienste-Gesetz</span>).
+      </p>
 
-      <h2>Angaben gemäß § 5 DDG</h2>
+      <h2 lang="de">Angaben gemäß § 5 DDG</h2>
       <address>
         {legalInfo.name}
         <br />
@@ -25,7 +27,9 @@ export default function Impressum() {
         {legalInfo.country}
       </address>
 
-      <h2>Kontakt / Contact</h2>
+      <h2>
+        <span lang="de">Kontakt</span> / Contact
+      </h2>
       <p>
         Email: <a href={`mailto:${legalInfo.email}`}>{legalInfo.email}</a>
         {legalInfo.phone && (
@@ -36,7 +40,9 @@ export default function Impressum() {
         )}
       </p>
 
-      <h2>Verantwortlich für den Inhalt / Responsible for content</h2>
+      <h2>
+        <span lang="de">Verantwortlich für den Inhalt</span> / Responsible for content
+      </h2>
       <p>{legalInfo.name}, address as above.</p>
 
       <h2>Consumer dispute resolution</h2>
@@ -77,7 +83,7 @@ export default function Impressum() {
         <a href="https://github.com/Blaxzter/LogoLab" target="_blank" rel="noreferrer">
           GitHub repository
         </a>{' '}
-        for the licence terms. Images and logos that <strong>you</strong> load into the app remain your property and are
+        for the license terms. Images and logos that <strong>you</strong> load into the app remain your property and are
         processed only in your browser.
       </p>
 

@@ -53,6 +53,19 @@ test('the hub is compare.html, every page has a file of its own, and none is an 
   }
 })
 
+test('every table cell carries the name of its column, which is all a phone shows of the header', () => {
+  for (const page of COMPARE_PAGES) {
+    const html = renderComparePage(template, page)
+    for (const [table] of html.matchAll(/<table>.*?<\/table>/gs)) {
+      const names = [...table.matchAll(/<th scope="col">(.*?)<\/th>/g)].map((m) => m[1])
+      const body = table.slice(table.indexOf('<tbody>'))
+      const cells = [...body.matchAll(/<td([^>]*)>/g)].map((m) => /data-label="([^"]+)"/.exec(m[1])?.[1])
+      assert.ok(cells.length > 0, `${page.path}: an empty table`)
+      for (const c of cells) assert.ok(c && names.includes(c), `${page.path}: a cell labelled ${c}`)
+    }
+  }
+})
+
 test('the sitemap lists the comparison pages', () => {
   const xml = sitemapXml(
     ROUTE_PAGES,

@@ -28,6 +28,13 @@ const section = (selector) => async (page) => {
   await page.locator(selector).evaluate((el) => el.scrollIntoView({ behavior: 'instant' }))
 }
 
+/** The first table of a comparison page, clear of the sticky header. */
+const toTable = (page) =>
+  page.getByRole('heading', { name: /^(Side by side|The short version)$/ }).evaluate((h) => {
+    h.scrollIntoView({ behavior: 'instant' })
+    window.scrollBy({ top: -80, behavior: 'instant' })
+  })
+
 export const SCREENS = [
   { id: 'site-hero', title: 'Landing page', path: '/', settle: 3600, setup: wallReady },
   {
@@ -73,6 +80,18 @@ export const SCREENS = [
     setup: async (page) => {
       await toWall(page)
       for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Zoom in' }).click()
+    },
+  },
+  {
+    id: 'site-wall-keys',
+    title: 'Wall by keyboard',
+    path: '/',
+    note: 'One Tab stop; the arrow keys move along the drawings.',
+    setup: async (page) => {
+      await wallReady(page)
+      await page.getByRole('link', { name: /traces first/ }).focus()
+      await page.keyboard.press('Enter')
+      for (const key of ['ArrowDown', 'ArrowDown', 'ArrowRight']) await page.keyboard.press(key)
     },
   },
   {
@@ -127,11 +146,14 @@ export const SCREENS = [
     title: 'Comparison on a phone',
     path: '/compare/vectorizer-ai',
     viewport: 'phone',
-    setup: (page) =>
-      page.getByRole('heading', { name: 'Side by side' }).evaluate((h) => {
-        h.scrollIntoView({ behavior: 'instant' })
-        window.scrollBy({ top: -80, behavior: 'instant' })
-      }),
+    setup: toTable,
+  },
+  {
+    id: 'site-compare-hub-phone',
+    title: 'All vectorizers on a phone',
+    path: '/compare',
+    viewport: 'phone',
+    setup: toTable,
   },
   { id: 'site-impressum', title: 'Impressum', path: '/impressum' },
   { id: 'site-datenschutz', title: 'Datenschutz', path: '/datenschutz' },

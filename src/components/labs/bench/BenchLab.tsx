@@ -187,6 +187,7 @@ export default function BenchLab() {
     if (!run) return
     let live = true
     setLoading(true)
+    setRunsError(null)
     fetch(source.file(run, 'results.json'))
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((j: BenchResults) => live && setData(j))
@@ -221,14 +222,17 @@ export default function BenchLab() {
     return { matched, total: ids.size }
   }, [data, corpus, search.match])
 
-  const go = (t: BenchTab) => {
-    navigate(benchHref(t, params, tabValues(t)))
-    window.scrollTo({ top: 0 })
-  }
+  const go = (t: BenchTab) => navigate(benchHref(t, params, tabValues(t)))
   const openCase = (caseId: string) => {
     search.setQuery(caseId.slice(caseId.indexOf('/') + 1))
     setPage(0)
     go('cases')
+  }
+  // The Overview's article is about one corpus; its button opens that one, all of it.
+  const exploreArticle = () => {
+    search.setQuery('')
+    setPage(0)
+    navigate(benchHref('cases', patchParams(params, { corpus: SHOWCASE.corpus, q: null })))
   }
 
   const ready = available && data && corpus
@@ -258,7 +262,6 @@ export default function BenchLab() {
             to={benchHref(t.id, params, tabValues(t.id))}
             role="tab"
             aria-selected={tab === t.id}
-            onClick={() => window.scrollTo({ top: 0 })}
             className={`rounded px-2.5 py-1 text-xs transition-colors ${tab === t.id ? 'bg-surface text-ink shadow-sm' : 'text-muted hover:text-ink'}`}
           >
             {t.label}
@@ -333,9 +336,9 @@ export default function BenchLab() {
         onBox={(box) => setView({ box })}
       >
         {tab === 'overview' ? (
-          <Article onExplore={() => go(available ? 'compare' : 'results')} />
-        ) : runs && runs.length === 0 ? (
-          <HowToRun compact />
+          <Article onExplore={exploreArticle} />
+        ) : runsError || runs?.length === 0 ? (
+          <HowToRun />
         ) : ready ? (
           <>
             {tab === 'results' && (
@@ -377,6 +380,7 @@ export default function BenchLab() {
                 }}
                 setView={setView}
                 match={search.match}
+                named={`${corpus}/${search.q}`}
                 page={page}
                 setPage={setPage}
               />
@@ -422,7 +426,7 @@ function About() {
       <p>
         Start with <b>Overview</b>. <b>Results</b> is the leaderboard, <b>Compare</b> puts two tools head to head and
         finds the cases where the picture and the drawing disagree, <b>Cases</b> shows every output as a picture, as
-        nodes and kinks, or as a colour-error map, <b>Data</b> lists every case with its source and licence, and{' '}
+        nodes and kinks, or as a color-error map, <b>Data</b> lists every case with its source and license, and{' '}
         <b>Run</b> says what produced the numbers.
       </p>
       <p>

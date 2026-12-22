@@ -14,7 +14,7 @@ import {
   toolInfo,
   type BenchResults,
 } from './benchData'
-import { CorpusLine, useFetched, useRunUrl } from './ui'
+import { CorpusLine, useFetched, useRunUrl, Ticked } from './ui'
 
 /**
  * Data: where the selected corpus comes from, and every case in it as one row — its source,
@@ -115,9 +115,11 @@ export function DataTab({
             </a>
           )}
         </div>
-        <p className="mt-1.5 max-w-[100ch] text-xs leading-relaxed text-muted">{info.blurb}</p>
+        <p className="mt-1.5 max-w-[100ch] text-xs leading-relaxed text-muted">
+          <Ticked text={info.blurb} />
+        </p>
         <dl className="mt-2 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-0.5 text-[0.7rem]">
-          <dt className="text-faint">Licences</dt>
+          <dt className="text-faint">Licenses</dt>
           <dd className="text-ink-2">{[...licences.entries()].map(([l, n]) => `${l} × ${n}`).join(' · ')}</dd>
           {refused > 0 && (
             <>
@@ -164,7 +166,7 @@ export function DataTab({
               <tr>
                 <th className="w-12" />
                 {header('name', 'Case')}
-                <th className="px-2 py-1.5 text-left font-medium">Source · licence</th>
+                <th className="px-2 py-1.5 text-left font-medium">Source · license</th>
                 {header('gtNodes', 'Artist nodes', true)}
                 {cols.map((t) => header(t, toolInfo(t).label, true))}
               </tr>

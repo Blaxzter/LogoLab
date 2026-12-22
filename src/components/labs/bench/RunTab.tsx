@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import type { ReactNode } from 'react'
 import { LabSelect } from '../LabPage'
 import { METRIC_BY_KEY, fmt, num, summarize, toolInfo, type BenchResults, type RunInfo } from './benchData'
-import { More, SectionTitle, ToolName, useFetched, useRunUrl } from './ui'
+import { More, SectionTitle, Ticked, ToolName, useFetched, useRunUrl } from './ui'
 
 /**
  * Run: what produced these numbers — every tool's exact version, the tree the run was made
@@ -60,7 +60,9 @@ export function RunTab({
                     <ToolName tool={t} />
                   </td>
                   <td className="px-2.5 py-1.5 align-top">
-                    <div className="text-[0.7rem] leading-relaxed text-muted">{toolInfo(t).blurb}</div>
+                    <div className="text-[0.7rem] leading-relaxed text-muted">
+                      <Ticked text={toolInfo(t).blurb} />
+                    </div>
                     <div className="mt-0.5 break-all font-mono text-[0.65rem] text-faint">{m.versions[t] ?? 'n/a'}</div>
                   </td>
                 </tr>
@@ -94,7 +96,7 @@ export function RunTab({
         </More>
       )}
       {attribution && (
-        <More title="Attribution" note="the licences of the art these renders are made from">
+        <More title="Attribution" note="the licenses of the art these renders are made from">
           <Markdown text={attribution} />
         </More>
       )}

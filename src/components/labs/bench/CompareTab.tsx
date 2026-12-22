@@ -80,7 +80,7 @@ export function CompareTab({
       <section>
         <SectionTitle
           title="Where the picture and the drawing disagree"
-          note={`One dot per case. Right and up favour ${la}, left and down favour ${lb}. The two shaded corners are the cases where one score names ${la} and the other names ${lb}. Click a dot to open the case.`}
+          note={`One dot per case. Right and up favor ${la}, left and down favor ${lb}. The two shaded corners are the cases where one score names ${la} and the other names ${lb}. Click a dot to open the case.`}
           right={
             <span className="inline-flex flex-wrap gap-3">
               <LabSelect
@@ -225,7 +225,7 @@ function Disagree({
   const S = 400
   const pos = (v: number) => S / 2 + v * (S / 2 - 14)
   const say = (m: Metric, v: number) =>
-    v === 0 ? `${m.label}: tie` : `${m.label} favours ${v > 0 ? la : lb} by ${fmt(Math.abs(v), Math.max(m.digits, 2))}`
+    v === 0 ? `${m.label}: tie` : `${m.label} favors ${v > 0 ? la : lb} by ${fmt(Math.abs(v), Math.max(m.digits, 2))}`
 
   return (
     <div className="flex flex-wrap items-start gap-6">
@@ -241,10 +241,10 @@ function Disagree({
           <line x1={S / 2} x2={S / 2} y1={0} y2={S} className="stroke-line-strong" />
           <line x1={0} x2={S} y1={S / 2} y2={S / 2} className="stroke-line-strong" />
           <text x={S - 6} y={14} textAnchor="end" className="fill-faint text-[10px]">
-            both favour {la} · {q.both}
+            both favor {la} · {q.both}
           </text>
           <text x={6} y={S - 6} className="fill-faint text-[10px]">
-            both favour {lb} · {q.neither}
+            both favor {lb} · {q.neither}
           </text>
           <text x={6} y={14} className="fill-warn text-[10px]">
             disagree · {q.ya}
@@ -271,7 +271,7 @@ function Disagree({
         </svg>
         <div className="mt-1 flex justify-between text-[0.65rem] text-faint">
           <span>
-            ◀ {mx.label} favours {lb}
+            ◀ {mx.label} favors {lb}
           </span>
           <span>{la} ▶</span>
         </div>
@@ -283,7 +283,7 @@ function Disagree({
             </>
           ) : (
             <>
-              Up is {my.label} favouring {la}. Axes are log-scaled margins, so small and large wins both show.
+              Up is {my.label} favoring {la}. Axes are log-scaled margins, so small and large wins both show.
             </>
           )}
         </p>

@@ -154,7 +154,7 @@ const MODES: { id: CaseMode; label: string; hint: string }[] = [
   {
     id: 'diff',
     label: 'Difference',
-    hint: 'Per-pixel colour error (ΔE) against the authored render, over a dim ghost of the art: hot is wrong.',
+    hint: 'Per-pixel color error (ΔE) against the authored render, over a dim ghost of the art: hot is wrong.',
   },
 ]
 
@@ -328,7 +328,7 @@ export const PICTURE_ROWS: ScoreRow[] = [
   { key: 'sbSsim', label: 'SSIM', better: 'higher', digits: 3 },
 ]
 export const DRAWING_ROWS: ScoreRow[] = [
-  { key: 'meanDeltaE', label: 'Colour error (ΔE)', better: 'lower', digits: 2 },
+  { key: 'meanDeltaE', label: 'Color error (ΔE)', better: 'lower', digits: 2 },
   { key: 'chamfer', label: 'Edge error (px)', better: 'lower', digits: 2 },
   { key: 'docNodes', label: 'Nodes', better: 'lower', digits: 0 },
   { key: 'tangentBreaks', label: 'Kinks on smooth curves', better: 'lower', digits: 0 },
@@ -363,7 +363,7 @@ export function ScoreTable({
       <table className={`w-full text-xs tabular-nums ${wide ? 'min-w-[460px]' : ''}`}>
         <thead className="border-b border-line bg-surface-2 text-[0.68rem] text-muted">
           <tr>
-            <th className="px-2 py-1.5 text-left font-medium sm:px-2.5" />
+            <td className="px-2 py-1.5 sm:px-2.5" />
             {columns.map((c) => (
               <th key={c.tool} className="px-2 py-1.5 text-right align-bottom font-medium leading-tight sm:px-2.5">
                 {labels?.[c.tool] ?? toolInfo(c.tool).label}
