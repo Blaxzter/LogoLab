@@ -92,6 +92,17 @@ export function forgetStudioView(): void {
   removeLocal(LS_KEY)
 }
 
+/** What `forgetStudioView` is about to drop; the returned function puts it back (Undo after Clear). */
+export function keepStudioView(): () => void {
+  saveStudioView.flush()
+  const doc = live
+  const stored = readLocal<{ view: StudioView | null }>(LS_KEY, { view: null })
+  return () => {
+    if (stored.view) writeLocal(LS_KEY, stored)
+    if (doc?.doc) saveStudioDoc(doc.assetKey, doc.doc, doc.dirty)
+  }
+}
+
 /**
  * Store the document. The debounce is longer than the other slots' because this
  * fires on every frame of a node drag and each write structured-clones the whole

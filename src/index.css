@@ -1,5 +1,15 @@
 @import 'tailwindcss';
 
+/* Inter ships with the app (the editor's Inter, cut to Latin and weights
+   400-800; OFL text in public/fonts/OFL-inter.txt). Named but not shipped, it
+   only showed on machines that happened to have it installed. */
+@font-face {
+  font-family: 'Inter';
+  src: url('./assets/inter.woff2') format('woff2');
+  font-weight: 400 800;
+  font-display: swap;
+}
+
 /* Class-based dark mode: `.dark` on <html> flips the semantic tokens below.
    `.dark *` so portaled overlays (Sheet, popovers rendered into <body>) inherit
    it too. */
@@ -25,27 +35,34 @@
      produce a usable result (see ui/controls Slider `dead`). */
   --slider-dead: #e9b9b9;
 
-  /* Ink */
+  /* Outlines that say "this is a control": switch and slider tracks, input
+     borders. 3:1 on the surfaces; `line` and `line-strong` are for dividers. */
+  --color-control: #868e9c;
+
+  /* Ink. All four are text colors, so all four hold 4.5:1 on white, on
+     --color-bg and on --color-surface-3. */
   --color-ink: #14161c;
-  --color-ink-2: #4b5462;
-  /* 4.5:1 on white AND on --color-bg: hints sit on both. */
-  --color-muted: #677080;
-  --color-faint: #aeb5c1;
+  --color-ink-2: #424a58;
+  --color-muted: #58616f;
+  --color-faint: #666f7e;
 
   /* Accent — refined indigo/iris */
   --color-accent: #5b5bd6;
   --color-accent-hover: #4f4fce;
   --color-accent-soft: #ececfb;
   --color-accent-fg: #ffffff;
+  /* Accent as TEXT (Tailwind's `text-accent` reads this first). In dark, one
+     indigo cannot be a button under white type and type on a dark surface. */
+  --text-color-accent: #5b5bd6;
 
   /* BrandMark chip backplate — a near-black tile in light; relit in dark so the
      mark doesn't vanish into a dark header (see the `.dark` override below). */
   --color-brand-chip: #14161c;
 
   /* Status */
-  --color-good: #21946b;
-  --color-warn: #c47d12;
-  --color-bad: #d6453d;
+  --color-good: #1a7a57;
+  --color-warn: #925a08;
+  --color-bad: #c0362f;
 
   /* Radii */
   --radius-xs: 6px;
@@ -112,17 +129,19 @@
     --color-surface-3: #21242d;
     --color-line: #262932;
     --color-line-strong: #363b47;
+    --color-control: #6d7588;
     --slider-dead: #5c3336;
 
     /* Ink — soft off-white, not pure white */
     --color-ink: #e8eaf0;
-    --color-ink-2: #b3bac7;
-    --color-muted: #828b9c;
-    --color-faint: #5c6473;
+    --color-ink-2: #bcc3cf;
+    --color-muted: #99a2b4;
+    --color-faint: #858ea0;
 
-    /* Accent — indigo preserved, nudged brighter so it carries on dark */
-    --color-accent: #6e6ef0;
-    --color-accent-hover: #8181f4;
+    /* Accent — indigo preserved; white type on it holds 4.5:1, hover included */
+    --color-accent: #6262e6;
+    --color-accent-hover: #5757dc;
+    --text-color-accent: #9a9af8;
     --color-accent-soft: #292a4d;
     --color-accent-fg: #ffffff;
 
@@ -264,7 +283,7 @@
   .btn-secondary.is-active {
     background-color: var(--color-accent-soft);
     border-color: var(--color-accent);
-    color: var(--color-accent);
+    color: var(--text-color-accent);
   }
   .btn-secondary.is-active:hover:not(:disabled):not([aria-disabled='true']) {
     background-color: color-mix(in oklab, var(--color-accent-soft) 82%, var(--color-accent));
@@ -283,7 +302,7 @@
     height: 2.25rem;
     width: 100%;
     border-radius: var(--radius-sm);
-    border: 1px solid var(--color-line-strong);
+    border: 1px solid var(--color-control);
     background-color: var(--color-surface);
     padding-inline: 0.65rem;
     font-size: 0.875rem;
@@ -382,11 +401,11 @@
   .legal ul { margin: 0.6rem 0; padding-left: 1.3rem; list-style: disc; }
   .legal li { margin: 0.25rem 0; }
   .legal a {
-    color: var(--color-accent);
+    color: var(--text-color-accent);
     text-decoration: underline;
     text-underline-offset: 2px;
   }
-  .legal a:hover { color: var(--color-accent-hover); }
+  .legal a:hover { text-decoration-thickness: 2px; }
   .legal strong { color: var(--color-ink); font-weight: 650; }
   .legal hr { border: none; border-top: 1px solid var(--color-line); margin: 1.6rem 0; }
   .legal .lead { font-size: 1.05rem; color: var(--color-ink-2); }
@@ -439,6 +458,45 @@
     );
     animation: trace-sweep 1.25s ease-in-out infinite;
     will-change: transform;
+  }
+}
+
+/* Asked for less motion: things appear in place. The spinners stay, they are the
+   only sign of work. The icons see to themselves (ui/icons/AnimatedIcon). */
+@media (prefers-reduced-motion: reduce) {
+  .animate-in-fade {
+    animation: none;
+  }
+  .trace-sweep {
+    display: none;
+  }
+  *,
+  ::before,
+  ::after {
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Windows contrast themes drop backgrounds, and with them which option is on. */
+@media (forced-colors: active) {
+  [role='switch'] > span:first-child {
+    border: 1px solid ButtonText;
+  }
+  [role='switch'] > span:first-child > span {
+    background: ButtonText;
+  }
+  [role='switch'][aria-checked='true'] > span:first-child {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+  [aria-pressed='true'],
+  [aria-current='page'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  input[type='range'] {
+    border: 1px solid ButtonText;
   }
 }
 

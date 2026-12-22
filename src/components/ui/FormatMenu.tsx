@@ -10,7 +10,7 @@ import { Tooltip } from './Tooltip'
 import { Check } from './icons'
 import { VECTOR_FORMATS, type VectorFormat } from '../../lib/export/vectorFormats'
 
-const MENU_W = 264
+const MENU_W = 276
 
 /** An export option shown as a checkbox under the formats. Picking it keeps the menu open. */
 export interface MenuToggle {
@@ -64,8 +64,12 @@ export function FormatMenu({
       top: b.bottom + 6,
     })
     setCursor(0)
-    menuRef.current?.focus()
   }, [open])
+
+  // Once placed: the menu is not rendered before it has a position.
+  useLayoutEffect(() => {
+    if (open && pos) menuRef.current?.focus()
+  }, [open, pos])
 
   useEffect(() => {
     if (!open) return
@@ -118,6 +122,8 @@ export function FormatMenu({
       if (e.key === 'Tab') return
     } else return
     e.preventDefault()
+    // The studio behind has window-level keys of its own (Escape, Delete).
+    e.stopPropagation()
   }
 
   return (
@@ -166,7 +172,7 @@ export function FormatMenu({
               >
                 <span className="min-w-0 flex-1">
                   <span className="block">{f.label}</span>
-                  <span className="block text-[0.65rem] leading-tight text-faint">{f.note}</span>
+                  <span className="block text-[0.7rem] leading-snug text-muted">{f.note}</span>
                 </span>
                 <span className="shrink-0 self-start rounded border border-line px-1 font-mono text-[0.65rem] text-faint">
                   .{f.ext}
@@ -190,19 +196,19 @@ export function FormatMenu({
                       onPointerEnter={() => setCursor(i)}
                       className={`flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors ${
                         i === cursor ? 'bg-surface-3' : ''
-                      } ${t.disabled ? 'cursor-not-allowed text-faint' : 'text-ink'}`}
+                      } ${t.disabled ? 'cursor-not-allowed text-muted opacity-70' : 'text-ink'}`}
                     >
                       <span
                         aria-hidden
                         className={`mt-px flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${
-                          t.checked && !t.disabled ? 'border-accent bg-accent text-accent-fg' : 'border-line-strong'
+                          t.checked && !t.disabled ? 'border-accent bg-accent text-accent-fg' : 'border-control'
                         }`}
                       >
                         {t.checked && !t.disabled && <Check size={10} strokeWidth={3} />}
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="block">{t.label}</span>
-                        <span className="block text-[0.65rem] leading-tight text-faint">{t.note}</span>
+                        <span className="block text-[0.7rem] leading-snug text-muted">{t.note}</span>
                       </span>
                     </button>
                   )
@@ -210,9 +216,7 @@ export function FormatMenu({
               </div>
             )}
             {footnote && (
-              <p className="border-t border-line px-2 pt-1.5 pb-1 text-[0.65rem] leading-tight text-faint">
-                {footnote}
-              </p>
+              <p className="border-t border-line px-2 pt-1.5 pb-1 text-[0.7rem] leading-snug text-muted">{footnote}</p>
             )}
           </div>,
           document.body,

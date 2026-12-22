@@ -1,15 +1,19 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
-import { Bug, Loader2, Menu, SlidersHorizontal, X } from './components/ui/icons'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { Bug, Loader2, Menu, SlidersHorizontal, Trash2 } from './components/ui/icons'
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom'
-import { useLogo, useStore } from './state/store'
+import { useLogo } from './state/store'
+import { removeLogo } from './state/removeLogo'
 import { useActiveTab } from './hooks/useActiveTab'
 import { useLiveFavicon } from './hooks/useLiveFavicon'
 import { useMediaQuery } from './hooks/useIsMobile'
+import { useScrollMemory } from './hooks/useScrollMemory'
+import { routeTitle } from './lib/seo/routeTitle'
 import { Sidebar, MobileSidebarDrawer } from './components/shell/Sidebar'
 import { ErrorBoundary } from './components/report/ErrorBoundary'
 import { ReportDialog } from './components/report/ReportDialog'
 import { AgentSetupButton } from './components/shell/AgentSetup'
 import { AppMenu } from './components/shell/AppMenu'
+import { LiveRegion } from './components/shell/LiveRegion'
 import { Toasts } from './components/shell/Toasts'
 import { SavedChip } from './components/shell/SavedChip'
 import { InstallAppButton } from './components/shell/PwaPrompts'
@@ -71,9 +75,9 @@ function PanelLoading({ what }: { what: string }) {
 
 function Header({ onOpenMenu, onReport }: { onOpenMenu: () => void; onReport: () => void }) {
   const logo = useLogo()
-  const clearLogo = useStore((s) => s.clearLogo)
   const tab = useActiveTab()
-  const activeLabel = TABS.find((t) => t.id === tab)?.label ?? ''
+  const inLabs = useLocation().pathname.startsWith('/labs')
+  const activeLabel = inLabs ? 'Labs' : (TABS.find((t) => t.id === tab)?.label ?? '')
   // Between md and lg the tabs are icon-only and need a tooltip. Must match the
   // `lg:inline` breakpoint on the tab labels.
   const iconOnlyTabs = useMediaQuery('(max-width: 1023px)')
@@ -88,7 +92,13 @@ function Header({ onOpenMenu, onReport }: { onOpenMenu: () => void; onReport: ()
      * and auto-placement would move the right cluster into the middle track.
      */
     <header className="grid h-14 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b border-line bg-surface px-3 sm:px-4">
-      <div className="col-start-1 flex min-w-0 items-center gap-2.5">
+      {/* A plain link: in the app `/` redirects to Preview, a full load gets the
+          landing page. The session is stored, so nothing is lost on the way. */}
+      <a
+        href="/"
+        aria-label="LogoLab home"
+        className="col-start-1 flex min-w-0 items-center gap-2.5 justify-self-start rounded-lg"
+      >
         <BrandMark />
         {/* min-w-0 + truncate so a tight phone width shrinks the wordmark instead
             of forcing the whole header (and page) wider than the viewport. */}
@@ -102,7 +112,7 @@ function Header({ onOpenMenu, onReport }: { onOpenMenu: () => void; onReport: ()
             <span className="hidden md:inline">preview · vectorize · export</span>
           </div>
         </div>
-      </div>
+      </a>
 
       {/*
        * The tab nav collapses in steps:
@@ -148,11 +158,12 @@ function Header({ onOpenMenu, onReport }: { onOpenMenu: () => void; onReport: ()
             <Tooltip label="Clear the loaded logo" side="bottom">
               <button
                 type="button"
-                onClick={clearLogo}
+                onClick={removeLogo}
                 aria-label="Clear logo"
                 className="btn btn-ghost h-8 gap-1.5 px-2 text-xs"
               >
-                <X size={14} />
+                {/* Not an X: beside the tabs that reads as closing one. */}
+                <Trash2 size={14} />
                 {/* Label only on wide screens; this cluster's width limits the nav's centring. */}
                 <span className="hidden 2xl:inline">Clear</span>
               </button>
@@ -244,8 +255,48 @@ function MobileLogoIntro() {
   )
 }
 
+/** Keyboard users' way past the header and sidebar; visible only while focused. */
+function SkipLink() {
+  return (
+    <button
+      type="button"
+      onClick={() => document.getElementById('view-title')?.focus()}
+      className="btn btn-primary fixed left-3 top-2.5 z-[70] -translate-y-20 focus:translate-y-0"
+    >
+      Skip to content
+    </button>
+  )
+}
+
+/** The view's name as its heading. The studios have no room to draw one. */
+function ViewTitle({ children }: { children: string }) {
+  return (
+    <h1 id="view-title" tabIndex={-1} className="sr-only">
+      {children}
+    </h1>
+  )
+}
+
+/** A file dropped where nothing takes it must not open in the tab in the app's place. */
+function useDropGuard() {
+  useEffect(() => {
+    const guard = (e: DragEvent) => {
+      if (e.defaultPrevented || !e.dataTransfer?.types.includes('Files')) return
+      e.preventDefault()
+      e.dataTransfer.dropEffect = 'none'
+    }
+    window.addEventListener('dragover', guard)
+    window.addEventListener('drop', guard)
+    return () => {
+      window.removeEventListener('dragover', guard)
+      window.removeEventListener('drop', guard)
+    }
+  }, [])
+}
+
 export function App() {
   useLiveFavicon()
+  useDropGuard()
   const { pathname } = useLocation()
   const tab = useActiveTab()
   const logo = useLogo()
@@ -262,6 +313,13 @@ export function App() {
   // Full-height studios show the legal links in their desktop status bar, so
   // the footer is hidden there on desktop.
   const isStudio = tab === 'cleanup' || tab === 'vectorize' || tab === 'sheet' || tab === 'editor'
+
+  const mainRef = useRef<HTMLElement>(null)
+  useScrollMemory(mainRef, hasLogo)
+
+  useEffect(() => {
+    document.title = routeTitle(pathname)
+  }, [pathname])
 
   // Close overlays on any navigation (including Back), and the appearance
   // drawer when its trigger disappears.
@@ -288,11 +346,12 @@ export function App() {
   if (pathname.startsWith('/labs')) {
     return (
       <div className="flex h-full flex-col overflow-x-hidden">
+        <LiveRegion />
         <Header onOpenMenu={() => setMenuOpen(true)} onReport={() => setReportOpen(true)} />
         <AppMenu open={menuOpen} onClose={() => setMenuOpen(false)} onReport={() => setReportOpen(true)} />
         {reportOpen && <ReportDialog onClose={() => setReportOpen(false)} />}
         <Toasts />
-        <main className="min-h-0 flex-1 overflow-y-auto bg-bg">
+        <main ref={mainRef} className="min-h-0 flex-1 overflow-y-auto bg-bg">
           {/* One boundary for all labs; resetKey clears a crash on navigation. */}
           <ErrorBoundary what="this lab" resetKey={pathname}>
             <Suspense fallback={<LabLoading />}>
@@ -322,6 +381,8 @@ export function App() {
 
   return (
     <div className="flex h-full flex-col overflow-x-hidden">
+      <SkipLink />
+      <LiveRegion />
       <Header onOpenMenu={() => setMenuOpen(true)} onReport={() => setReportOpen(true)} />
       <AppMenu open={menuOpen} onClose={() => setMenuOpen(false)} onReport={() => setReportOpen(true)} />
       {reportOpen && <ReportDialog onClose={() => setReportOpen(false)} />}
@@ -332,10 +393,12 @@ export function App() {
         {/* Flex column with an mt-auto footer: the footer sits at the bottom of
             short pages and scrolls below tall ones instead of being pinned. */}
         <main
-          className={`flex min-w-0 flex-1 flex-col overflow-y-auto bg-bg ${
+          ref={mainRef}
+          className={`relative flex min-w-0 flex-1 flex-col overflow-y-auto bg-bg ${
             showStyling && hasLogo ? 'max-md:pb-24' : ''
           }`}
         >
+          <ViewTitle>{TABS.find((t) => t.id === tab)?.label ?? 'LogoLab'}</ViewTitle>
           {tab === 'preview' && !hasLogo && <MobileLogoIntro />}
           {/*
            * One error boundary per panel, so a crash costs only that panel.

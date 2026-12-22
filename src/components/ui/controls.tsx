@@ -1,10 +1,16 @@
-import { useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Ban, ChevronDown, Info } from './icons'
 import { isValidHex, normalizeHex, SWATCHES } from '../../lib/colorUtils'
 import { Tooltip } from './Tooltip'
 
 /* ------------------------------------------------------------------ Field */
+
+/**
+ * The id of the enclosing Field's label. Controls name themselves by it, so a
+ * slider inside `<Field label="Padding">` is read out as "Padding".
+ */
+const FieldLabel = createContext<string | undefined>(undefined)
 
 export function Field({
   label,
@@ -20,29 +26,34 @@ export function Field({
   onInfo?: () => void
   children: ReactNode
 }) {
+  const id = useId()
   return (
-    <div className="flex flex-col gap-1.5">
-      <div className="flex items-center justify-between gap-2">
-        <span className="flex items-center gap-1">
-          <span className="field-label">{label}</span>
-          {onInfo && (
-            <Tooltip label={`What does ${label} do?`}>
-              <button
-                type="button"
-                onClick={onInfo}
-                aria-label={`What does ${label} do?`}
-                className="inline-flex h-4 w-4 items-center justify-center rounded-full text-muted transition-colors hover:text-accent"
-              >
-                <Info size={13} />
-              </button>
-            </Tooltip>
-          )}
-        </span>
-        {right}
+    <FieldLabel.Provider value={id}>
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="flex items-center gap-1">
+            <span id={id} className="field-label">
+              {label}
+            </span>
+            {onInfo && (
+              <Tooltip label={`What does ${label} do?`}>
+                <button
+                  type="button"
+                  onClick={onInfo}
+                  aria-label={`What does ${label} do?`}
+                  className="-m-1 inline-flex h-6 w-6 items-center justify-center rounded-full text-muted transition-colors hover:text-accent"
+                >
+                  <Info size={13} />
+                </button>
+              </Tooltip>
+            )}
+          </span>
+          {right}
+        </div>
+        {children}
+        {hint && <p className="text-xs text-muted leading-snug">{hint}</p>}
       </div>
-      {children}
-      {hint && <p className="text-xs text-muted leading-snug">{hint}</p>}
-    </div>
+    </FieldLabel.Provider>
   )
 }
 
@@ -94,6 +105,7 @@ export function Slider({
   onChange,
   format,
   dead,
+  ariaLabel,
 }: {
   value: number
   min: number
@@ -109,7 +121,10 @@ export function Slider({
    * stay reachable.
    */
   dead?: { from: number; to: number }[]
+  /** The name, where there is no Field around it to take one from. */
+  ariaLabel?: string
 }) {
+  const field = useContext(FieldLabel)
   const display = format ? format(value) : `${value}${unit}`
   const span = max - min || 1
   const pct = (v: number) => `${(((v - min) / span) * 100).toFixed(2)}%`
@@ -137,7 +152,10 @@ export function Slider({
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
         style={trackStyle}
-        className="h-1.5 flex-1 cursor-pointer appearance-none rounded-full bg-line-strong"
+        aria-label={ariaLabel}
+        aria-labelledby={ariaLabel ? undefined : field}
+        aria-valuetext={display}
+        className="h-1 min-w-0 flex-1 cursor-pointer appearance-none rounded-full bg-control"
       />
       <span className="w-12 shrink-0 text-right font-mono text-xs tabular-nums text-ink-2">{display}</span>
     </div>
@@ -150,22 +168,28 @@ export function Toggle({
   checked,
   onChange,
   label,
+  ariaLabel,
 }: {
   checked: boolean
   onChange: (v: boolean) => void
+  /** Drawn beside the switch. Leave it out in a Field's `right`: the Field names it. */
   label?: string
+  ariaLabel?: string
 }) {
+  const field = useContext(FieldLabel)
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
+      aria-label={ariaLabel}
+      aria-labelledby={label || ariaLabel ? undefined : field}
       onClick={() => onChange(!checked)}
       className="group flex items-center gap-2.5"
     >
       <span
         className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors ${
-          checked ? 'bg-accent' : 'bg-line-strong'
+          checked ? 'bg-accent' : 'bg-control'
         }`}
       >
         <span
@@ -174,7 +198,7 @@ export function Toggle({
           }`}
         />
       </span>
-      {label && <span className="text-sm text-ink">{label}</span>}
+      {label && <span className="text-left text-sm text-ink">{label}</span>}
     </button>
   )
 }
@@ -185,13 +209,23 @@ export function Segmented<T extends string>({
   value,
   options,
   onChange,
+  ariaLabel,
 }: {
   value: T
-  options: { value: T; label: ReactNode; title?: string }[]
+  /** `ariaLabel` names an option whose label is an icon, or whose text can hide; default the title. */
+  options: { value: T; label: ReactNode; title?: string; ariaLabel?: string }[]
   onChange: (v: T) => void
+  /** Names the group, where there is no Field around it to take a name from. */
+  ariaLabel?: string
 }) {
+  const field = useContext(FieldLabel)
   return (
-    <div className="flex rounded-lg bg-surface-3 p-0.5">
+    <div
+      role="group"
+      aria-label={ariaLabel}
+      aria-labelledby={ariaLabel ? undefined : field}
+      className="flex rounded-lg bg-surface-3 p-0.5"
+    >
       {options.map((opt) => {
         const active = opt.value === value
         return (
@@ -199,7 +233,9 @@ export function Segmented<T extends string>({
             <button
               type="button"
               onClick={() => onChange(opt.value)}
-              className={`flex h-8 flex-1 items-center justify-center gap-1.5 rounded-[12px] px-2 text-xs font-medium transition-all ${
+              aria-pressed={active}
+              aria-label={opt.ariaLabel ?? (typeof opt.label === 'string' ? undefined : opt.title)}
+              className={`flex h-8 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[12px] px-2 text-xs font-medium transition-all ${
                 active ? 'bg-surface text-ink shadow-xs' : 'text-muted hover:text-ink-2'
               }`}
             >
@@ -223,6 +259,7 @@ export function ColorField({
   onChange: (v: string) => void
   allowTransparent?: boolean
 }) {
+  const field = useContext(FieldLabel)
   const [text, setText] = useState(value)
   const transparent = value === 'transparent'
 
@@ -239,7 +276,7 @@ export function ColorField({
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-2">
-        <label className="relative h-9 w-9 shrink-0 cursor-pointer overflow-hidden rounded-lg border border-line-strong shadow-xs">
+        <label className="relative h-9 w-9 shrink-0 cursor-pointer overflow-hidden rounded-lg border border-control shadow-xs has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent">
           <span
             className={`block h-full w-full ${transparent ? 'checkerboard' : ''}`}
             style={transparent ? undefined : { backgroundColor: value }}
@@ -254,6 +291,7 @@ export function ColorField({
         </label>
         <input
           className="input font-mono text-xs"
+          aria-labelledby={field}
           value={transparent ? 'transparent' : text}
           onChange={(e) => setText(e.target.value)}
           onBlur={() => commit(text)}
@@ -267,6 +305,7 @@ export function ColorField({
             <button
               type="button"
               aria-label="Transparent"
+              aria-pressed={transparent}
               onClick={() => onChange(transparent ? '#ffffff' : 'transparent')}
               className={`btn ${transparent ? 'btn-primary' : 'btn-secondary'} h-9 px-2.5`}
             >
@@ -281,8 +320,9 @@ export function ColorField({
             <button
               type="button"
               aria-label={c}
+              aria-pressed={normalizeHex(value) === c}
               onClick={() => onChange(c)}
-              className={`h-5 w-5 rounded-md border transition-transform hover:scale-110 ${
+              className={`forced-color-adjust-none h-5 w-5 rounded-md border transition-transform hover:scale-110 ${
                 normalizeHex(value) === c ? 'border-accent ring-2 ring-accent-soft' : 'border-line'
               }`}
               style={{ backgroundColor: c }}
@@ -307,9 +347,11 @@ export function TextField({
   placeholder?: string
   maxLength?: number
 }) {
+  const field = useContext(FieldLabel)
   return (
     <input
       className="input"
+      aria-labelledby={field}
       value={value}
       placeholder={placeholder}
       maxLength={maxLength}

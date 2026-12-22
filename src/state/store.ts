@@ -11,7 +11,7 @@ import {
   type StoredLogo,
   type StoredMockShots,
 } from '../lib/persist/session'
-import { forgetStudioView } from '../components/vectorize/studioSession'
+import { forgetStudioView, keepStudioView } from '../components/vectorize/studioSession'
 
 export type Tab = 'preview' | 'cleanup' | 'vectorize' | 'editor' | 'sheet' | 'export'
 
@@ -91,7 +91,11 @@ interface AppState {
   hydrate: (session: RestoredSession) => void
 
   setLogo: (logo: Partial<LogoAsset> & { isLight?: boolean; traceHints?: Partial<VectorizeOptions> }) => void
-  clearLogo: () => void
+  /**
+   * Remove the logo and everything made from it. Returns the undo, which stays
+   * good until the next Clear (state/removeLogo.ts offers it in a notice).
+   */
+  clearLogo: () => () => void
   /** Replace the working image (e.g. after background removal) with a PNG data URL. */
   setProcessedLogo: (dataUrl: string, width: number, height: number) => void
   /** Replace the working image with an SVG (the editor's drawing, a cleanup reset). */
@@ -156,7 +160,7 @@ export const isDefaultAppearance = (a: Appearance): boolean =>
 export const defaultEnv: Environment = {
   theme: 'light',
   pageBg: '#ffffff',
-  brandName: 'Acme',
+  brandName: '',
 }
 
 export const defaultMockups: Record<DeviceId, MockPlacement> = {
@@ -260,7 +264,27 @@ function dropTraceInput(s: AppState): Pick<AppState, 'traceInput'> {
   return { traceInput: null }
 }
 
-export const useStore = create<AppState>((set) => ({
+/**
+ * State kept outside the store that a Clear drops and its undo must bring back:
+ * each entry reads its state now and returns the function that puts it back. The
+ * lazy tabs add themselves, so the store does not have to import them.
+ */
+const clearKeepers = new Set<() => () => void>()
+export function keepAcrossClear(snapshot: () => () => void): void {
+  clearKeepers.add(snapshot)
+}
+keepAcrossClear(keepStudioView)
+
+/** Frees the blobs of the last cleared logo, once its undo can no longer run. */
+let freeCleared: (() => void) | null = null
+
+/** The brand name used to default to "Acme", and was stored as if typed. */
+function storedEnv(): Environment {
+  const env = readLocal(LS_ENV, defaultEnv)
+  return env.brandName === 'Acme' ? { ...env, brandName: '' } : env
+}
+
+export const useStore = create<AppState>((set, get) => ({
   logo: emptyLogo,
   originalMeta: null,
   assetKey: NO_LOGO_KEY,
@@ -268,7 +292,7 @@ export const useStore = create<AppState>((set) => ({
   traceHints: null,
   traceInput: null,
   appearance: readLocal(LS_APPEARANCE, defaultAppearance),
-  env: readLocal(LS_ENV, defaultEnv),
+  env: storedEnv(),
   ...readLocal(LS_CHECKER, { checkerDark: false, checkerUserSet: false }),
 
   hydrate: (session) =>
@@ -309,28 +333,52 @@ export const useStore = create<AppState>((set) => ({
       // A fresh upload brings its own hints or none; a metadata patch keeps them.
       const hints = patch.originalSrc ? (traceHints ?? null) : s.traceHints
       const input = patch.originalSrc ? dropTraceInput(s) : {}
-      return { logo, originalMeta, assetKey, traceHints: hints, ...input, ...autoChecker }
+      // Recolor and Invert answer one picture; carried over, the next logo (a
+      // photo, a full-bleed icon) shows up as one solid square.
+      const appearance =
+        patch.originalSrc && (s.appearance.tintEnabled || s.appearance.invert)
+          ? { appearance: { ...s.appearance, tintEnabled: false, invert: false } }
+          : null
+      return { logo, originalMeta, assetKey, traceHints: hints, ...input, ...autoChecker, ...appearance }
     }),
-  clearLogo: () =>
-    set((s) => {
-      if (s.logo.src && s.logo.src.startsWith('blob:')) URL.revokeObjectURL(s.logo.src)
-      if (s.logo.originalSrc && s.logo.originalSrc !== s.logo.src && s.logo.originalSrc.startsWith('blob:')) {
-        URL.revokeObjectURL(s.logo.originalSrc)
-      }
-      forgetStudioView()
-      // The editor's open drawing goes too. Clearing an already empty logo
-      // leaves the key where it was, so after a reload nothing else would say
-      // a file the editor had open (never edited, never the logo) was cleared.
-      saveSlot(SLOTS.editor, null)
-      return {
-        ...dropTraceInput(s),
-        logo: emptyLogo,
-        originalMeta: null,
-        assetKey: NO_LOGO_KEY,
+  clearLogo: () => {
+    const { logo, originalMeta, assetKey, traceHints, traceInput, appearance, checkerDark } = get()
+    const urls = new Set([logo.src, logo.originalSrc, traceInput?.logo.src])
+    freeCleared?.()
+    freeCleared = () => {
+      for (const url of urls) revoke(url)
+    }
+    const restore = [...clearKeepers].map((snapshot) => snapshot())
+    forgetStudioView()
+    // The editor's open drawing goes too. Clearing an already empty logo
+    // leaves the key where it was, so after a reload nothing else would say
+    // a file the editor had open (never edited, never the logo) was cleared.
+    saveSlot(SLOTS.editor, null)
+    set((s) => ({
+      traceInput: null,
+      logo: emptyLogo,
+      originalMeta: null,
+      assetKey: NO_LOGO_KEY,
+      studioEpoch: s.studioEpoch + 1,
+      traceHints: null,
+    }))
+    return () => {
+      freeCleared = null
+      const now = get()
+      for (const url of new Set([now.logo.src, now.logo.originalSrc, now.traceInput?.logo.src])) revoke(url)
+      for (const put of restore) put()
+      set((s) => ({
+        logo,
+        originalMeta,
+        assetKey,
+        traceHints,
+        traceInput,
+        appearance,
+        checkerDark,
         studioEpoch: s.studioEpoch + 1,
-        traceHints: null,
-      }
-    }),
+      }))
+    }
+  },
   setProcessedLogo: (dataUrl, width, height) =>
     set((s) => {
       retireWorking(s)
@@ -351,7 +399,17 @@ export const useStore = create<AppState>((set) => ({
   setProcessedSvg: (svgText, width, height) =>
     set((s) => {
       retireWorking(s)
-      return { ...dropTraceInput(s), logo: svgLogo(s.logo, svgText, width, height), assetKey: newAssetKey() }
+      const logo = svgLogo(s.logo, svgText, width, height)
+      const next = { ...dropTraceInput(s), logo, assetKey: newAssetKey() }
+      if (logo.originalSrc) return next
+      // Drawn in the editor with nothing uploaded: the drawing is its own
+      // original. Without one there is nothing to store, and a reload lost it.
+      const { mime, isSvg, naturalWidth, naturalHeight, fileName } = logo
+      return {
+        ...next,
+        logo: { ...logo, originalSrc: logo.src },
+        originalMeta: { mime, isSvg, svgText, naturalWidth, naturalHeight, fileName },
+      }
     }),
   publishTrace: (svgText, width, height) =>
     set((s) => {
