@@ -37,14 +37,8 @@ const open = async (page, name) => {
   await page.getByRole('button', { name: /^ΔE/ }).waitFor()
 }
 
-/** The view modes are a segmented control or, in a narrow column, a drop-down. */
-const view = async (page, name) => {
-  const picker = page.getByRole('main').getByRole('combobox').filter({ visible: true })
-  if (await picker.count()) {
-    await picker.first().click()
-    await page.getByRole('option', { name }).click()
-  } else await visible(page.getByRole('main').getByText(name, { exact: true })).click()
-}
+/** The view modes: words or, in a narrow column, icons with the same names. */
+const view = (page, name) => visible(page.getByRole('group', { name: 'View' }).getByRole('button', { name })).click()
 
 /** Clicks the traced half of the split view at a fraction of the (square) picture. */
 const clickTraced = async (page, fx, fy, options) => {

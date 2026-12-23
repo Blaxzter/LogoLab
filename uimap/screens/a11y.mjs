@@ -51,17 +51,14 @@ export const SCREENS = [
   },
   {
     id: 'a11y-view-list',
-    title: 'View list, opened with the arrow keys',
-    note: 'The compact view picker in the Vectorize toolbar.',
+    title: 'View modes by keyboard',
+    note: 'In a narrow column the view modes are icons; the focused one shows its name.',
     path: '/preview',
     viewport: 'laptop',
     setup: async (page) => {
       await traced(page)
-      const picker = page.getByRole('main').getByRole('combobox').filter({ visible: true }).first()
-      await focusByKey(page, picker)
-      await page.keyboard.press('ArrowDown')
-      await page.getByRole('listbox').waitFor()
-      await page.keyboard.press('ArrowDown')
+      const modes = page.getByRole('group', { name: 'View' }).filter({ visible: true }).first()
+      await focusByKey(page, modes.getByRole('button', { name: 'Overlay' }))
     },
   },
   {

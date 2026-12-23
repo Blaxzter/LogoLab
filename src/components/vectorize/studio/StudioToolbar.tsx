@@ -2,20 +2,25 @@
 //
 // Its width is whatever the rails leave the canvas column (≈680px at both lg and
 // xl), so it collapses on its CONTAINER: below LABEL the tools and Copy go
-// icon-only, below SEGMENTS the view modes fold into a select. Download keeps a
-// word at every width: it is what the page is for.
+// icon-only, below WORDS the view modes do too. Download keeps a
+// word at every width, as it is what the page is for, except beside a host's Done.
 
 import {
+  Blend,
   Check,
   CheckCheck,
   ChevronDown,
+  Columns2,
   Copy,
+  Diff,
   Download,
   Hand,
+  Image as ImageIcon,
   Layers,
   MapPin,
   MousePointer2,
   Redo,
+  Spline,
   Undo,
 } from '../../ui/icons'
 import type { PanZoom } from '../../../hooks/usePanZoom'
@@ -26,33 +31,42 @@ import { exportsSelectionOnly } from '../../ui/exportToggles'
 import type { VectorFormat } from '../../../lib/export/vectorFormats'
 import { CheckerToggle } from '../../ui/CheckerToggle'
 import { Segmented } from '../../ui/controls'
-import { Select } from '../../ui/Select'
 import { Tooltip } from '../../ui/Tooltip'
 import { ZoomControls } from '../../ui/ZoomControls'
 import { StudioDesktopToolbar } from '../../studio/StudioBar'
 import { count } from './count'
 import type { Tool, ViewMode } from './types'
 
-const VIEW_MODES: { value: ViewMode; label: string; title?: string }[] = [
-  { value: 'split', label: 'Split' },
-  { value: 'traced', label: 'Traced' },
-  { value: 'original', label: 'Original' },
-  { value: 'overlay', label: 'Overlay' },
-  { value: 'difference', label: 'Difference', title: 'Where the trace disagrees with the original' },
+const VIEW_MODES: { value: ViewMode; label: string; title?: string; icon: typeof Blend }[] = [
+  { value: 'split', label: 'Split', icon: Columns2 },
+  { value: 'traced', label: 'Traced', icon: Spline },
+  { value: 'original', label: 'Original', icon: ImageIcon },
+  { value: 'overlay', label: 'Overlay', icon: Blend },
+  { value: 'difference', label: 'Difference', title: 'Where the trace disagrees with the original', icon: Diff },
 ]
+const VIEW_WORDS = VIEW_MODES.map(({ value, label, title }) => ({ value, label, title }))
+/** The same five as icons, each named by its tooltip. */
+const VIEW_ICONS = VIEW_MODES.map(({ value, label, title, icon: Icon }) => ({
+  value,
+  label: <Icon size={15} />,
+  title: title ? `${label}: ${title[0].toLowerCase()}${title.slice(1)}` : label,
+  ariaLabel: label,
+}))
 
 /** Written out in full so Tailwind's scanner sees each class. LABEL shows a
  *  button's text from the container width that fits them, SHORT its shorter form
- *  below that; SEGMENTS / PICKER swap the view-mode segmented control for a select
- *  below its width. A host's own buttons (HOST) take room of their own. */
+ *  below that; WORDS / ICONS swap the view modes' names for icons below
+ *  its width. A host's own buttons (HOST) take room of their own. */
 const LABEL = 'hidden @min-[68rem]:inline'
 const SHORT = '@min-[68rem]:hidden'
-const SEGMENTS = 'hidden @min-[52rem]:flex'
-const PICKER = '@min-[52rem]:hidden'
-const SEGMENTS_HOST = 'hidden @min-[68rem]:flex'
-const PICKER_HOST = '@min-[68rem]:hidden'
+const WORDS = 'hidden @min-[52rem]:flex'
+const ICONS = '@min-[52rem]:hidden'
+const WORDS_HOST = 'hidden @min-[68rem]:flex'
+const ICONS_HOST = '@min-[68rem]:hidden'
 /** Below this the fit button and the divider go; the zoom percentage still resets. */
 const ROOMY = '@max-[48rem]:hidden'
+/** And the view and tool icons stand closer, or the bar is a few pixels too wide at 1024. */
+const TIGHT = '@max-[48rem]:[&_button]:px-1.5'
 
 export function StudioToolbar({
   viewMode,
@@ -116,24 +130,21 @@ export function StudioToolbar({
   // The next step once there is a result, unless the host has one of its own.
   const downloadVariant = svgText && !onApply ? 'primary' : 'secondary'
   const hosted = Boolean(onApply)
+  // The host's own button is the next step there, so in a tight bar Download is its icon,
+  // unless it writes only a selection: that always has to be said.
+  const shortLabel = hosted && !selectionOnly ? `${SHORT} ${ROOMY}` : SHORT
   return (
     <StudioDesktopToolbar>
-      <div className={hosted ? SEGMENTS_HOST : SEGMENTS}>
-        <Segmented<ViewMode> ariaLabel="View" value={viewMode} onChange={setViewMode} options={VIEW_MODES} />
+      <div className={hosted ? WORDS_HOST : WORDS}>
+        <Segmented<ViewMode> ariaLabel="View" value={viewMode} onChange={setViewMode} options={VIEW_WORDS} />
       </div>
-      <div className={hosted ? PICKER_HOST : PICKER}>
-        <Select<ViewMode>
-          ariaLabel="View"
-          value={viewMode}
-          onChange={setViewMode}
-          options={VIEW_MODES.map(({ value, label }) => ({ value, label }))}
-          className="h-8"
-        />
+      <div className={`${hosted ? ICONS_HOST : ICONS} ${TIGHT}`}>
+        <Segmented<ViewMode> ariaLabel="View" value={viewMode} onChange={setViewMode} options={VIEW_ICONS} />
       </div>
       {/* Neither tool works on a view without the drawing. */}
       <div
         inert={viewMode === 'original' || viewMode === 'difference'}
-        className={viewMode === 'original' || viewMode === 'difference' ? 'opacity-50' : ''}
+        className={`${TIGHT} ${viewMode === 'original' || viewMode === 'difference' ? 'opacity-50' : ''}`}
       >
         <Segmented<Tool>
           ariaLabel="Tool"
@@ -196,14 +207,14 @@ export function StudioToolbar({
           <Tooltip label={downloadLabel} side="bottom">
             <Button
               variant={downloadVariant}
-              className="h-8 gap-1.5 rounded-r-none px-2.5 text-xs @min-[68rem]:px-3"
+              className={`h-8 gap-1.5 rounded-r-none px-2.5 text-xs @min-[68rem]:px-3 ${hosted ? '@max-[48rem]:px-2' : ''}`}
               icon={<Download size={14} />}
               onClick={() => onDownload()}
               disabled={!svgText}
               aria-label={downloadLabel}
             >
               <span className={LABEL}>{downloadLabel}</span>
-              <span className={SHORT}>{selectionOnly ? 'Selection' : 'Download'}</span>
+              <span className={shortLabel}>{selectionOnly ? 'Selection' : 'Download'}</span>
             </Button>
           </Tooltip>
           <FormatMenu
