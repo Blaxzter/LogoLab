@@ -65,8 +65,9 @@ export const CONTROL_DOCS: ControlDoc[] = [
     label: 'Smoothing',
     hint: 'Higher values trade small detail for smoother curves.',
     blurb:
-      'How much the pixel staircase along each edge is smoothed before curves are fitted to it. None follows every pixel: lots of nodes, with jagged edges kept as they are. Medium balances clean curves against accuracy. High melts small wiggles into long, sweeping Bézier curves with the fewest nodes, but fine detail and subtle bends soften. The fit itself always stays within one pixel; this only changes how much the edge is smoothed first.',
+      'How much the pixel staircase along each edge is smoothed before curves are fitted to it. None follows every pixel: lots of nodes, with jagged edges kept as they are. Medium balances clean curves against accuracy. High smooths a little more and uses the fewest nodes, but fine detail and subtle bends soften. The fit itself always stays within one pixel; this only changes how much the edge is smoothed first, so on a clean, sharp image you will see little difference.',
     example: synthetic('smoothing'),
+    baseOpts: { mode: 'mono' },
     variants: [
       { label: 'None', patch: { smoothing: 0 } },
       { label: 'Medium', patch: { smoothing: 50 } },
@@ -80,6 +81,7 @@ export const CONTROL_DOCS: ControlDoc[] = [
     blurb:
       'Removes tiny stray regions before tracing. None keeps every speck, including the anti-aliasing slivers along edges: accurate, but messy and heavy on nodes. Medium drops stray dots and fringe. High also merges small areas and near-identical colors. That gives the cleanest output, but it can swallow small details you meant to keep, like dots, thin outlines or punctuation.',
     example: synthetic('despeckle'),
+    baseOpts: { mode: 'mono' },
     variants: [
       { label: 'None', patch: { despeckle: 0 } },
       { label: 'Medium', patch: { despeckle: 50 } },
@@ -91,11 +93,10 @@ export const CONTROL_DOCS: ControlDoc[] = [
     label: 'Fidelity',
     hint: 'Snaps near-circles, near-lines and shared centers to exact shapes.',
     blurb:
-      'After tracing, near-circles, near-lines and shared centers are snapped to perfect shapes, but only when the snap moves the outline by less than this many pixels. Off keeps the traced outline exactly as it came out. The default (1.5px) straightens the obvious circles and lines. High (6px) lets shapes move further, which suits clean, regular icons; on organic artwork it can make shapes too regular.',
+      'After tracing, near-circles, near-lines and shared centers are snapped to perfect shapes, but only when the snap moves the outline by less than this many pixels. Off keeps the traced outline exactly as it came out. The default (1.5px) only allows corrections that are hard to see. High (6px) lets shapes move further, so a wobbly ring becomes a true circle, which suits clean, regular icons; on organic artwork it can make shapes too regular.',
     example: synthetic('fidelity'),
     variants: [
       { label: 'Off', patch: { fidelity: 0 } },
-      { label: 'Default', patch: { fidelity: 1.5 } },
       { label: 'High', patch: { fidelity: 6 } },
     ],
   },

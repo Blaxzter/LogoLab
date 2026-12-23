@@ -9,7 +9,7 @@
 //
 // Deterministic (seeded PRNG, no Math.random) so regenerating is a no-op diff.
 
-import type { EditableDoc, PathItem } from '../src/lib/path/types.ts'
+import type { EditableDoc, PathItem, SubPath } from '../src/lib/path/types.ts'
 import { ellipseSubPaths } from '../src/lib/path/model.ts'
 
 export type SceneKey = 'smoothing' | 'despeckle' | 'fidelity' | 'threshold' | 'overlaps'
@@ -30,6 +30,18 @@ function rng(seed: number): () => number {
 }
 
 const INK = '#27303f'
+/** Mono traces come back black, so the scenes traced in Mono are drawn in it. */
+const BLACK = '#000000'
+
+function rect(x: number, y: number, w: number, h: number): SubPath {
+  const corners: [number, number][] = [
+    [x, y],
+    [x + w, y],
+    [x + w, y + h],
+    [x, y + h],
+  ]
+  return { closed: true, nodes: corners.map(([cx, cy]) => ({ x: cx, y: cy, hIn: null, hOut: null, kind: 'corner' })) }
+}
 
 function polygon(id: string, fill: string, pts: [number, number][], extra: Partial<PathItem> = {}): PathItem {
   return {
@@ -45,104 +57,105 @@ function polygon(id: string, fill: string, pts: [number, number][], extra: Parti
   }
 }
 
-/** Smoothing: a disc with a finely rippled edge. Higher smoothing's pre-blur
- *  rounds the ripples; the curve fitter then needs fewer nodes. (Gentle on the
- *  crisp engine by design — the dramatic lever is the Potrace engine.) */
+/** Smoothing: a small leaf with a rough, pixelated edge, like a bad scan. On a clean
+ *  edge every setting draws the same curve, so the edge itself has to be the problem:
+ *  None follows each nick, Medium and High draw through more and more of them. */
 function smoothingScene(): Scene {
-  const W = 256,
-    H = 256,
-    cx = 128,
-    cy = 128
-  const rand = rng(7)
-  const N = 128
-  const pts: [number, number][] = []
-  for (let i = 0; i < N; i++) {
-    const a = (i / N) * Math.PI * 2
-    // Many small, high-frequency ripples (~1–2.5px): fine enough that the crisp
-    // pre-blur (0.35→0.9px) visibly rounds more of them as smoothing rises.
-    const r = 86 + 2.6 * Math.sin(a * 19) + 1.6 * Math.sin(a * 37 + 1.3) + (rand() - 0.5) * 1.6
-    pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r])
+  const N = 72
+  const rand = rng(29)
+  // The leaf is where two discs overlap; one byte per pixel, no anti-aliasing.
+  const inside = (x: number, y: number) => {
+    const u = x + 0.5
+    const v = y + 0.5
+    return (u - 66) ** 2 + (v - 66) ** 2 < 61 * 61 && (u - 6) ** 2 + (v - 6) ** 2 < 61 * 61
   }
-  return { width: W, height: H, doc: { viewBox: [0, 0, W, H], items: [polygon('blob', INK, pts)] } }
+  const clean = (x: number, y: number) => (inside(x, y) ? 1 : 0)
+  const runs: [number, number, number][] = []
+  for (let y = 0; y < N; y++) {
+    let start = -1
+    for (let x = 0; x <= N; x++) {
+      let on = x < N && inside(x, y)
+      if (x < N) {
+        const around = clean(x - 1, y) + clean(x + 1, y) + clean(x, y - 1) + clean(x, y + 1)
+        // Knock out or fill in some of the pixels right on the edge.
+        if ((on ? around < 4 : around > 0) && rand() < 0.12) on = !on
+      }
+      if (on && start < 0) start = x
+      if (!on && start >= 0) {
+        runs.push([start, y, x - start])
+        start = -1
+      }
+    }
+  }
+  const leaf = polygon('leaf', BLACK, [])
+  leaf.subPaths = runs.map(([x, y, w]) => rect(x, y, w, 1))
+  return { width: N, height: N, doc: { viewBox: [0, 0, N, N], items: [leaf] } }
 }
 
-/** Despeckle: a clean shape surrounded by stray specks of two sizes. Higher
- *  despeckle raises the turd-size cutoff, dropping the small specks then the
- *  larger ones — so the path count falls in clear steps. */
+/** Despeckle: a mug on a dusty scan. Two sizes of dust, one under the area Medium
+ *  drops and one between Medium's and High's, so it clears in two steps. */
 function despeckleScene(): Scene {
   const W = 256,
     H = 256
-  const rand = rng(42)
+  const rand = rng(5)
+  const disc = (cx: number, cy: number, rx: number, ry = rx) => ellipseSubPaths(cx, cy, rx, ry)![0]
+  const handle = polygon('handle', BLACK, [], { fillRule: 'evenodd' })
+  handle.subPaths = [disc(178, 132, 34), disc(178, 132, 20)]
   const items: PathItem[] = [
-    {
-      kind: 'path',
-      id: 'core',
-      fill: INK,
-      fillRule: 'nonzero',
-      subPaths: [ellipseSubPaths(128, 128, 58, 58)![0]],
-      visible: true,
-    },
+    polygon('mug', BLACK, [
+      [70, 84],
+      [170, 84],
+      [164, 196],
+      [76, 196],
+    ]),
+    handle,
   ]
-  // Two speck sizes: ~3px (area ~9) drops first, ~6px (area ~36) drops later.
-  const specks: { size: number; count: number }[] = [
-    { size: 3, count: 26 },
-    { size: 6, count: 16 },
+  const dust: { radius: number; count: number }[] = [
+    { radius: 1.6, count: 26 },
+    { radius: 3.4, count: 12 },
   ]
-  let k = 0
-  for (const { size, count } of specks) {
+  for (const { radius, count } of dust) {
     for (let i = 0; i < count; i++) {
-      // Keep specks out in the margin, clear of the core disc.
       let x = 0,
         y = 0
-      for (let t = 0; t < 12; t++) {
-        x = 18 + rand() * (W - 36)
-        y = 18 + rand() * (H - 36)
-        if (Math.hypot(x - 128, y - 128) > 78) break
+      // Keep the dust clear of the mug.
+      for (let t = 0; t < 40; t++) {
+        x = 14 + rand() * 228
+        y = 14 + rand() * 228
+        if (!(x > 56 && x < 226 && y > 70 && y < 210)) break
       }
-      const s = size
-      items.push(
-        polygon(`speck-${k++}`, INK, [
-          [x, y],
-          [x + s, y],
-          [x + s, y + s],
-          [x, y + s],
-        ]),
-      )
+      const speck = polygon(`dust-${items.length}`, BLACK, [])
+      speck.subPaths = [disc(x, y, radius, radius * (0.8 + rand() * 0.4))]
+      items.push(speck)
     }
   }
   return { width: W, height: H, doc: { viewBox: [0, 0, W, H], items } }
 }
 
-/** Fidelity: a slightly-wobbly near-circle and a near-straight bent bar. Higher
- *  fidelity lets the beautify pass snap them to a perfect ellipse / line. */
+/** Fidelity: three rings drawn by an unsteady hand. High may move an outline far
+ *  enough to make them true circles. */
 function fidelityScene(): Scene {
   const W = 256,
     H = 256
-  const rand = rng(99)
-  const cx = 128,
-    cy = 96,
-    R = 64
-  const N = 22
-  const ring: [number, number][] = []
-  for (let i = 0; i < N; i++) {
-    const a = (i / N) * Math.PI * 2
-    const r = R + (rand() - 0.5) * 5 // ±2.5px wobble — snaps under high fidelity
-    ring.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r])
+  const rand = rng(3)
+  const phase = [rand() * 6, rand() * 6, rand() * 6]
+  const ring = (id: string, fill: string, cx: number, cy: number, radius: number) => {
+    const pts: [number, number][] = []
+    for (let i = 0; i < 96; i++) {
+      const a = (i / 96) * Math.PI * 2
+      const wobble =
+        0.6 * Math.sin(3 * a + phase[0]) + 0.5 * Math.sin(5 * a + phase[1]) + 0.3 * Math.sin(7 * a + phase[2])
+      const r = radius + 2.5 * wobble
+      pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r])
+    }
+    return polygon(id, fill, pts)
   }
-  // A near-horizontal bar with a small kink at its midpoint.
-  const bar: [number, number][] = [
-    [40, 196],
-    [128, 193],
-    [216, 196],
-    [216, 206],
-    [128, 203],
-    [40, 206],
+  const items = [
+    ring('outer', INK, 128, 128, 104),
+    ring('middle', '#f4b740', 125, 130, 72),
+    ring('inner', INK, 130, 126, 34),
   ]
-  return {
-    width: W,
-    height: H,
-    doc: { viewBox: [0, 0, W, H], items: [polygon('ring', INK, ring), polygon('bar', INK, bar)] },
-  }
+  return { width: W, height: H, doc: { viewBox: [0, 0, W, H], items } }
 }
 
 /** Threshold (mono): a left→right grayscale ramp built from stepped-opacity

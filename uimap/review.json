@@ -161,18 +161,17 @@
    "id": "S10",
    "severity": "minor",
    "kind": "copy",
-   "status": "open",
+   "status": "fixed",
    "title": "The Impressum points to an EU dispute platform that has been shut down",
-   "what": "The \"Consumer dispute resolution\" section links to ec.europa.eu/consumers/odr. As far as I know the EU closed that platform on 20 July 2025; I did not open the link in this review.",
-   "why": "It sends people to a service that no longer exists, on a page whose point is being accurate.",
+   "what": "The \"Consumer dispute resolution\" section linked to ec.europa.eu/consumers/odr. The EU closed that platform on 20 July 2025; the address now redirects to a notice saying so.",
+   "why": "It sent people to a service that no longer exists, on a page whose point is being accurate.",
    "suggestion": "Drop the sentence with the link and keep the § 36 VSBG statement. This is a legal text, so the owner should confirm it.",
-   "reason": "This is legal text, so the site owner has to decide. If the EU platform is confirmed closed, remove the first sentence and the link under \"Consumer dispute resolution\" and keep the sentence about § 36 VSBG.",
    "code": [
     "src/components/legal/Impressum.tsx"
    ],
    "screen": "site-impressum",
-   "target": "a[href=\"https://ec.europa.eu/consumers/odr\"]",
-   "persona": "Nora"
+   "persona": "Nora",
+   "fix": "The sentence with the link is gone. The § 36 VSBG statement stays."
   },
   {
    "id": "S11",
@@ -1607,18 +1606,19 @@
    "id": "V18",
    "severity": "minor",
    "kind": "visual",
-   "status": "open",
+   "status": "fixed",
    "title": "Several info-dialog examples do not show the effect they describe",
-   "what": "On the dark checkerboard the synthetic input thumbnails are dark on dark and the Strokes results are black. For Smoothing (118/112/112 nodes), Despeckle (None and Medium both 140) and Fidelity (Off and Default both 34) the variants look the same, although the text names a difference.",
-   "why": "Someone opens this dialog to see what a slider does and learns that it does nothing.",
+   "what": "For Smoothing (118/112/112 nodes), Despeckle (None and Medium both 140) and Fidelity (Off and Default both 34) the example variants looked the same, although the text named a difference. On the dark checkerboard the drawings were also dark on dark.",
+   "why": "Someone opened this dialog to see what a slider does and learned that it does nothing.",
    "suggestion": "Put white paper behind the example thumbnails, and choose example art where the variants visibly differ.",
-   "reason": "Swapping it means regenerating the traces. Two runs of the generator gave different output on this Windows machine, and the committed previews are blessed on Linux. controlPreviews.generated.ts is unchanged.",
    "code": [
-    "src/components/vectorize/ControlInfoDialog.tsx:149"
+    "bench/previewScenes.ts",
+    "src/components/vectorize/controlDocs.ts"
    ],
    "screen": "vectorize-info",
    "target": "role=dialog",
-   "persona": "Karl"
+   "persona": "Karl",
+   "fix": "New example drawings: a leaf with a rough edge for Smoothing (45/26/22 nodes), a mug on a dusty scan for Despeckle (125/68/16) and wobbly rings for Fidelity. All sit on white paper. The Smoothing and Fidelity texts now say when to expect little change."
   },
   {
    "id": "V19",
@@ -3316,12 +3316,12 @@
    "id": "A23",
    "severity": "polish",
    "kind": "layout",
-   "status": "open",
+   "status": "declined",
    "title": "Button and tab labels spill out of their boxes when only the text is enlarged",
    "what": "With all text at 200%, two-line labels overlap the button edges ('Auto-remove (corners)', 'Try an example logo'), 'Icon sheet' in the header is cut at the top and 'How it works' covers the button below. Browser zoom is fine, so this only hits people with a larger font setting.",
    "why": "The buttons have a fixed height and their text may wrap.",
    "suggestion": ".btn: replace height: 2.25rem with min-height: 2.25rem plus a little block padding, and add whitespace-nowrap to the header tab links. The h-8 and h-9 utilities on single buttons still fix the height; change only the full-width ones that can wrap to min-h-*.",
-   "reason": "Letting the shared button grow breaks the many places that set a fixed height on it. It needs a pass over every toolbar. Zooming the page works; only enlarging the text alone is affected.",
+   "reason": "The owner decided to leave this: zooming the page to 200% works, and only a text-only enlargement is affected. Fixing it would need a pass over every toolbar.",
    "code": [
     "src/index.css"
    ],

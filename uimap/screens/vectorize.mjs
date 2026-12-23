@@ -266,7 +266,7 @@ export const SCREENS = [
     note: 'Behind the (i) beside every setting.',
     setup: async (page) => {
       await open(page, 'Petals')
-      await button(page, 'What does Region detail do?').click()
+      await button(page, 'What does Smoothing do?').click()
       await page
         .getByRole('dialog')
         .getByText(/nodes$/)
