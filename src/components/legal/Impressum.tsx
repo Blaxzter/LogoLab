@@ -47,11 +47,7 @@ export default function Impressum() {
 
       <h2>Consumer dispute resolution</h2>
       <p>
-        The EU Commission provides a platform for online dispute resolution (ODR):{' '}
-        <a href="https://ec.europa.eu/consumers/odr" target="_blank" rel="noreferrer">
-          https://ec.europa.eu/consumers/odr
-        </a>
-        . We are neither obligated nor willing to participate in dispute resolution proceedings before a consumer
+        We are neither obligated nor willing to participate in dispute resolution proceedings before a consumer
         arbitration board (§ 36 VSBG).
       </p>
 
