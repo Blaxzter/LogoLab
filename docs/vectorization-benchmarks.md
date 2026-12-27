@@ -8660,13 +8660,16 @@ Against the input (`bench/abVsSource.ts`): 1 closer (IBM gradients, 0.011 → 0.
 22 ties, the largest rise +0.001. Path segments over all lanes 96,044 → 96,099. Looked at one by
 one, the movers are mostly boundaries inside a posterized ramp (`freeform-blend`, Firefox, Mercedes,
 nebula, `radial-glow`), where a curve sits up to a few pixels elsewhere and neither place is in the art.
-Four are worth naming:
+Five are worth naming:
 
 - `logo-mastercard`, `overlap` and `logo-firefox`, stacked: another shape is completed under its
   neighbour. The two circles of Mastercard and of `overlap` hide equal areas, so the last bits pick
   which one is whole (Mastercard: the yellow before, the red now). The light anti-aliasing line
   moves with it: from one edge of Mastercard's lens to the other, onto a Firefox band edge that had
   none, and off `overlap`'s lens.
+- `freeform-blend`, stacked: a white sliver between the ochre and the yellow band, where the page shows
+  through, is wider than in either old trace. At 2048 px, near-white pixels where the source has none:
+  23 (old, Windows), 24 (old, Linux), 57 (now). Mean ΔE 3.053 to 3.054.
 - `nebula`, stacked with gradients off: a gap of a few pixels that shows the page is wider (one
   pixel is now fully white). It was there before on both platforms, and the Linux trace already
   had it at this size. The gap itself is an open defect of the stacked output.
