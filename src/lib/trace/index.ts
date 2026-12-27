@@ -19,7 +19,7 @@ import { DEFAULT_BEAUTIFY_OPTIONS, type BeautifyOptions } from './beautify.ts'
 import { uniteBackgroundGradient, type BackgroundUnion } from './backgroundLayer.ts'
 import { tracePlanar, type PlanarTrace } from './planarAssemble.ts'
 import { solveBoundaries, type SolveColor, type SolveImage } from './planarSolve.ts'
-import type { SnappedShapes } from './planarShapes.ts'
+import { keepShapes, type SnappedShapes } from './planarShapes.ts'
 import { underlapTiledEdges } from './planarUnderlap.ts'
 import { monoLabels, MONO_INK, MONO_PAPER } from './mono.ts'
 import { hasOpaqueBorder, paperColor, paperItem } from '../path/paper.ts'
@@ -461,15 +461,16 @@ export async function traceImage(
     )
     weldConvergedJunctions(topology.vertices, topology.edges, trace.loopsByLabel, width, height, reseated)
     if (fitOpts.boundarySolve && solve) {
-      solveBoundaries({
+      const solved = solveBoundaries({
         vertices: topology.vertices,
         edges: topology.edges,
         loopsByLabel: trace.loopsByLabel,
         through: trace.through,
-        shapes,
-        tune: fitOpts.solveTune,
         ...solve,
       })
+      if (solved && shapes && fitOpts.keepShapes) {
+        keepShapes({ ...topology, shapes, fidelity: beautifyOpts.fidelity, width, height })
+      }
     }
     return { topology, edges: edgeMap(topology) }
   }

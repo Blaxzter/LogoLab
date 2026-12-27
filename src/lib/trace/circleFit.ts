@@ -215,55 +215,6 @@ export function maxEllipseToPolyDev(pts: Vec[], e: Ellipse, samples = 128): numb
   return Math.sqrt(worst)
 }
 
-/** Directions the deviation is read in (5° apart). */
-const DEV_BINS = 72
-/** Below this (px, rms) a deviation is the raster's own and says nothing. */
-const DRAWN_MIN_RMS = 0.2
-/** How alike (correlation) the two sides have to be. */
-const DRAWN_MIN_EVEN = 0.7
-
-/**
- * Does the outline miss the ellipse the same way on opposite sides of its centre? Then it was
- * drawn that way: a letter's o, an ellipse a little off round, a rounded square. An unsteady hand
- * or a coarse raster does not repeat itself across the middle. Read over the directions the lines
- * reach on both sides; with less than half of them there is no telling, and the answer is no.
- *
- * Measured on 355 closed outlines of logos-cc0 and svgemoji-v0 that the snap took for a circle or
- * an ellipse (docs/vectorization-benchmarks.md §49.3).
- */
-export function drawnOffEllipse(lines: { pts: Vec[]; closed: boolean }[], e: Ellipse): boolean {
-  const sum = new Float64Array(DEV_BINS)
-  const count = new Uint32Array(DEV_BINS)
-  const scale = Math.min(e.rx, e.ry)
-  for (const { pts, closed } of lines) {
-    for (let i = 0; i < (closed ? pts.length : pts.length - 1); i++) {
-      const p = pts[i]
-      const q = pts[(i + 1) % pts.length]
-      for (let k = 0; k < 8; k++) {
-        const x = (p.x + ((q.x - p.x) * k) / 8 - e.cx) / e.rx
-        const y = (p.y + ((q.y - p.y) * k) / 8 - e.cy) / e.ry
-        const b = Math.floor((Math.atan2(y, x) / (2 * Math.PI) + 1) * DEV_BINS) % DEV_BINS
-        sum[b] += (Math.hypot(x, y) - 1) * scale
-        count[b]++
-      }
-    }
-  }
-  const half = DEV_BINS / 2
-  const pairs: [number, number][] = []
-  for (let b = 0; b < half; b++)
-    if (count[b] && count[b + half]) pairs.push([sum[b] / count[b], sum[b + half] / count[b + half]])
-  if (pairs.length < half / 2) return false
-  let mean = 0
-  for (const [a, b] of pairs) mean += (a + b) / (2 * pairs.length)
-  let power = 0
-  let even = 0
-  for (const [a, b] of pairs) {
-    power += (a - mean) ** 2 + (b - mean) ** 2
-    even += 2 * (a - mean) * (b - mean)
-  }
-  return Math.sqrt(power / (2 * pairs.length)) > DRAWN_MIN_RMS && even > DRAWN_MIN_EVEN * power
-}
-
 /** Solve a 4×4 linear system by Gaussian elimination with partial pivoting. */
 function solve4(M: number[][], b: number[]): number[] | null {
   const n = b.length
@@ -334,12 +285,8 @@ export function arcSlice(cx: number, cy: number, r: number, from: Vec, to: Vec, 
     const t = af + step * i
     const p: Vec = i === 0 ? from : i === nSeg ? to : { x: cx + r * Math.cos(t), y: cy + r * Math.sin(t) }
     const td = tan(t)
-    // The handles go with the circle: an end pinned half a pixel off it must not carry the
-    // whole piece along.
-    const on: Vec =
-      Math.abs(Math.hypot(p.x - cx, p.y - cy) - r) < 1e-6 ? p : { x: cx + r * Math.cos(t), y: cy + r * Math.sin(t) }
-    const hIn = i === 0 ? null : { x: on.x - hLen * td.x, y: on.y - hLen * td.y }
-    const hOut = i === nSeg ? null : { x: on.x + hLen * td.x, y: on.y + hLen * td.y }
+    const hIn = i === 0 ? null : { x: p.x - hLen * td.x, y: p.y - hLen * td.y }
+    const hOut = i === nSeg ? null : { x: p.x + hLen * td.x, y: p.y + hLen * td.y }
     nodes.push({ x: p.x, y: p.y, hIn, hOut, kind: i === 0 || i === nSeg ? 'corner' : 'smooth' })
   }
   return nodes

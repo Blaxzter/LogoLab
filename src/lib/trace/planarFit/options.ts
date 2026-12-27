@@ -176,8 +176,11 @@ export interface PlanarFitOptions {
    * Only effective where the caller hands over the source and the region colours.
    */
   boundarySolve: boolean
-  /** Diagnostic overrides for the solve's constants (DEFAULT_SOLVE_TUNE). */
-  solveTune?: Partial<import('../planarSolve.ts').SolveTune>
+  /**
+   * Put the shapes beautify snapped back after the solve, fitted to the outline it found
+   * (planarShapes.ts). Off, the solve's word is final and a snap within its reach is undone.
+   */
+  keepShapes: boolean
   /**
    * Underlap (planarUnderlap.ts): in a stacked output, the shape behind a shared edge draws a
    * hidden copy of it reaching under the shape in front, so the page or the layer beneath does
@@ -251,6 +254,7 @@ export const DEFAULT_PLANAR_FIT: PlanarFitOptions = {
   fillets: true,
   arcArms: true,
   boundarySolve: true,
+  keepShapes: true,
   underlap: true,
 }
 

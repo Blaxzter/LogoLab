@@ -1,15 +1,14 @@
-// A shape beautify snapped is still that shape after the boundary solve (issue #79): the solve
-// moves it by its centre and radii (src/lib/trace/planarShapes.ts), not point by point.
+// A shape beautify snapped is still that shape after the boundary solve (issue #79): it is put back,
+// fitted to the outline the solve found, unless that outline says it was drawn another way
+// (src/lib/trace/planarShapes.ts).
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Resvg } from '@resvg/resvg-js'
 import type { SharedEdge } from '../src/lib/path/types.ts'
 import { decodePng } from '../src/lib/png/decode.ts'
-import { drawnOffEllipse, fitCircle, flatten } from '../src/lib/trace/circleFit.ts'
+import { fitCircle, flatten } from '../src/lib/trace/circleFit.ts'
 import { DEFAULT_VECTORIZE_OPTIONS, traceImage, type VectorizeOptions } from '../src/lib/trace/index.ts'
-import { DEFAULT_BEAUTIFY_OPTIONS } from '../src/lib/trace/beautify.ts'
-import { planarBeautify } from '../src/lib/trace/planarBeautify.ts'
-import type { SnappedShapes } from '../src/lib/trace/planarShapes.ts'
+import { keepShapes, type SnappedShapes } from '../src/lib/trace/planarShapes.ts'
 import { ensureImageData } from '../bench/nodeHarness.ts'
 
 ensureImageData()
@@ -87,7 +86,7 @@ test('a ring its crossings cut into arcs is one circle after the solve', async (
   assert.ok(pts.length > 60, `${pts.length} points on the arcs`)
   assert.ok(worst < 0.1, `an arc strays ${worst} px from the ring`)
   // Its junctions slid along the ring to where the bar cuts it.
-  for (const e of arcs) assert.ok(Math.abs(Math.abs(e.nodes[0].x - 128) - 20) < 0.1, `junction at ${e.nodes[0].x}`)
+  for (const e of arcs) assert.ok(Math.abs(Math.abs(e.nodes[0].x - 128) - 20) < 0.2, `junction at ${e.nodes[0].x}`)
 })
 
 test('an outline drawn off round is not forced round: a letter o keeps its shape', async () => {
@@ -101,9 +100,8 @@ test('an outline drawn off round is not forced round: a letter o keeps its shape
   assert.ok(Math.max(...off) < 0.3, `${Math.max(...off)} px off the drawn outline`)
 })
 
-/** What beautify reports as snapped for a graph of these edges. */
-const snapped = (edges: SharedEdge[], fidelity = 1.5): SnappedShapes => {
-  let shapes: SnappedShapes | undefined
+/** The edges after keepShapes, as if beautify had snapped them all and the solve had left them so. */
+const keep = (edges: SharedEdge[], shapes: Partial<SnappedShapes>, fidelity = 1.5): SharedEdge[] => {
   const vertices = edges.flatMap((e) =>
     e.closed
       ? []
@@ -112,101 +110,214 @@ const snapped = (edges: SharedEdge[], fidelity = 1.5): SnappedShapes => {
           { id: e.endVertex!, x: e.nodes[e.nodes.length - 1].x, y: e.nodes[e.nodes.length - 1].y },
         ],
   )
-  const loops = new Map([[0, edges.map((e) => [{ edge: e.id, reversed: false }])]])
-  planarBeautify(
-    { vertices, edges },
-    loops,
-    { ...DEFAULT_BEAUTIFY_OPTIONS, fidelity },
-    { onShapes: (q) => (shapes = q) },
-  )
-  return shapes!
-}
-
-test('a side that strays to both sides stays straight, one that bows does not', () => {
-  const side = (id: number, y: number, h1: number, h2: number): SharedEdge => ({
-    id,
-    closed: false,
-    startVertex: id * 2,
-    endVertex: id * 2 + 1,
-    nodes: [
-      { x: 0, y, hIn: null, hOut: { x: 32, y: y + h1 }, kind: 'corner' },
-      { x: 96, y, hIn: { x: 64, y: y + h2 }, hOut: null, kind: 'corner' },
-    ],
+  keepShapes({
+    vertices,
+    edges,
+    shapes: { circles: [], ellipses: [], rings: [], lines: [], offFrame: [], ...shapes },
+    fidelity,
+    width: 400,
+    height: 400,
   })
-  // 0.9 px to either side; 1.2 px to one, where two chords in a row would meet at 6°; 0.3 px.
-  assert.deepEqual(snapped([side(1, 0, 3, -3), side(2, 50, 1.6, 1.6), side(3, 100, 0.4, 0.4)]).lines, [1, 3])
+  return edges
+}
+/** An edge through these points. */
+const polyline = (id: number, pts: [number, number][], closed = false): SharedEdge => ({
+  id,
+  closed,
+  startVertex: closed ? null : id * 2,
+  endVertex: closed ? null : id * 2 + 1,
+  nodes: pts.map(([x, y]) => ({ x, y, hIn: null, hOut: null, kind: 'smooth' as const })),
+})
+
+test('a side that strays to both sides goes straight, a bowed one and an S keep their shape', () => {
+  const side = (id: number, off: (t: number) => number): SharedEdge =>
+    polyline(
+      id,
+      Array.from({ length: 49 }, (_, i) => [100 + i * 2, id * 50 + off(i / 48)]),
+    )
+  const edges = [
+    side(1, (t) => 0.9 * Math.sin(4 * Math.PI * t)),
+    side(2, (t) => 1.2 * Math.sin(Math.PI * t)),
+    side(3, (t) => 0.9 * Math.sin(2 * Math.PI * t)),
+    side(4, (t) => 0.1 * Math.sin(Math.PI * t)),
+  ]
+  keep(edges, { lines: [1, 2, 3, 4] })
+  assert.deepEqual(
+    edges.map((e) => e.nodes.length === 2),
+    [true, false, false, true],
+  )
 })
 
 test('circles share a radius or a centre only where their own outlines leave it open', () => {
   const ring = (id: number, cx: number, r: number, wobble: number): SharedEdge => {
     const at = (a: number): number => r + wobble * Math.sin(3 * a + id)
-    const nodes = Array.from({ length: 120 }, (_, i) => {
-      const a = (i / 120) * Math.PI * 2
-      return {
-        x: cx + at(a) * Math.cos(a),
-        y: 100 + at(a) * Math.sin(a),
-        hIn: null,
-        hOut: null,
-        kind: 'smooth' as const,
-      }
-    })
-    return { id, closed: true, nodes }
+    return polyline(
+      id,
+      Array.from({ length: 120 }, (_, i) => {
+        const a = (i / 120) * Math.PI * 2
+        return [cx + at(a) * Math.cos(a), 200 + at(a) * Math.sin(a)]
+      }),
+      true,
+    )
   }
+  const kept = (a: SharedEdge, b: SharedEdge, centre: number, radius: number) =>
+    keep([a, b], {
+      circles: [
+        { edge: 1, centre: 0, radius: 0 },
+        { edge: 2, centre, radius },
+      ],
+    }).map(circleOf)
   // Two crisp discs 0.8 px apart in size are two sizes; drawn by an unsteady hand, one.
-  const crisp = snapped([ring(1, 100, 80.9, 0), ring(2, 300, 80.1, 0)])
-  assert.equal(crisp.discs.length, 2)
-  assert.notEqual(crisp.discs[0].rx, crisp.discs[1].rx)
-  const loose = snapped([ring(1, 100, 80.9, 1), ring(2, 300, 80.1, 1)])
-  assert.equal(loose.discs.length, 2)
-  assert.equal(loose.discs[0].rx, loose.discs[1].rx)
+  const crisp = kept(ring(1, 100, 80.9, 0), ring(2, 300, 80.1, 0), 1, 0)
+  assert.ok(Math.abs(crisp[0].r - crisp[1].r - 0.8) < 0.05, `${crisp[0].r} and ${crisp[1].r}`)
+  const loose = kept(ring(1, 100, 80.9, 1), ring(2, 300, 80.1, 1), 1, 0)
+  assert.ok(Math.abs(loose[0].r - loose[1].r) < 1e-3, `${loose[0].r} and ${loose[1].r}`)
   // The same for a centre.
-  const apart = snapped([ring(1, 100, 80, 0), ring(2, 100.6, 40, 0)])
-  assert.notEqual(apart.discs[0].cx, apart.discs[1].cx)
-  const one = snapped([ring(1, 100, 80, 1), ring(2, 100.6, 40, 1)])
-  assert.equal(one.discs[0].cx, one.discs[1].cx)
+  const apart = kept(ring(1, 200, 80, 0), ring(2, 200.6, 40, 0), 0, 1)
+  assert.ok(Math.abs(apart[1].cx - apart[0].cx - 0.6) < 0.05, `${apart[0].cx} and ${apart[1].cx}`)
+  const one = kept(ring(1, 200, 80, 1), ring(2, 200.6, 40, 1), 0, 1)
+  assert.ok(Math.abs(one[1].cx - one[0].cx) < 1e-3, `${one[0].cx} and ${one[1].cx}`)
 })
 
-test('drawnOffEllipse tells an even deviation from an unsteady one', () => {
-  const line = (radius: (a: number) => number) => {
-    const pts = Array.from({ length: 200 }, (_, i) => {
-      const a = (i / 200) * Math.PI * 2
-      return { x: radius(a) * Math.cos(a), y: radius(a) * Math.sin(a) }
-    })
-    return [{ pts, closed: true }]
+test('a hole drawn off centre in a small icon stays there', async () => {
+  // 0.3 of a 16-unit box is under half a pixel at 24 px.
+  for (const w of [20, 24, 32]) {
+    const u = w / 16
+    const at = (x: number): number => x * u
+    const [disc, hole] = discs(
+      (
+        await trace(
+          w,
+          `<circle cx="${at(8)}" cy="${at(8)}" r="${at(6.3)}" fill="#d22"/><circle cx="${at(8.3)}" cy="${at(8)}" r="${at(3)}" fill="#fff"/>`,
+        )
+      ).edges,
+      w,
+    ).sort((a, b) => b.r - a.r)
+    assert.ok(
+      Math.abs(hole.cx - disc.cx - 0.3 * u) < 0.12,
+      `${w} px: ${hole.cx - disc.cx} px off centre, drawn ${0.3 * u}`,
+    )
   }
-  const round = { cx: 0, cy: 0, rx: 40, ry: 40 }
-  assert.equal(
-    drawnOffEllipse(
-      line((a) => 40 + 0.8 * Math.cos(2 * a)),
-      round,
-    ),
-    true,
+})
+
+test('an oval a fraction of a pixel off round stays an oval', async () => {
+  const topo = await trace(96, '<ellipse cx="48" cy="48" rx="28.7" ry="29.3" fill="#223"/>')
+  const e = topo.edges.find((q) => q.closed && !q.nodes.some((n) => n.x === 0))!
+  const pts = flatten({ nodes: e.nodes, closed: true })
+  const span = (k: 'x' | 'y'): number => Math.max(...pts.map((p) => p[k])) - Math.min(...pts.map((p) => p[k]))
+  assert.ok(Math.abs(span('y') - span('x') - 1.2) < 0.25, `${span('y') - span('x')} px taller than wide, drawn 1.2`)
+})
+
+test('a rounded rectangle half behind a second colour is not two circles', async () => {
+  // Each half is an arc within Fidelity of a circle, seen from one side only (supertokens' padlock).
+  const [x0, y0, x1, y1, q] = [34, 22, 66, 66, 15]
+  const topo = await trace(
+    100,
+    `<path d="M12 82Q26 66 34 42H66Q74 66 88 82Z" fill="#ff9933"/><rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" rx="${q}" fill="#2a2e35"/>`,
   )
-  assert.equal(
-    drawnOffEllipse(
-      line((a) => 40 + 0.8 * Math.cos(4 * a)),
-      round,
-    ),
-    true,
+  const off = (p: { x: number; y: number }): number => {
+    const dx = Math.abs(p.x - (x0 + x1) / 2) - (x1 - x0) / 2 + q
+    const dy = Math.abs(p.y - (y0 + y1) / 2) - (y1 - y0) / 2 + q
+    return Math.abs(Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0) - q)
+  }
+  const body = topo.edges.filter((e) => e.nodes.every((n) => off(n) < 3))
+  assert.ok(body.length >= 2, `${body.length} pieces of the rounded rectangle`)
+  const worst = Math.max(...body.flatMap((e) => flatten({ nodes: e.nodes, closed: e.closed })).map(off))
+  assert.ok(worst < 0.4, `${worst} px off the drawn rectangle`)
+})
+
+test('an edge that meets no snapped shape is what the solve made of it', async () => {
+  // A wobbly disc beside a letter: solved with the disc as one more unknown, the letter moved too.
+  const body =
+    `<path fill="#27303f" d="${wobbly(60, 64, 40, 1)}"/>` +
+    '<path fill="#27303f" d="M120 100V40Q120 24 138 24T158 42V100H146V46Q146 36 138 36T132 46V100Z"/>'
+  const kept = await trace(192, body)
+  const solved = await trace(192, body, { planarFit: { keepShapes: false } })
+  const same = (e: SharedEdge): boolean =>
+    JSON.stringify(e.nodes) === JSON.stringify(solved.edges.find((o) => o.id === e.id)?.nodes)
+  const disc = kept.edges.filter((e) => e.nodes.every((n) => n.x > 1 && n.x < 110))
+  assert.equal(disc.length, 1)
+  assert.equal(same(disc[0]), false, 'the disc was put back')
+  for (const e of kept.edges) if (e !== disc[0]) assert.ok(same(e), `edge ${e.id} moved`)
+})
+
+test('a junction moves along the edges that meet the ring, and they keep their curve', () => {
+  // A ring of r 50 cut by a slanted line, solved to a radius that varies by a pixel.
+  const at = (a: number): [number, number] => {
+    const r = 50 + 0.8 * Math.sin(5 * a)
+    return [200 + r * Math.cos(a), 200 + r * Math.sin(a)]
+  }
+  const arc = (from: number, to: number): [number, number][] =>
+    Array.from({ length: 41 }, (_, i) => at(from + ((to - from) * i) / 40))
+  const [p, q] = [at(0.5), at(0.5 + Math.PI)]
+  const mk = (id: number, pts: [number, number][], a: number, b: number): SharedEdge => ({
+    ...polyline(id, pts),
+    startVertex: a,
+    endVertex: b,
+  })
+  const spoke: [number, number] = [320, 300]
+  const edges = [
+    mk(1, arc(0.5, 0.5 + Math.PI), 1, 2),
+    mk(2, arc(0.5 + Math.PI, 0.5 + 2 * Math.PI), 2, 1),
+    mk(3, [p, spoke], 1, 3),
+    mk(4, [q, [80, 200]], 2, 4),
+  ]
+  const vertices = [
+    { id: 1, x: p[0], y: p[1] },
+    { id: 2, x: q[0], y: q[1] },
+    { id: 3, x: spoke[0], y: spoke[1] },
+    { id: 4, x: 80, y: 200 },
+  ]
+  const kept = keepShapes({
+    vertices,
+    edges,
+    shapes: { circles: [], ellipses: [], rings: [[1, 2]], lines: [], offFrame: [] },
+    fidelity: 1.5,
+    width: 400,
+    height: 400,
+  })
+  assert.equal(kept, 1)
+  const [v] = vertices
+  // Still on the line the spoke was, and every edge there ends on it exactly.
+  const cross = (v.x - p[0]) * (spoke[1] - p[1]) - (v.y - p[1]) * (spoke[0] - p[0])
+  assert.ok(Math.abs(cross) / Math.hypot(spoke[0] - p[0], spoke[1] - p[1]) < 1e-6)
+  assert.ok(Math.hypot(v.x - p[0], v.y - p[1]) > 0.1, 'the junction moved')
+  for (const n of [edges[0].nodes[0], edges[1].nodes[edges[1].nodes.length - 1], edges[2].nodes[0]]) {
+    assert.deepEqual([n.x, n.y], [v.x, v.y])
+  }
+  assert.deepEqual([edges[2].nodes[1].x, edges[2].nodes[1].y], spoke)
+})
+
+test('a circle is kept for an unsteady outline, not for one drawn another way', () => {
+  const kept = (radius: (a: number) => number, from = 0, to = 200): boolean => {
+    const pts = Array.from({ length: to - from + 1 }, (_, i): [number, number] => {
+      const a = ((from + i) / 200) * Math.PI * 2
+      return [200 + radius(a) * Math.cos(a), 200 + radius(a) * Math.sin(a)]
+    })
+    const whole = to - from === 200
+    const e = polyline(1, whole ? pts.slice(0, -1) : pts, whole)
+    keep([e], whole ? { circles: [{ edge: 1, centre: 0, radius: 0 }] } : { rings: [[1]] })
+    return e.nodes.length < 10
+  }
+  assert.ok(
+    kept((a) => 40 + 0.8 * Math.sin(3 * a)),
+    'uneven',
   )
-  assert.equal(
-    drawnOffEllipse(
-      line((a) => 40 + 0.8 * Math.sin(3 * a)),
-      round,
-    ),
-    false,
+  assert.ok(
+    kept((a) => 40 + 0.1 * Math.cos(4 * a)),
+    'the solve’s own unevenness',
   )
-  assert.equal(
-    drawnOffEllipse(
-      line((a) => 40 + 0.2 * Math.cos(4 * a)),
-      round,
-    ),
-    false,
-    'the raster’s own unevenness',
+  assert.ok(!kept((a) => 40 + 0.8 * Math.cos(2 * a)), 'an oval')
+  assert.ok(!kept((a) => 40 + 0.8 * Math.cos(4 * a)), 'a rounded square')
+  // Slack's disc, cut flat at one side.
+  assert.ok(!kept((a) => Math.min(40, 38.8 / Math.max(1e-6, Math.cos(a)))), 'a flat cut')
+  // Seen from one side only there is nothing to compare: it has to lie on the circle.
+  assert.ok(!kept((a) => 40 + 0.8 * Math.cos(4 * a), 0, 110), 'half a rounded square')
+  assert.ok(!kept((a) => 40 + 0.8 * Math.sin(5 * a), 0, 110), 'half an unsteady circle')
+  assert.ok(
+    kept(() => 40, 0, 110),
+    'an arc',
   )
-  // Seen from one side only there is nothing to compare.
-  const half = line((a) => 40 + 0.8 * Math.cos(4 * a))[0].pts.slice(0, 100)
-  assert.equal(drawnOffEllipse([{ pts: half, closed: false }], round), false)
 })
 
 test('a disc touching the frame leaves no strip of page along it', async () => {

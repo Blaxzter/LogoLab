@@ -1,446 +1,661 @@
-// Snapped shapes in the boundary solve: an edge beautify turned into a circle, an ellipse or an
-// arc of a ring moves in the solve as that shape, by its centre and radii, not point by point.
+// Shapes that outlive the boundary solve (issue #79). Beautify snaps near-circles, near-lines and
+// rings to exact shapes; the solve (planarSolve.ts) then moves every point by itself, back onto the
+// pixels the snap had moved it away from, and the snap is gone from the output.
 //
-// Free, the solve pulls every node of a snapped circle back onto the pixels it was snapped away
-// from, and the snap is gone from the output (issue #79). Held where the snap put it, the edge
-// keeps an error the raster shows plainly. As a shape it goes to the best circle the raster has.
+// So once the solve is done, each snapped shape is put back, fitted to the outline the solve found:
+// the best circle the raster has, not the one the snap guessed. The solve itself knows nothing of
+// shapes. An edge that shares no junction with one is exactly what the solve made of it, and the
+// ones that do keep their curve, cut or lengthened to where the shape now meets it.
 //
-// The solve's unknowns are a flat vector of point coordinates. A tied point is not one of them:
-// its two coordinates are functions of a few shape unknowns appended behind the points (a centre
-// coordinate, a radius, a junction's place along its circle). `linearise` tabulates the
-// derivatives of those functions, so the solver's Jacobian passes run on points as before and
-// `push` / `pull` carry a step out to them and a gradient back.
-//
-// Circles the relation solver reconciled name the same unknown for a shared centre or radius,
-// so they still share it afterwards.
+// The solved outline is also the evidence. It lies on the art's edge to about a tenth of a pixel,
+// so what it says about an outline (an unsteady hand, or a letter's o) is the art's own.
 
-import type { SharedEdge, Vec, Vertex } from '../path/types'
+import type { PathNode, SharedEdge, Vec, Vertex } from '../path/types'
+import {
+  anchorSignedArea,
+  arcSlice,
+  type Circle,
+  type Ellipse,
+  fitCircle,
+  fitEllipse,
+  makeCircleSubPath,
+  makeEllipseSubPath,
+  maxEllipseDev,
+  maxEllipseToPolyDev,
+  maxRadialDev,
+} from './circleFit.ts'
+import { edgeCrossings } from './edgeCrossings.ts'
+import { cubicAt, segmentControls, segmentCount } from '../path/geometry.ts'
 
-/** What beautify snapped. `params` holds the shape parameters (px); shapes name them by index. */
+/** What beautify snapped, by edge id. */
 export interface SnappedShapes {
-  params: number[]
-  /** Closed edges drawn as one ellipse; a circle names one radius twice. */
-  discs: { edge: number; cx: number; cy: number; rx: number; ry: number }[]
-  /** Open edges drawn as an arc of a circle (a ring its junctions cut into pieces). */
-  arcs: { edge: number; cx: number; cy: number; r: number }[]
+  /** Closed edges drawn as one circle. Circles the relation solver gave one centre (one radius)
+   *  carry the same number there. */
+  circles: { edge: number; centre: number; radius: number }[]
+  /** Closed edges drawn as one ellipse. */
+  ellipses: number[]
+  /** Rings their junctions cut into arcs: the open edges of each. */
+  rings: number[][]
   /** Open edges replaced by their chord. */
   lines: number[]
+  /** Junctions a ring's snap moved off the raster's frame, and the sides (x, y) they were on. */
+  offFrame: { vertex: number; x: number | null; y: number | null }[]
 }
 
-/** The point indices of one node, -1 = no such handle. */
-export interface NodeRefs {
-  anchor: number
-  hIn: number
-  hOut: number
-}
-
-export interface ShapeBinding {
-  /** Unknowns appended behind the points' coordinates. */
-  extra: number
-  /** Indices (into `edges`) of the edges that move as their shape. */
-  edges: ReadonlySet<number>
-  /** 1 = the point is a function of the shape unknowns. */
-  tied: Uint8Array
-  /** The appended unknowns' current values and the values the fit gave them. */
-  start: Float64Array
-  origin: Float64Array
-  /** Pairs / singles of appended unknowns limited together: a centre, a radius, a slide. */
-  groups: number[][]
-  /** The unknowns a tied point depends on. */
-  deps: (point: number) => readonly number[]
-  placeVertices: (z: Float64Array) => void
-  placeEdges: (z: Float64Array) => void
-  linearise: (z: Float64Array) => void
-  /** Carry a step in the unknowns out to the tied points. */
-  push: (dz: Float64Array) => void
-  /** Carry the tied points' gradient back to the unknowns. */
-  pull: (g: Float64Array) => void
-  /** Add `k` × the derivative of one tied coordinate to `add`, unknown by unknown. */
-  row: (coordinate: number, k: number, add: (unknown: number, v: number) => void) => void
-  /** Write the solved parameters back into `shapes.params`. */
-  save: (z: Float64Array) => void
-}
-
-interface BindInput {
+export interface KeepShapesInput {
+  /** The solved graph, changed in place. */
+  vertices: Vertex[]
+  edges: SharedEdge[]
   shapes: SnappedShapes
-  edges: readonly SharedEdge[]
-  vertices: readonly Vertex[]
-  nodeRefs: readonly NodeRefs[][]
-  vertexPoint: ReadonlyMap<number, number>
-  /** Points in the solve; their coordinates come first in the unknowns. */
-  points: number
-  /** The raster: a junction on its frame stays on it. */
+  /** The Fidelity the shapes were snapped with (px). */
+  fidelity: number
   width: number
   height: number
-  /** The parameters and the junctions as the fit placed them, and how far one may move. */
-  originParams: readonly number[]
-  originVertices: ReadonlyMap<number, Vec>
-  maxMove: number
 }
 
-/** An edge further than this (px) from the shape it was reported as is no longer that shape
- *  (the weld moved its junction, say) and solves freely. */
-const SHAPE_TOL = 0.5
-/** An arc's end may stand off more: a disc touching the frame meets it in half a pixel row. */
-const END_TOL = 1
+/** The default Fidelity, at which the limits below were measured; they grow with it. */
+const DEFAULT_FIDELITY = 1.5
+/** An ellipse has a parameter more to fit with than a circle: most outlines it comes within the
+ *  whole Fidelity of are the counter of a letter. It has to come this much closer. */
+const ELLIPSE_SHARE = 1 / 3
+/** Below this (px, rms) an outline's deviation from a shape is the solve's own and says nothing
+ *  about the art. */
+const OWN_RMS = 0.1
+/** An unsteady outline strays all along the shape. One that strays further than this times its rms
+ *  does it in one place: a disc with a flat cut at one side. */
+const MAX_PEAK = 2.5
+/** How alike (correlation) the deviations on opposite sides of a shape are when it was drawn
+ *  that way, read in EVEN_BINS directions. */
+const MIN_EVEN = 0.7
+const EVEN_BINS = 72
+/** The solve places a crisp disc's centre and radius to about this (px). */
+const SHARE_FLOOR = 0.1
+/** How far a junction may end from where the solve had it, as a share of Fidelity. */
+const MAX_MOVE_SHARE = 1.5
+/** A junction the art runs smoothly through (a break under SMOOTH, deg) may not gain more than
+ *  this, or the shape has put a kink where there was none. */
+const SMOOTH_BREAK = 20
+const MAX_BREAK_GAIN = 3
+/** A side strays about its chord, and is not bowed, when it lies this evenly on both sides of it
+ *  (mean ÷ rms: an arc has 0.9) and changes sides at least this often (an S does once). */
+const MAX_BOW = 0.5
+const MIN_SIDE_CHANGES = 2
 const FRAME = 1e-3
-/** Sine of the smallest angle at which a circle cuts the frame rather than touching it. */
-const FRAME_CROSS_MIN = 1 / 3
-/** Step of the central differences (px). */
-const H = 1e-4
-const TWO_PI = Math.PI * 2
-const wrap = (a: number): number => a - TWO_PI * Math.round(a / TWO_PI)
 
-type Get = (i: number) => number
-
-/** One function of the unknowns: `eval` writes the coordinates in `out` order of `coords`. */
-interface Block {
-  coords: number[]
-  deps: number[]
-  eval: (get: Get, out: number[]) => void
-  /** deps.length values per coordinate. */
-  m: Float64Array
+interface CircleShape extends Circle {
+  edges: number[]
+  closed: boolean
 }
 
-interface CircleRef {
-  cx: number
-  cy: number
-  r: number
-}
+/** One shape to put back; `edges` are the ids it owns. */
+type Shape =
+  | ({ kind: 'circle' } & CircleShape)
+  | { kind: 'ellipse'; edges: number[]; e: Ellipse }
+  | { kind: 'line'; edges: number[] }
 
 /**
- * Tie the solve's points to the shapes, or return null when there is nothing to tie. The graph
- * is read as it lies: a shape's parameters are `shapes.params`, a junction's place on its circle
- * is wherever it is now.
+ * Put the snapped shapes back into the solved graph. A shape the solved outline contradicts, or
+ * whose place in the graph would cross an edge or kink a smooth outline, is left as the solve has
+ * it. Returns how many were kept.
  */
-export function bindShapes(input: BindInput): ShapeBinding | null {
-  const { shapes, edges, vertices, nodeRefs, vertexPoint, width, height, maxMove } = input
-  const base = input.points * 2
-  const at = new Map(edges.map((e, i) => [e.id, i]))
-  const P = shapes.params
-  const start: number[] = [...P]
-  const origin: number[] = [...input.originParams]
-  const groups: number[][] = []
-  const seen = new Set<number>()
-  const group = (...ps: number[]): void => {
-    const fresh = ps.filter((p) => !seen.has(p))
-    for (const p of fresh) seen.add(p)
-    if (fresh.length) groups.push(fresh)
-  }
-  const tied = new Uint8Array(input.points)
-  const tiedEdges = new Set<number>()
-  const vertexBlocks: Block[] = []
-  const edgeBlocks: Block[] = []
-  const block = (coords: number[], deps: number[], ev: Block['eval']): Block => {
-    for (const c of coords) tied[c >> 1] = 1
-    return { coords, deps, eval: ev, m: new Float64Array(coords.length * deps.length) }
-  }
-
-  // --- whole ellipses: every point is centre + radius × a fixed direction ---
-  for (const d of shapes.discs) {
-    const ei = at.get(d.edge)
-    if (ei === undefined || !edges[ei].closed) continue
-    const coords: number[] = []
-    const unit: number[] = []
-    let ok = P[d.rx] > 0 && P[d.ry] > 0
-    edges[ei].nodes.forEach((n, i) => {
-      const r = nodeRefs[ei][i]
-      const ux = (n.x - P[d.cx]) / P[d.rx]
-      const uy = (n.y - P[d.cy]) / P[d.ry]
-      if (Math.abs(Math.hypot(ux, uy) - 1) * Math.max(P[d.rx], P[d.ry]) > SHAPE_TOL) ok = false
-      for (const [p, v] of [
-        [r.anchor, n],
-        [r.hIn, n.hIn],
-        [r.hOut, n.hOut],
-      ] as [number, Vec | null][]) {
-        if (p < 0 || !v) continue
-        coords.push(p * 2, p * 2 + 1)
-        unit.push((v.x - P[d.cx]) / P[d.rx], (v.y - P[d.cy]) / P[d.ry])
-      }
-    })
-    if (!ok) continue
-    const [cx, cy, rx, ry] = [base + d.cx, base + d.cy, base + d.rx, base + d.ry]
-    const deps = rx === ry ? [cx, cy, rx] : [cx, cy, rx, ry]
-    edgeBlocks.push(
-      block(coords, deps, (get, out) => {
-        for (let i = 0; i < unit.length; i += 2) {
-          out[i] = get(cx) + get(rx) * unit[i]
-          out[i + 1] = get(cy) + get(ry) * unit[i + 1]
-        }
-      }),
-    )
-    tiedEdges.add(ei)
-    group(d.cx, d.cy)
-    group(d.rx)
-    group(d.ry)
-  }
-
-  // --- arcs: the ones that still lie on their circle ---
-  interface Arc {
-    ei: number
-    c: CircleRef
-    dir: number
-    total: number
-  }
-  const arcs: Arc[] = []
-  for (const a of shapes.arcs) {
-    const ei = at.get(a.edge)
-    if (ei === undefined) continue
-    const e = edges[ei]
-    const first = e.nodes[0]
-    const last = e.nodes[e.nodes.length - 1]
-    if (e.closed || e.nodes.length < 2 || !first.hOut || e.startVertex == null || e.endVertex == null) continue
-    if (!vertexPoint.has(e.startVertex) || !vertexPoint.has(e.endVertex)) continue
-    const [cx, cy, r] = [P[a.cx], P[a.cy], P[a.r]]
-    const off = (n: Vec): number => Math.abs(Math.hypot(n.x - cx, n.y - cy) - r)
-    if (e.nodes.some((n) => off(n) > (n === first || n === last ? END_TOL : SHAPE_TOL))) continue
-    const dir = (first.x - cx) * (first.hOut.y - first.y) - (first.y - cy) * (first.hOut.x - first.x) >= 0 ? 1 : -1
-    const sweep = (Math.atan2(last.y - cy, last.x - cx) - Math.atan2(first.y - cy, first.x - cx)) * dir
-    const total = ((sweep % TWO_PI) + TWO_PI) % TWO_PI || TWO_PI
-    if (total / (e.nodes.length - 1) > Math.PI * 0.75) continue
-    arcs.push({ ei, c: { cx: base + a.cx, cy: base + a.cy, r: base + a.r }, dir, total })
-  }
-
-  // --- junctions on those arcs ---
-  const circlesAt = new Map<number, CircleRef[]>()
-  for (const a of arcs) {
-    for (const vid of [edges[a.ei].startVertex!, edges[a.ei].endVertex!]) {
-      const list = circlesAt.get(vid) ?? []
-      if (!list.some((c) => c.cx === a.c.cx)) list.push(a.c)
-      circlesAt.set(vid, list)
-    }
-  }
-  const vertexBlock = new Map<number, Block>()
-  for (const v of vertices) {
-    const list = circlesAt.get(v.id)
-    const p = vertexPoint.get(v.id)
-    if (!list || p === undefined) continue
-    const now: Get = (i) => start[i - base]
-    const o = input.originVertices.get(v.id) ?? v
-    const frameX = Math.abs(v.x) < FRAME || Math.abs(v.x - width) < FRAME
-    const frameY = Math.abs(v.y) < FRAME || Math.abs(v.y - height) < FRAME
-    let deps: number[]
-    let raw: (get: Get) => Vec
-    if (frameX || frameY) {
-      // On the frame: where the circle cuts it, on the side the junction is on. A circle that
-      // only touches the frame cuts it anywhere along a stretch: there the junction slides along
-      // the frame by itself, as any other does, and is as good as on the circle wherever it is.
-      const { cx, cy, r } = list[0]
-      const fixed = frameX ? v.x : v.y
-      const [along, across] = frameX ? [cy, cx] : [cx, cy]
-      if ((frameX && frameY) || Math.abs((frameX ? v.y : v.x) - now(along)) < FRAME_CROSS_MIN * now(r)) continue
-      deps = [cx, cy, r]
-      const side = (frameX ? v.y : v.x) >= now(along) ? 1 : -1
-      raw = (get) => {
-        const h = get(along) + side * Math.sqrt(Math.max(0, get(r) ** 2 - (fixed - get(across)) ** 2))
-        return frameX ? { x: fixed, y: h } : { x: h, y: fixed }
-      }
-    } else if (list.length > 1) {
-      // Where two rings cross. Of several pairs, the crossing the junction is nearest to.
-      const near: Vec = { x: v.x, y: v.y }
-      let best: { a: CircleRef; b: CircleRef; d: number } | null = null
-      for (let i = 0; i < list.length; i++) {
-        for (let j = i + 1; j < list.length; j++) {
-          const x = crossing(now, list[i], list[j], near)
-          const d = Math.hypot(x.x - v.x, x.y - v.y)
-          if (!best || d < best.d) best = { a: list[i], b: list[j], d }
-        }
-      }
-      const { a, b } = best!
-      deps = [a.cx, a.cy, a.r, b.cx, b.cy, b.r]
-      raw = (get) => crossing(get, a, b, near)
-    } else {
-      // On one ring: free to slide along it, since the edge that ends there has a place.
-      const { cx, cy, r } = list[0]
-      const [ox, oy, r0] = [input.originParams[cx - base], input.originParams[cy - base], input.originParams[r - base]]
-      const th0 = Math.atan2(o.y - oy, o.x - ox)
-      const slide = base + start.length
-      start.push(r0 * wrap(Math.atan2(v.y - now(cy), v.x - now(cx)) - th0))
-      origin.push(0)
-      groups.push([slide - base])
-      deps = [cx, cy, r, slide]
-      raw = (get) => {
-        const th = th0 + get(slide) / r0
-        return { x: get(cx) + get(r) * Math.cos(th), y: get(cy) + get(r) * Math.sin(th) }
-      }
-    }
-    // A junction the weld left a little off its circle keeps that offset. Two rings that nearly
-    // touch cross at a point that runs away from any small move of them: it stops at the limit.
-    const r0 = raw((i) => start[i - base])
-    const [dx, dy] = [v.x - r0.x, v.y - r0.y]
-    const limit = Math.max(maxMove, Math.hypot(v.x - o.x, v.y - o.y))
-    const b = block([p * 2, p * 2 + 1], deps, (get, out) => {
-      const q = raw(get)
-      const mx = q.x + dx - o.x
-      const my = q.y + dy - o.y
-      const l = Math.hypot(mx, my)
-      const k = l > limit ? limit / l : 1
-      out[0] = o.x + mx * k
-      out[1] = o.y + my * k
-    })
-    vertexBlocks.push(b)
-    vertexBlock.set(v.id, b)
-  }
-
-  for (const { ei, c, dir, total } of arcs) {
-    const e = edges[ei]
-    const end = (vid: number): Pick<Block, 'deps' | 'eval'> => {
-      const b = vertexBlock.get(vid)
-      if (b) return b
-      const p = vertexPoint.get(vid)! * 2
-      return {
-        deps: [p, p + 1],
-        eval: (get, out) => {
-          out[0] = get(p)
-          out[1] = get(p + 1)
-        },
-      }
-    }
-    const from = end(e.startVertex!)
-    const to = end(e.endVertex!)
-    const refs = nodeRefs[ei]
-    const pieces = e.nodes.length - 1
-    const coords: number[] = []
-    // Per coordinate pair: the piece's angle it sits at, and which of the node's points it is.
-    const parts: { i: number; side: number }[] = []
-    refs.forEach((r, i) => {
-      for (const [p, side] of [
-        [i > 0 && i < pieces ? r.anchor : -1, 0],
-        [r.hIn, -1],
-        [r.hOut, 1],
-      ]) {
-        if (p < 0) continue
-        coords.push(p * 2, p * 2 + 1)
-        parts.push({ i, side })
-      }
-    })
-    const a: number[] = [0, 0]
-    const b: number[] = [0, 0]
-    edgeBlocks.push(
-      block(coords, [...new Set([c.cx, c.cy, c.r, ...from.deps, ...to.deps])], (get, out) => {
-        from.eval(get, a)
-        to.eval(get, b)
-        const [cx, cy, r] = [get(c.cx), get(c.cy), get(c.r)]
-        const a0 = Math.atan2(a[1] - cy, a[0] - cx)
-        const sweep = total + wrap((Math.atan2(b[1] - cy, b[0] - cx) - a0) * dir - total)
-        const step = sweep / pieces
-        const h = (4 / 3) * Math.tan(step / 4) * r
-        parts.forEach(({ i, side }, k) => {
-          const th = a0 + dir * step * i
-          out[k * 2] = cx + r * Math.cos(th) - side * h * dir * Math.sin(th)
-          out[k * 2 + 1] = cy + r * Math.sin(th) + side * h * dir * Math.cos(th)
-        })
-      }),
-    )
-    tiedEdges.add(ei)
-    group(c.cx - base, c.cy - base)
-    group(c.r - base)
-  }
-  if (tiedEdges.size === 0) return null
-
-  const blocks = [...vertexBlocks, ...edgeBlocks]
-  /** Coordinate → its block and its row there. */
-  const rowAt = new Map<number, { b: Block; i: number }>()
-  for (const b of blocks) b.coords.forEach((c, i) => rowAt.set(c, { b, i }))
-  const place = (list: Block[], z: Float64Array): void => {
-    const out: number[] = []
-    for (const b of list) {
-      b.eval((i) => z[i], out)
-      for (let i = 0; i < b.coords.length; i++) z[b.coords[i]] = out[i]
-    }
-  }
-  return {
-    extra: start.length,
-    edges: tiedEdges,
-    tied,
-    start: Float64Array.from(start),
-    origin: Float64Array.from(origin),
-    groups,
-    deps: (point) => rowAt.get(point * 2)?.b.deps ?? [],
-    placeVertices: (z) => place(vertexBlocks, z),
-    placeEdges: (z) => place(edgeBlocks, z),
-    linearise: (z) => {
-      const lo: number[] = []
-      const hi: number[] = []
-      for (const b of blocks) {
-        const n = b.deps.length
-        for (let j = 0; j < n; j++) {
-          const d = b.deps[j]
-          b.eval((i) => (i === d ? z[i] - H : z[i]), lo)
-          b.eval((i) => (i === d ? z[i] + H : z[i]), hi)
-          for (let i = 0; i < b.coords.length; i++) b.m[i * n + j] = (hi[i] - lo[i]) / (2 * H)
-        }
-      }
-    },
-    push: (dz) => {
-      for (const b of blocks) {
-        const n = b.deps.length
-        for (let i = 0; i < b.coords.length; i++) {
-          let s = 0
-          for (let j = 0; j < n; j++) s += b.m[i * n + j] * dz[b.deps[j]]
-          dz[b.coords[i]] = s
-        }
-      }
-    },
-    pull: (g) => {
-      for (const b of blocks) {
-        const n = b.deps.length
-        for (let i = 0; i < b.coords.length; i++) {
-          const v = g[b.coords[i]]
-          if (v === 0) continue
-          for (let j = 0; j < n; j++) g[b.deps[j]] += b.m[i * n + j] * v
-          g[b.coords[i]] = 0
-        }
-      }
-    },
-    row: (c, k, add) => {
-      const at = rowAt.get(c)!
-      const n = at.b.deps.length
-      for (let j = 0; j < n; j++) add(at.b.deps[j], k * at.b.m[at.i * n + j])
-    },
-    save: (z) => {
-      for (let i = 0; i < P.length; i++) P[i] = z[base + i]
-    },
-  }
-}
-
-/** Where two circles cross, on `near`'s side of the line through their centres; where they do not
- *  meet, the point between them on it. */
-function crossing(get: Get, a: CircleRef, b: CircleRef, near: Vec): Vec {
-  const [ax, ay, ar] = [get(a.cx), get(a.cy), get(a.r)]
-  const dx = get(b.cx) - ax
-  const dy = get(b.cy) - ay
-  const d = Math.hypot(dx, dy) || 1e-9
-  const t = (ar * ar - get(b.r) ** 2 + d * d) / (2 * d)
-  const h = Math.sqrt(Math.max(0, ar * ar - t * t))
-  const side = (near.x - ax) * -dy + (near.y - ay) * dx >= 0 ? 1 : -1
-  return { x: ax + (t * dx - side * h * dy) / d, y: ay + (t * dy + side * h * dx) / d }
-}
-
-/** Edge id → every edge id that moves with it: they share a centre, a radius or a junction. */
-export function shapeKin(shapes: SnappedShapes, edges: readonly SharedEdge[]): Map<number, number[]> {
-  const parent = new Map<string, string>()
-  const find = (k: string): string => {
-    let p = parent.get(k) ?? k
-    while (p !== (parent.get(p) ?? p)) p = parent.get(p)!
-    parent.set(k, p)
-    return p
-  }
-  const join = (a: string, b: string): void => void parent.set(find(a), find(b))
+export function keepShapes(input: KeepShapesInput): number {
+  const { edges, vertices, fidelity } = input
   const byId = new Map(edges.map((e) => [e.id, e]))
-  for (const d of shapes.discs) for (const p of [d.cx, d.cy, d.rx, d.ry]) join(`e${d.edge}`, `p${p}`)
-  for (const a of shapes.arcs) {
-    for (const p of [a.cx, a.cy, a.r]) join(`e${a.edge}`, `p${p}`)
-    const e = byId.get(a.edge)
-    for (const v of [e?.startVertex, e?.endVertex]) if (v != null) join(`e${a.edge}`, `v${v}`)
+  const shapes = findShapes(input, byId)
+  if (shapes.length === 0) return 0
+  const solved = {
+    vertices: vertices.map((v) => ({ x: v.x, y: v.y })),
+    nodes: edges.map((e) => e.nodes),
   }
-  const ids = [...shapes.discs, ...shapes.arcs].map((s) => s.edge)
-  const groups = new Map<string, number[]>()
-  for (const id of ids) {
-    const k = find(`e${id}`)
-    const g = groups.get(k)
-    if (g) g.push(id)
-    else groups.set(k, [id])
+  const reset = (): void => {
+    vertices.forEach((v, i) => Object.assign(v, solved.vertices[i]))
+    edges.forEach((e, i) => (e.nodes = solved.nodes[i].map((n) => ({ ...n }))))
   }
-  return new Map(ids.map((id) => [id, groups.get(find(`e${id}`))!]))
+  const were = edgeCrossings(edges)
+  const out = new Set<Shape>()
+  // Each pass leaves at least one more shape out, or is the last.
+  for (;;) {
+    reset()
+    const kept = shapes.filter((s) => !out.has(s))
+    const touched = new Map<number, Shape[]>()
+    const failed = place(input, byId, kept, touched, fidelity * MAX_MOVE_SHARE)
+    if (failed.size === 0 && kept.length > 0) {
+      for (const key of edgeCrossings(edges, new Set(touched.keys()))) {
+        if (were.has(key)) continue
+        for (const id of key.split(':')) for (const s of touched.get(Number(id)) ?? []) failed.add(s)
+      }
+    }
+    if (failed.size === 0) return kept.length
+    for (const s of failed) out.add(s)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Which shapes the solved outline bears out
+// ---------------------------------------------------------------------------
+
+/** An edge as points about a pixel apart, so every stretch of it counts by its length. */
+function outlineOf(e: SharedEdge): Vec[] {
+  const pts: Vec[] = []
+  const count = segmentCount(e)
+  for (let seg = 0; seg < count; seg++) {
+    const { p0, c1, c2, p3 } = segmentControls(e, seg)
+    const len =
+      Math.hypot(c1.x - p0.x, c1.y - p0.y) + Math.hypot(c2.x - c1.x, c2.y - c1.y) + Math.hypot(p3.x - c2.x, p3.y - c2.y)
+    const n = Math.max(4, Math.min(512, Math.ceil(len)))
+    for (let k = 0; k < n; k++) pts.push(cubicAt(p0, c1, c2, p3, k / n))
+  }
+  if (!e.closed) pts.push({ x: e.nodes[e.nodes.length - 1].x, y: e.nodes[e.nodes.length - 1].y })
+  return pts
+}
+
+/** The circle nearest the points: the algebraic fit, then Gauss-Newton on the radial distances
+ *  (on an arc the algebraic fit reads the radius small). */
+function nearestCircle(pts: Vec[]): Circle | null {
+  let c = fitCircle(pts)
+  for (let it = 0; c && it < 8; it++) {
+    const m = [0, 0, 0, 0, 0, 0]
+    const b = [0, 0, 0]
+    for (const p of pts) {
+      const d = Math.hypot(p.x - c.cx, p.y - c.cy) || 1e-9
+      const ux = (p.x - c.cx) / d
+      const uy = (p.y - c.cy) / d
+      const res = d - c.r
+      m[0] += ux * ux
+      m[1] += ux * uy
+      m[2] += ux
+      m[3] += uy * uy
+      m[4] += uy
+      m[5] += 1
+      b[0] += ux * res
+      b[1] += uy * res
+      b[2] += res
+    }
+    const c0 = m[3] * m[5] - m[4] * m[4]
+    const c1 = m[2] * m[4] - m[1] * m[5]
+    const c2 = m[1] * m[4] - m[2] * m[3]
+    const det = m[0] * c0 + m[1] * c1 + m[2] * c2
+    if (!(Math.abs(det) > 1e-9)) break
+    const dx = (c0 * b[0] + c1 * b[1] + c2 * b[2]) / det
+    const dy = (c1 * b[0] + (m[0] * m[5] - m[2] * m[2]) * b[1] + (m[1] * m[2] - m[0] * m[4]) * b[2]) / det
+    const dr = (c2 * b[0] + (m[1] * m[2] - m[0] * m[4]) * b[1] + (m[0] * m[3] - m[1] * m[1]) * b[2]) / det
+    c = { cx: c.cx + dx, cy: c.cy + dy, r: c.r + dr }
+    if (!(c.r > 0)) return null
+    if (Math.hypot(dx, dy, dr) < 1e-6) break
+  }
+  return c
+}
+
+function findShapes(input: KeepShapesInput, byId: ReadonlyMap<number, SharedEdge>): Shape[] {
+  const { shapes, fidelity, width, height } = input
+  const out: Shape[] = []
+  const own = (OWN_RMS * fidelity) / DEFAULT_FIDELITY
+  const isCircle = (lines: Vec[][], c: Circle): boolean =>
+    lines.every((l) => maxRadialDev(l, c) <= fidelity) && bearsOut(lines, { ...c, rx: c.r, ry: c.r }, own)
+
+  const discs: { shape: CircleShape; dev: number; centre: number; radius: number }[] = []
+  for (const { edge, centre, radius } of shapes.circles) {
+    const e = byId.get(edge)
+    if (!e?.closed || e.nodes.length < 3) continue
+    const pts = outlineOf(e)
+    const c = nearestCircle(pts)
+    if (!c || !isCircle([pts], c)) continue
+    discs.push({ shape: { ...c, edges: [edge], closed: true }, dev: maxRadialDev(pts, c), centre, radius })
+  }
+  shareWithin(
+    discs,
+    (d) => d.centre,
+    (d) => [d.shape.cx, d.shape.cy],
+    (d, [cx, cy]) => Object.assign(d.shape, { cx, cy }),
+  )
+  shareWithin(
+    discs,
+    (d) => d.radius,
+    (d) => [d.shape.r],
+    (d, [r]) => Object.assign(d.shape, { r }),
+  )
+  for (const d of discs) out.push({ kind: 'circle', ...d.shape })
+
+  for (const id of shapes.ellipses) {
+    const e = byId.get(id)
+    if (!e?.closed || e.nodes.length < 3) continue
+    const pts = outlineOf(e)
+    const ell = fitEllipse(pts)
+    const near = fidelity * ELLIPSE_SHARE
+    if (!ell || maxEllipseDev(pts, ell) > near || maxEllipseToPolyDev(pts, ell) > near) continue
+    if (!bearsOut([pts], ell, own)) continue
+    out.push({ kind: 'ellipse', edges: [id], e: ell })
+  }
+
+  for (const ring of shapes.rings) {
+    const arcs = ring.map((id) => byId.get(id)).filter((e) => e !== undefined && !e.closed && e.nodes.length > 1)
+    if (arcs.length === 0) continue
+    // Within a pixel of the frame the outline is where the frame cuts it off, not where it was drawn.
+    const inside = (p: Vec): boolean => Math.min(p.x, p.y, width - p.x, height - p.y) > 1
+    const lines = arcs.map((e) => outlineOf(e!).filter(inside))
+    const c = nearestCircle(lines.flat())
+    if (!c || !isCircle(lines, c)) continue
+    out.push({ kind: 'circle', ...c, edges: arcs.map((e) => e!.id), closed: false })
+  }
+
+  for (const id of shapes.lines) {
+    const e = byId.get(id)
+    if (!e || e.closed || e.nodes.length < 2 || isLine(e)) continue
+    if (isStraight(outlineOf(e), fidelity, own)) out.push({ kind: 'line', edges: [id] })
+  }
+  return out
+}
+
+const isLine = (e: SharedEdge): boolean => e.nodes.length === 2 && !e.nodes[0].hOut && !e.nodes[1].hIn
+
+/**
+ * Circles beautify gave one value (a centre, a radius) keep one, their mean by size, when none is
+ * further from it than its own outline is unsteady: the solve reads a crisp disc's centre to a
+ * tenth of a pixel, and a hole half a pixel off centre was drawn there.
+ */
+function shareWithin<T extends { dev: number; shape: Circle }>(
+  items: T[],
+  key: (t: T) => number,
+  get: (t: T) => number[],
+  set: (t: T, v: number[]) => void,
+): void {
+  const groups = new Map<number, T[]>()
+  for (const t of items) groups.set(key(t), [...(groups.get(key(t)) ?? []), t])
+  for (const g of groups.values()) {
+    if (g.length < 2) continue
+    let weight = 0
+    const mean = get(g[0]).map(() => 0)
+    for (const t of g) {
+      weight += t.shape.r
+      get(t).forEach((v, i) => (mean[i] += v * t.shape.r))
+    }
+    for (let i = 0; i < mean.length; i++) mean[i] /= weight
+    const off = (t: T): number => Math.hypot(...get(t).map((v, i) => v - mean[i]))
+    if (g.every((t) => off(t) <= Math.max(SHARE_FLOOR, t.dev))) for (const t of g) set(t, mean)
+  }
+}
+
+const rms = (d: number[]): number => Math.sqrt(d.reduce((s, v) => s + v * v, 0) / d.length)
+
+/**
+ * Do these outlines say they are this circle or ellipse? Yes when they lie on it (to `own`, rms),
+ * or stray from it as an unsteady hand does: all along it, and not the same way on opposite sides
+ * of the centre. One that does was drawn so: an oval, a letter's o, a rounded square. Where fewer
+ * than half the directions have a far side to compare with (an arc on one side of its circle)
+ * there is no telling, and only lying on it counts: a rounded rectangle half behind something
+ * reads as such an arc.
+ */
+function bearsOut(lines: readonly Vec[][], e: Ellipse, own: number): boolean {
+  const radius = Math.min(e.rx, e.ry)
+  const sum = new Float64Array(EVEN_BINS)
+  const count = new Uint32Array(EVEN_BINS)
+  const off: number[] = []
+  for (const p of lines.flat()) {
+    const x = (p.x - e.cx) / e.rx
+    const y = (p.y - e.cy) / e.ry
+    const d = (Math.hypot(x, y) - 1) * radius
+    const b = Math.floor((Math.atan2(y, x) / (2 * Math.PI) + 1) * EVEN_BINS) % EVEN_BINS
+    sum[b] += d
+    count[b]++
+    off.push(d)
+  }
+  const spread = rms(off)
+  if (spread <= own) return true
+  if (off.some((d) => Math.abs(d) > MAX_PEAK * spread)) return false
+  const half = EVEN_BINS / 2
+  const pairs: [number, number][] = []
+  for (let b = 0; b < half; b++)
+    if (count[b] && count[b + half]) pairs.push([sum[b] / count[b], sum[b + half] / count[b + half]])
+  if (pairs.length < half / 2) return false
+  let mean = 0
+  for (const [a, b] of pairs) mean += (a + b) / (2 * pairs.length)
+  let power = 0
+  let even = 0
+  for (const [a, b] of pairs) {
+    power += (a - mean) ** 2 + (b - mean) ** 2
+    even += 2 * (a - mean) * (b - mean)
+  }
+  return even <= MIN_EVEN * power
+}
+
+/** The same for a side and its chord: on it, or straying to both sides of it all along. */
+function isStraight(pts: Vec[], fidelity: number, own: number): boolean {
+  const a = pts[0]
+  const b = pts[pts.length - 1]
+  const len = Math.hypot(b.x - a.x, b.y - a.y)
+  if (!(len > 0)) return false
+  const off = pts.map((p) => ((p.x - a.x) * (b.y - a.y) - (p.y - a.y) * (b.x - a.x)) / len)
+  const spread = rms(off)
+  if (off.some((d) => Math.abs(d) > fidelity)) return false
+  if (spread <= own) return true
+  const mean = off.reduce((s, d) => s + d, 0) / off.length
+  const sides = off.filter((d) => Math.abs(d) > own).map(Math.sign)
+  const changes = sides.filter((s, i) => i > 0 && s !== sides[i - 1]).length
+  return Math.abs(mean) <= MAX_BOW * spread && changes >= MIN_SIDE_CHANGES
+}
+
+// ---------------------------------------------------------------------------
+// Putting them back
+// ---------------------------------------------------------------------------
+
+/** One end of an edge at a junction. */
+interface Arm {
+  e: SharedEdge
+  start: boolean
+}
+
+/** Every junction's arms. */
+function armsByVertex(edges: readonly SharedEdge[]): Map<number, Arm[]> {
+  const out = new Map<number, Arm[]>()
+  const add = (v: number | null | undefined, arm: Arm): void => {
+    if (v == null) return
+    const list = out.get(v)
+    if (list) list.push(arm)
+    else out.set(v, [arm])
+  }
+  for (const e of edges) {
+    if (e.closed) continue
+    add(e.startVertex, { e, start: true })
+    add(e.endVertex, { e, start: false })
+  }
+  return out
+}
+
+/** Draw `shapes` into the graph. Returns the ones that do not fit in it; `touched` receives every
+ *  edge that changed, with the shapes that changed it. */
+function place(
+  input: KeepShapesInput,
+  byId: ReadonlyMap<number, SharedEdge>,
+  shapes: readonly Shape[],
+  touched: Map<number, Shape[]>,
+  maxMove: number,
+): Set<Shape> {
+  const { edges, vertices, width, height } = input
+  const failed = new Set<Shape>()
+  const touch = (id: number, s: Shape): void => void touched.set(id, [...(touched.get(id) ?? []), s])
+  const owner = new Map<number, Shape>()
+  for (const s of shapes) {
+    for (const id of s.edges) {
+      owner.set(id, s)
+      touch(id, s)
+    }
+  }
+  const armsAt = armsByVertex(edges)
+  // Where each arc passed, for the way round, before its junctions move.
+  const mids = new Map<number, Vec>()
+  for (const s of shapes) {
+    if (s.kind !== 'circle' || s.closed) continue
+    for (const id of s.edges) {
+      const pts = outlineOf(byId.get(id)!)
+      mids.set(id, pts[pts.length >> 1])
+    }
+  }
+
+  const sideOf = new Map(input.shapes.offFrame.map((o) => [o.vertex, o]))
+  const checks: { arms: Arm[]; was: Vec[]; by: Shape[] }[] = []
+  for (const v of vertices) {
+    const arms = armsAt.get(v.id) ?? []
+    const by = [...new Set(arms.map((a) => owner.get(a.e.id)).filter((s) => s !== undefined))]
+    if (by.length === 0) continue
+    const rings = by.filter((s) => s.kind === 'circle')
+    // The snap took a junction on the raster's frame radially onto its circle, up to half a pixel
+    // inside, where the page shows through beside it. A kept ring's goes back.
+    const { x = null, y = null } = (rings.length > 0 && sideOf.get(v.id)) || {}
+    const on = { x: x ?? v.x, y: y ?? v.y }
+    const frameX = Math.abs(on.x) < FRAME || Math.abs(on.x - width) < FRAME
+    const frameY = Math.abs(on.y) < FRAME || Math.abs(on.y - height) < FRAME
+    // What an outline does where the picture ends is no kink in it.
+    if (!frameX && !frameY) checks.push({ arms, was: arms.map(leaving), by })
+    if (rings.length === 0) continue
+    // Whatever is no ring here keeps its curve, up to the ring.
+    const others = arms.filter((a) => owner.get(a.e.id)?.kind !== 'circle')
+    let at: Vec | null = null
+    if (frameX || frameY) {
+      at = frameX && frameY ? on : onFrame(rings[0], { id: v.id, ...on }, frameX, maxMove, vertices)
+      for (const a of others) if (alongFrame(a, on, frameX, frameY)) straighten(a)
+    } else if (rings.length > 1) {
+      at = crossing(rings, v)
+    } else {
+      const hits = others.map((a) => trimTo(a, rings[0], maxMove)).filter((p) => p !== null)
+      if (hits.length > 0) {
+        at = { x: 0, y: 0 }
+        for (const p of hits) at = { x: at.x + p.x / hits.length, y: at.y + p.y / hits.length }
+      } else {
+        at = radially(rings[0], v)
+      }
+    }
+    if (!at || (!frameX && !frameY && Math.hypot(at.x - v.x, at.y - v.y) > maxMove)) {
+      for (const s of rings) failed.add(s)
+      continue
+    }
+    for (const a of others) {
+      moveEnd(a, at)
+      for (const s of rings) touch(a.e.id, s)
+    }
+    for (const a of arms) if (!others.includes(a)) moveEnd(a, at)
+    v.x = at.x
+    v.y = at.y
+  }
+
+  for (const s of shapes) {
+    for (const id of s.edges) {
+      const e = byId.get(id)!
+      const n = e.nodes
+      if (s.kind === 'ellipse') {
+        e.nodes = makeEllipseSubPath(s.e.cx, s.e.cy, s.e.rx, s.e.ry, anchorSignedArea(n) > 0).nodes
+      } else if (s.kind === 'line') {
+        e.nodes = [n[0], n[n.length - 1]].map((p) => ({ x: p.x, y: p.y, hIn: null, hOut: null, kind: 'corner' }))
+      } else if (s.closed) {
+        e.nodes = makeCircleSubPath(s.cx, s.cy, s.r, anchorSignedArea(n) > 0).nodes
+      } else {
+        // Drawn between places on the circle: an end that stays on the frame, a little off it,
+        // does not carry its handle along.
+        const [a, b] = [n[0], n[n.length - 1]]
+        e.nodes = arcSlice(s.cx, s.cy, s.r, radially(s, a), radially(s, b), mids.get(id)!)
+        Object.assign(e.nodes[0], { x: a.x, y: a.y })
+        Object.assign(e.nodes[e.nodes.length - 1], { x: b.x, y: b.y })
+      }
+    }
+  }
+
+  // An outline that ran smoothly through a junction still does.
+  for (const { arms, was, by } of checks) {
+    const now = arms.map(leaving)
+    for (let i = 0; i < arms.length; i++) {
+      for (let j = i + 1; j < arms.length; j++) {
+        const before = breakOf(was[i], was[j])
+        if (before < SMOOTH_BREAK && breakOf(now[i], now[j]) > before + MAX_BREAK_GAIN)
+          for (const s of by) failed.add(s)
+      }
+    }
+  }
+  return failed
+}
+
+/** Is this arm the frame itself, as opposed to an outline that ends there? */
+function alongFrame({ e, start }: Arm, at: Vec, frameX: boolean, frameY: boolean): boolean {
+  const far = e.nodes[start ? 1 : e.nodes.length - 2]
+  return (frameX && Math.abs(far.x - at.x) < 1) || (frameY && Math.abs(far.y - at.y) < 1)
+}
+
+/** The frame is straight; with an end inside the picture the solve may have bent it. */
+function straighten({ e, start }: Arm): void {
+  const n = e.nodes
+  const [end, far] = start ? [n[0], n[1]] : [n[n.length - 1], n[n.length - 2]]
+  if (start) end.hOut = far.hIn = null
+  else end.hIn = far.hOut = null
+}
+
+/** The direction an arm leaves its junction in. */
+function leaving({ e, start }: Arm): Vec {
+  const n = e.nodes
+  const [a, b] = start ? [n[0], n[1]] : [n[n.length - 1], n[n.length - 2]]
+  const near = start ? a.hOut : a.hIn
+  const far = start ? b.hIn : b.hOut
+  for (const p of [near, far, b])
+    if (p && Math.hypot(p.x - a.x, p.y - a.y) > 1e-3) return { x: p.x - a.x, y: p.y - a.y }
+  return { x: 0, y: 0 }
+}
+
+/** Degrees by which two arms miss running straight through. */
+const breakOf = (a: Vec, b: Vec): number => {
+  const l = Math.hypot(a.x, a.y) * Math.hypot(b.x, b.y)
+  return l > 0 ? (Math.acos(Math.max(-1, Math.min(1, -(a.x * b.x + a.y * b.y) / l))) * 180) / Math.PI : 180
+}
+
+function radially(c: Circle, v: Vec): Vec {
+  const d = Math.hypot(v.x - c.cx, v.y - c.cy) || 1
+  return { x: c.cx + ((v.x - c.cx) * c.r) / d, y: c.cy + ((v.y - c.cy) * c.r) / d }
+}
+
+/** Half of the shortest stretch of frame a circle that touches it is given, so that its two
+ *  junctions there do not fall together (px). */
+const MIN_TOUCH = 2
+
+/**
+ * Where the circle cuts the frame line `v` lies on, on `v`'s side. A circle that only touches the
+ * frame runs within a pixel of it for a long way, and the junction may come that long way too, as
+ * long as it passes no other. Anywhere else it stays.
+ */
+function onFrame(c: Circle, v: Vertex, vertical: boolean, maxMove: number, vertices: readonly Vertex[]): Vec {
+  const off = vertical ? v.x - c.cx : v.y - c.cy
+  const [was, mid] = vertical ? [v.y, c.cy] : [v.x, c.cx]
+  const h = Math.max(MIN_TOUCH, Math.sqrt(Math.max(0, c.r * c.r - off * off)))
+  const is = was >= mid ? mid + h : mid - h
+  const stay = { x: v.x, y: v.y }
+  if (Math.abs(off) > c.r + 1) return stay
+  if (Math.abs(is - was) > maxMove) {
+    if (Math.abs(Math.hypot(v.x - c.cx, v.y - c.cy) - c.r) > 1) return stay
+    const passed = vertices.some((o) => {
+      if (o.id === v.id || Math.abs(vertical ? o.x - v.x : o.y - v.y) > FRAME) return false
+      const at = vertical ? o.y : o.x
+      return (was - at) * (is - at) <= 0
+    })
+    if (passed) return stay
+  }
+  return vertical ? { x: v.x, y: is } : { x: is, y: v.y }
+}
+
+/** The crossing of two of the circles nearest `v`, or null where none cross. */
+function crossing(circles: readonly Circle[], v: Vec): Vec | null {
+  let best: Vec | null = null
+  let bestD = Infinity
+  for (let i = 0; i < circles.length; i++) {
+    for (let j = i + 1; j < circles.length; j++) {
+      const [a, b] = [circles[i], circles[j]]
+      const dx = b.cx - a.cx
+      const dy = b.cy - a.cy
+      const d = Math.hypot(dx, dy)
+      const t = (a.r * a.r - b.r * b.r + d * d) / (2 * d)
+      const h2 = a.r * a.r - t * t
+      if (!(h2 >= 0)) continue
+      for (const h of [Math.sqrt(h2), -Math.sqrt(h2)]) {
+        const p = { x: a.cx + (t * dx - h * dy) / d, y: a.cy + (t * dy + h * dx) / d }
+        const q = Math.hypot(p.x - v.x, p.y - v.y)
+        if (q < bestD) {
+          bestD = q
+          best = p
+        }
+      }
+    }
+  }
+  return best
+}
+
+/** Steps an arm is searched in for its crossing with a circle (px). */
+const HIT_STEP = 0.1
+
+/**
+ * Cut an arm back, or lengthen it along the way it ends, to where it meets the circle: the nearest
+ * such place within `reach` of its end. Null, and the arm as it was, where there is none.
+ */
+function trimTo(arm: Arm, c: Circle, reach: number): Vec | null {
+  const f = (p: Vec): number => Math.hypot(p.x - c.cx, p.y - c.cy) - c.r
+  const { e, start } = arm
+  const nodes = start ? reversed(e.nodes) : e.nodes
+  const last = nodes[nodes.length - 1]
+  const side = f(last) >= 0
+  if (Math.abs(f(last)) < 1e-6) return { x: last.x, y: last.y }
+  const dir = leaving({ e, start })
+  const l = Math.hypot(dir.x, dir.y)
+  const out = (d: number): Vec => ({ x: last.x - (dir.x / l) * d, y: last.y - (dir.y / l) * d })
+  let ahead = Infinity
+  for (let d = HIT_STEP; l > 0 && d <= reach; d += HIT_STEP) {
+    if (f(out(d)) >= 0 === side) continue
+    ahead = bisect(d - HIT_STEP, d, (u) => f(out(u)) >= 0 === side)
+    break
+  }
+  // Back along the curves, one after the other.
+  let behind = Infinity
+  let cut: { seg: number; t: number } | null = null
+  let walked = 0
+  for (let seg = nodes.length - 2; seg >= 0 && walked < Math.min(reach, ahead) && !cut; seg--) {
+    const { p0, c1, c2, p3 } = segmentControls({ nodes, closed: false }, seg)
+    const len =
+      Math.hypot(c1.x - p0.x, c1.y - p0.y) + Math.hypot(c2.x - c1.x, c2.y - c1.y) + Math.hypot(p3.x - c2.x, p3.y - c2.y)
+    const n = Math.max(1, Math.ceil(len / HIT_STEP))
+    let prev: Vec = p3
+    for (let k = n - 1; k >= 0 && walked < Math.min(reach, ahead); k--) {
+      const p = cubicAt(p0, c1, c2, p3, k / n)
+      walked += Math.hypot(p.x - prev.x, p.y - prev.y)
+      prev = p
+      if (f(p) >= 0 === side) continue
+      cut = { seg, t: bisect((k + 1) / n, k / n, (t) => f(cubicAt(p0, c1, c2, p3, t)) >= 0 === side) }
+      behind = walked
+      break
+    }
+  }
+  if (cut && behind <= ahead) {
+    const kept = cutAt(nodes, cut.seg, cut.t)
+    e.nodes = start ? reversed(kept) : kept
+  } else if (ahead < Infinity) {
+    // The handle stays, so the arm still ends in its own direction.
+    const p = out(ahead)
+    const end = e.nodes[start ? 0 : e.nodes.length - 1]
+    end.x = p.x
+    end.y = p.y
+  } else {
+    return null
+  }
+  const end = e.nodes[start ? 0 : e.nodes.length - 1]
+  return { x: end.x, y: end.y }
+}
+
+/** The place between `lo` (where `same` holds) and `hi` (where it does not) at which it stops. */
+function bisect(lo: number, hi: number, same: (u: number) => boolean): number {
+  for (let i = 0; i < 40; i++) {
+    const m = (lo + hi) / 2
+    if (same(m)) lo = m
+    else hi = m
+  }
+  return (lo + hi) / 2
+}
+
+const reversed = (nodes: readonly PathNode[]): PathNode[] =>
+  [...nodes].reverse().map((n) => ({ ...n, hIn: n.hOut, hOut: n.hIn }))
+
+/** An open chain up to `t` on its curve `seg`, by de Casteljau: what is left does not move. */
+function cutAt(nodes: readonly PathNode[], seg: number, t: number): PathNode[] {
+  const { p0, c1, c2, p3 } = segmentControls({ nodes: nodes as PathNode[], closed: false }, seg)
+  const mix = (p: Vec, q: Vec): Vec => ({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t })
+  const [a, b, c] = [mix(p0, c1), mix(c1, c2), mix(c2, p3)]
+  const [d, g] = [mix(a, b), mix(b, c)]
+  const end = mix(d, g)
+  const straight = !nodes[seg].hOut && !nodes[seg + 1].hIn
+  const out = nodes.slice(0, seg + 1).map((n) => ({ ...n }))
+  const last = nodes[nodes.length - 1]
+  if (straight) return [...out, { ...last, x: end.x, y: end.y, hIn: null, hOut: null }]
+  out[seg].hOut = a
+  return [...out, { ...last, x: end.x, y: end.y, hIn: d, hOut: null }]
+}
+
+/** Move an arm's end to `p`, its handle with it. */
+function moveEnd({ e, start }: Arm, p: Vec): void {
+  const n = e.nodes[start ? 0 : e.nodes.length - 1]
+  const dx = p.x - n.x
+  const dy = p.y - n.y
+  n.x = p.x
+  n.y = p.y
+  if (n.hIn) n.hIn = { x: n.hIn.x + dx, y: n.hIn.y + dy }
+  if (n.hOut) n.hOut = { x: n.hOut.x + dx, y: n.hOut.y + dy }
 }
