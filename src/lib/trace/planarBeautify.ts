@@ -14,11 +14,14 @@
 import type { EdgeRef, PathNode, SharedEdge, Topology, Vec, Vertex } from '../path/types'
 import type { BeautifyOptions } from './beautify.ts'
 import { reverseEdgeNodes } from '../path/topology.ts'
+import type { SnappedShapes } from './planarShapes.ts'
 import { reseatJunctions, type ChordObserver, type ReseatObserver, type ReseatTune } from './planarReseat.ts'
 import {
   anchorSignedArea,
   arcSlice,
   type Circle,
+  drawnOffEllipse,
+  type Ellipse,
   fitCircle,
   fitEllipse,
   flatten,
@@ -147,6 +150,9 @@ export interface SnapOptions {
    *  them, so they are not a disc; "within fidelity of an ellipse" is still true of a
    *  thin bar with round caps, and that snap turned SoundCloud's into spindles. */
   rounded?: ReadonlySet<number>
+  /** Receives what the pass snapped, and to which shape, so the boundary solve can move those
+   *  edges as the shape and not point by point (planarShapes.ts). */
+  onShapes?: (shapes: SnappedShapes) => void
 }
 
 /**
@@ -279,6 +285,16 @@ function circleIntersectNear(a: Circle, b: Circle, near: Vec): Vec | null {
   return Math.hypot(p1.x - near.x, p1.y - near.y) <= Math.hypot(p2.x - near.x, p2.y - near.y) ? p1 : p2
 }
 
+/** Where a circle cuts the frame line `v` lies on, on `v`'s side; null when it stays a pixel or
+ *  more away from it. A circle that just touches it is given a chord 4 px long there, so its two
+ *  junctions do not fall together. */
+function circleOnFrame(c: Circle, v: Vec, vertical: boolean): Vec | null {
+  const off = vertical ? v.x - c.cx : v.y - c.cy
+  if (Math.abs(off) > c.r + 1) return null
+  const h = Math.max(2, Math.sqrt(Math.max(0, c.r * c.r - off * off)))
+  return vertical ? { x: v.x, y: v.y >= c.cy ? c.cy + h : c.cy - h } : { x: v.x >= c.cx ? c.cx + h : c.cx - h, y: v.y }
+}
+
 /** A disc-edge circle the relation solver may reconcile; carries its owning edge
  *  index + winding so the snapped 4-node circle can be regenerated after a move. */
 interface DiscCircle extends RelationCircle {
@@ -344,7 +360,8 @@ export function planarBeautify(
   // circle, snap the junctions onto it and re-emit each arc as a circular slice, so the
   // arcs share the circle's tangent at every junction instead of meeting at a kink.
   // Edges it snaps skip the per-edge 1a/1b passes below.
-  const arcSnapped = arcSnap
+  /** Each ring found in pieces: its arcs, with the outlines they replaced. */
+  const rings = arcSnap
     ? snapCoCircularLoops(
         edges,
         vertices,
@@ -358,9 +375,12 @@ export function planarBeautify(
         snap.width,
         snap.height,
       )
-    : new Set<number>()
+    : new Map<Circle, RingArc[]>()
+  const arcSnapped = new Set([...rings.values()].flatMap((ring) => ring.map((a) => a.edge)))
 
   const discCircles: DiscCircle[] = []
+  const ellipses: { edge: number; e: Ellipse; raw: Vec[] }[] = []
+  const lines: { edge: number; len: number; dev: number }[] = []
 
   for (let i = 0; i < edges.length; i++) {
     const e = edges[i]
@@ -398,6 +418,7 @@ export function planarBeautify(
         maxEllipseToPolyDev(raw, ell) <= ellFid
       ) {
         e.nodes = makeEllipseSubPath(ell.cx, ell.cy, ell.rx, ell.ry, positive).nodes
+        ellipses.push({ edge: e.id, e: ell, raw })
       }
       continue
     }
@@ -415,6 +436,8 @@ export function planarBeautify(
       if (d > maxDev) maxDev = d
     }
     if (maxDev <= fid && !breaksThrough(e, snap.keep)) {
+      if (e.nodes.length > 2 || a.hOut || b.hIn)
+        lines.push({ edge: e.id, len: Math.hypot(b.x - a.x, b.y - a.y), dev: maxDev })
       e.nodes = [
         { x: a.x, y: a.y, hIn: null, hOut: null, kind: 'corner' },
         { x: b.x, y: b.y, hIn: null, hOut: null, kind: 'corner' },
@@ -422,6 +445,7 @@ export function planarBeautify(
     }
   }
 
+  const ownCircles = discCircles.map((c) => ({ cx: c.cx, cy: c.cy, r: c.r }))
   // --- 1c. Relation solver over the disc circles ---------------------------
   if (discCircles.length >= 2) {
     const changed = relationSolveCircles(discCircles, opts, longSide)
@@ -432,10 +456,68 @@ export function planarBeautify(
     }
   }
 
+  if (snap.onShapes) {
+    const params: number[] = []
+    const add = (v: number): number => params.push(v) - 1
+    // The relation solver writes one number into every circle it reconciled, so circles that
+    // share a centre or a radius now hold the same value, and share the parameter.
+    const byValue = new Map<string, number>()
+    const shared = (key: string, v: number, share: boolean): number => {
+      if (!share) return add(v)
+      let i = byValue.get(key)
+      if (i === undefined) byValue.set(key, (i = add(v)))
+      return i
+    }
+    const discs: SnappedShapes['discs'] = []
+    discCircles.forEach((c, i) => {
+      const own = ownCircles[i]
+      if (drawnOffEllipse([{ pts: c.raw, closed: true }], { ...own, rx: own.r, ry: own.r })) return
+      const keep = keepWithin(fid, c.r)
+      const centre = Math.hypot(c.cx - own.cx, c.cy - own.cy) <= keep
+      const r = shared(`r${c.r}`, c.r, Math.abs(c.r - own.r) <= keep)
+      discs.push({
+        edge: edges[c.edgeIdx].id,
+        cx: shared(`x${c.cx},${c.cy}`, c.cx, centre),
+        cy: shared(`y${c.cx},${c.cy}`, c.cy, centre),
+        rx: r,
+        ry: r,
+      })
+    })
+    for (const { edge, e, raw } of ellipses) {
+      const keep = keepWithin(fid, Math.min(e.rx, e.ry))
+      if (maxEllipseDev(raw, e) > keep || maxEllipseToPolyDev(raw, e) > keep) continue
+      if (drawnOffEllipse([{ pts: raw, closed: true }], e)) continue
+      discs.push({ edge, cx: add(e.cx), cy: add(e.cy), rx: add(e.rx), ry: add(e.ry) })
+    }
+    const arcs: SnappedShapes['arcs'] = []
+    for (const [c, ring] of rings) {
+      const lines = ring.map((a) => ({ pts: a.raw, closed: false }))
+      if (drawnOffEllipse(lines, { ...c, rx: c.r, ry: c.r })) continue
+      const p = { cx: add(c.cx), cy: add(c.cy), r: add(c.r) }
+      for (const a of ring) arcs.push({ edge: a.edge, ...p })
+    }
+    snap.onShapes({
+      params,
+      discs,
+      arcs,
+      lines: lines.filter((l) => l.dev <= fid * Math.min(1, l.len / KEEP_FULL_LENGTH)).map((l) => l.edge),
+    })
+  }
+
   // `vertices` carries any moves from the re-seat and 1d; the rest are independent
   // copies, so a later mutation of the input cannot leak into the output.
   return { vertices, edges }
 }
+
+/** Radius (px) from which the boundary solve keeps an ellipse, or a centre or radius two circles
+ *  were given in common, that moved an outline by the whole fidelity; and the share of it that a
+ *  small one gets. */
+const KEEP_FULL_RADIUS = 40
+const KEEP_MIN_SHARE = 0.3
+const keepWithin = (fid: number, r: number): number => fid * Math.max(KEEP_MIN_SHARE, Math.min(1, r / KEEP_FULL_RADIUS))
+/** The same for a side made straight, by its length: under it the chord would leave its ends more
+ *  than 3° off the outline it replaced, a kink at each. */
+const KEEP_FULL_LENGTH = 115
 
 /** How far (cos) a straight chord may turn from the tangent an edge leaves a through
  *  junction on before 1b would put the kink back. */
@@ -484,6 +566,12 @@ function shiftNodeTo(n: PathNode, x: number, y: number): void {
     n.hOut.x += dx
     n.hOut.y += dy
   }
+}
+
+/** One arc of a ring, with the outline it replaced. */
+interface RingArc {
+  edge: number
+  raw: Vec[]
 }
 
 /** One family candidate: a run of one or more open edges fitted as one arc. */
@@ -691,7 +779,7 @@ function throughChains(
  * are spread over several faces). Junction vertices are moved onto their circle — or onto
  * the crossing of two claiming circles — carrying every incident edge endpoint so the
  * graph stays welded, then each claimed edge is re-emitted as a circular slice. Returns
- * the ids of the re-emitted edges. Mutates `edges` / `vertices` in place.
+ * the re-emitted edges by circle. Mutates `edges` / `vertices` in place.
  */
 function snapCoCircularLoops(
   edges: SharedEdge[],
@@ -705,8 +793,8 @@ function snapCoCircularLoops(
   chainArcs = true,
   width?: number,
   height?: number,
-): Set<number> {
-  const snapped = new Set<number>()
+): Map<Circle, RingArc[]> {
+  const rings = new Map<Circle, RingArc[]>()
   const byId = new Map<number, SharedEdge>()
   for (const e of edges) byId.set(e.id, e)
   const vById = new Map<number, Vertex>()
@@ -935,7 +1023,7 @@ function snapCoCircularLoops(
     })
   }
 
-  if (edgeCircle.size === 0) return snapped
+  if (edgeCircle.size === 0) return rings
 
   // Place each claimed vertex on its circle, moving every incident edge endpoint with it
   // (ring arcs are re-emitted below; spokes keep the moved endpoint, so no seam). One
@@ -950,7 +1038,32 @@ function snapCoCircularLoops(
     let ny = 0
     let best: Vec | null = null
     let bestD = Infinity
-    for (let a = 0; a < circles.length; a++) {
+    // A junction on the raster's frame stays on it: snapped radially, a disc touching the frame
+    // pulled its junctions 0.4 px inside and the page showed through a strip along the edge.
+    const onX = width != null && (v.x === 0 || v.x === width)
+    const onY = height != null && (v.y === 0 || v.y === height)
+    if (onX || onY) {
+      const x = onX && onY ? null : circleOnFrame(c, v, onX)
+      if (!x) continue
+      // Where the circle only touches the frame, the two lie within a pixel of each other for a
+      // long way and the move is that long too: it may be, as long as it passes no other junction.
+      if (
+        Math.abs(Math.hypot(v.x - c.cx, v.y - c.cy) - c.r) > 1 &&
+        Math.hypot(x.x - v.x, x.y - v.y) > JUNCTION_XING_MAX_MOVE
+      )
+        continue
+      const passes = edges.some((e) => {
+        const other = e.startVertex === vid ? e.endVertex : e.endVertex === vid ? e.startVertex : null
+        const o = other == null ? undefined : vById.get(other)
+        if (!o || (onX ? o.x !== v.x : o.y !== v.y)) return false
+        const [was, is, at] = onX ? [v.y, x.y, o.y] : [v.x, x.x, o.x]
+        return (was - at) * (is - at) <= 0
+      })
+      if (passes) continue
+      best = x
+      bestD = 0
+    }
+    for (let a = 0; !best && a < circles.length; a++) {
       for (let b = a + 1; b < circles.length; b++) {
         const x = circleIntersectNear(circles[a], circles[b], v)
         if (!x) continue
@@ -987,9 +1100,11 @@ function snapCoCircularLoops(
     const fl = flatten({ nodes: e.nodes, closed: false })
     const mid = fl[Math.floor(fl.length / 2)] ?? { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }
     e.nodes = arcSlice(c.cx, c.cy, c.r, from, to, mid)
-    snapped.add(eid)
+    const ring = rings.get(c)
+    if (ring) ring.push({ edge: eid, raw: fl })
+    else rings.set(c, [{ edge: eid, raw: fl }])
   }
-  return snapped
+  return rings
 }
 
 /** Long side of the bbox over every edge node anchor (the relation-solver scale). */

@@ -6,6 +6,10 @@
 // errors along every edge, and the curve fit then spends its whole ε on top. Measured on the
 // emoji corpus, fills are exact and nearly all of the mean ΔE sits within 1 px of an edge.
 //
+// An edge beautify snapped to a circle, an ellipse, an arc of a ring or a line stays one: it moves
+// by its centre and radii, or by its ends (planarShapes.ts), where point by point the solve bent
+// it back onto the pixels it had been snapped away from.
+//
 // It mostly moves what the fit already chose. Between rounds a node goes in where a curve still
 // misses the raster, at most `addRatio` of the fit's count.
 //
@@ -36,6 +40,7 @@ import { type CrossingSite, crossingSites, type Ear, edgeCrossings, edgeEars } f
 import { gradientLut, gradientParamT } from './gradient.ts'
 import { sampleGlowStack, type GlowStack } from './gradientSample.ts'
 import { EXT } from './planarNetwork.ts'
+import { bindShapes, shapeKin, type SnappedShapes } from './planarShapes.ts'
 
 export interface SolveColor {
   r: number
@@ -71,6 +76,9 @@ export interface BoundarySolveInput {
   /** Through junctions (planarThread): the vertex may slide along this direction only, and the
    *  arms keep their end handles, or the G¹ join they were fitted to becomes a kink. */
   through?: ReadonlyMap<number, Vec>
+  /** What beautify snapped: these edges move as their shape (planarShapes.ts). Its parameters
+   *  are updated in place. */
+  shapes?: SnappedShapes
   tune?: Partial<SolveTune>
 }
 
@@ -109,6 +117,9 @@ export interface SolveTune {
   localHold: boolean
   /** A corner's fishtail is cut off once the rounds are done: see `trimEars`. */
   trimEars: boolean
+  /** A snapped edge moves as the circle, ellipse or line it was snapped to. 'hold' keeps it
+   *  where the snap put it, 'free' solves it like any other (both diagnostic). */
+  shapes: 'shape' | 'hold' | 'free'
   /** Solves in all; between two of them, nodes go in where a curve still misses the raster. */
   rounds: number
   /** How many nodes may be added, as a share of what the fit chose. */
@@ -145,6 +156,7 @@ export const DEFAULT_SOLVE_TUNE: SolveTune = {
   chordHandles: true,
   localHold: true,
   trimEars: true,
+  shapes: 'shape',
   rounds: 4,
   addRatio: 0.1,
   splitMinScore: 0.15,
@@ -205,6 +217,14 @@ interface GradientSlot {
   w: number
   h: number
   acc: Float64Array
+}
+
+/** The snapped shapes of one solve: where the fit had them, and which edges move together. */
+interface ShapeState {
+  shapes: SnappedShapes
+  origin: number[]
+  lines: ReadonlySet<number>
+  kin: ReadonlyMap<number, number[]>
 }
 
 /** Where each point started, so the limits hold over all the rounds of a solve and not per round. */
@@ -449,6 +469,18 @@ export function solveBoundaries(input: BoundarySolveInput): SolveReport | null {
   // Crossings the fit already drew are not the solve's to answer for.
   const fitCrossings = edgeCrossings(input.edges)
   const held = new Set<number>()
+  let snapped: ShapeState | null = null
+  if (input.shapes && tune.shapes === 'shape') {
+    snapped = {
+      shapes: input.shapes,
+      origin: [...input.shapes.params],
+      lines: new Set(input.shapes.lines),
+      kin: shapeKin(input.shapes, input.edges),
+    }
+  } else if (input.shapes && tune.shapes === 'hold') {
+    for (const d of [...input.shapes.discs, ...input.shapes.arcs]) held.add(d.edge)
+    for (const id of input.shapes.lines) held.add(id)
+  }
   const heldNodes = new Set<PathNode>()
   let first: SolveReport | null = null
   let last: SolveReport | null = null
@@ -462,7 +494,7 @@ export function solveBoundaries(input: BoundarySolveInput): SolveReport | null {
     // edge moved on around it (an emoji's ΔE 0.062 → 0.088 that way, 0.060 held per round).
     heldNodes.clear()
     const fresh = (): string[] => [...edgeCrossings(input.edges)].filter((k) => !fitCrossings.has(k))
-    let out = solveOnce(input, tune, !lastRound, origins, held, heldNodes)
+    let out = solveOnce(input, tune, !lastRound, origins, held, heldNodes, snapped)
     let crossed = false
     for (let attempt = 0; out && attempt < CROSS_RETRIES; attempt++) {
       const sites = crossingSites(input.edges).filter((s) => !fitCrossings.has(s.key))
@@ -474,7 +506,7 @@ export function solveBoundaries(input: BoundarySolveInput): SolveReport | null {
       else for (const s of sites) for (const id of s.key.split(':')) held.add(Number(id))
       restore(input, origins, start)
       crossed = true
-      out = solveOnce(input, tune, !lastRound, origins, held, heldNodes)
+      out = solveOnce(input, tune, !lastRound, origins, held, heldNodes, snapped)
     }
     if (!out) {
       // A round that gained nothing once its crossings were held takes its new nodes along.
@@ -483,7 +515,7 @@ export function solveBoundaries(input: BoundarySolveInput): SolveReport | null {
     }
     // Still crossing after the retries (on a photo every retry finds the next sliver): the edges
     // that cross go back to where the round found them, the rest keep what they gained.
-    putBack(input, start, fresh, held)
+    putBack(input, start, fresh, held, snapped)
     first ??= out.report
     last = out.report
     if (lastRound) break
@@ -611,21 +643,33 @@ function holdSites(edges: readonly SharedEdge[], sites: readonly CrossingSite[],
 /**
  * Put every edge in a fresh crossing back where `start` had it, until none is left, and hold it.
  * A vertex goes back with its edge; another edge ending there follows it with its end anchor and
- * that anchor's handle. Converges: with every edge back, the graph is `start`, which had none.
+ * that anchor's handle. A snapped edge takes along every edge that shares its shape or a junction
+ * on it, and one that would only have followed goes back too: bent at one end it is no longer the
+ * shape. Converges: with every edge back, the graph is `start`, which had none.
  */
-function putBack(input: BoundarySolveInput, start: Snapshot, fresh: () => string[], held: Set<number>): void {
+function putBack(
+  input: BoundarySolveInput,
+  start: Snapshot,
+  fresh: () => string[],
+  held: Set<number>,
+  snapped: ShapeState | null,
+): void {
   const { edges, vertices } = input
   const edgeAt = new Map(edges.map((e, i) => [e.id, i]))
   const vertexAt = new Map(vertices.map((v, i) => [v.id, i]))
   const back = new Set<number>()
   for (let pairs = fresh(); pairs.length > 0; pairs = fresh()) {
     const moved = new Set<number>()
-    for (const k of pairs) {
-      for (const id of k.split(':')) {
-        const i = edgeAt.get(Number(id))
+    const queue = pairs.flatMap((k) => k.split(':').map(Number))
+    for (;;) {
+      for (let q = 0; q < queue.length; q++) {
+        const id = queue[q]
+        const i = edgeAt.get(id)
         if (i == null || back.has(i)) continue
         back.add(i)
-        held.add(Number(id))
+        held.add(id)
+        const kin = snapped?.kin.get(id)
+        if (kin) queue.push(...kin)
         const e = edges[i]
         e.nodes.splice(0, e.nodes.length, ...start.nodes[i])
         e.nodes.forEach((n, j) => {
@@ -637,6 +681,20 @@ function putBack(input: BoundarySolveInput, start: Snapshot, fresh: () => string
           n.kind = f.kind
         })
         for (const vid of [e.startVertex, e.endVertex]) if (vid != null) moved.add(vid)
+      }
+      queue.length = 0
+      if (!snapped) break
+      for (const e of edges) {
+        if (!snapped.kin.has(e.id) || back.has(edgeAt.get(e.id)!)) continue
+        if ([e.startVertex, e.endVertex].some((v) => v != null && moved.has(v))) queue.push(e.id)
+      }
+      if (queue.length === 0) break
+    }
+    if (snapped) {
+      const { shapes } = snapped
+      for (const d of [...shapes.discs, ...shapes.arcs]) {
+        if (!back.has(edgeAt.get(d.edge) ?? -1)) continue
+        for (const p of 'r' in d ? [d.cx, d.cy, d.r] : [d.cx, d.cy, d.rx, d.ry]) shapes.params[p] = start.params[p]
       }
     }
     if (moved.size === 0) break
@@ -674,10 +732,18 @@ interface Snapshot {
   nodes: PathNode[][]
   fields: PathNode[][]
   origins: Map<PathNode, NonNullable<ReturnType<Origins['nodes']['get']>>>
+  /** The snapped shapes' parameters. */
+  params: number[]
 }
 
 function snapshot(input: BoundarySolveInput, origins: Origins): Snapshot {
-  const snap: Snapshot = { vertices: [], nodes: [], fields: [], origins: new Map() }
+  const snap: Snapshot = {
+    vertices: [],
+    nodes: [],
+    fields: [],
+    origins: new Map(),
+    params: [...(input.shapes?.params ?? [])],
+  }
   for (const v of input.vertices) snap.vertices.push({ x: v.x, y: v.y })
   for (const e of input.edges) {
     snap.nodes.push(e.nodes.slice())
@@ -707,6 +773,7 @@ function restore(input: BoundarySolveInput, origins: Origins, snap: Snapshot): v
     })
   })
   for (const [n, o] of snap.origins) origins.nodes.set(n, { ...o })
+  if (input.shapes) snap.params.forEach((p, i) => (input.shapes!.params[i] = p))
 }
 
 /** The colour-table entry of a slot's paint at a pixel's centre, as an index into `lut`. */
@@ -807,6 +874,7 @@ function solveOnce(
   held: ReadonlySet<number>,
   /** Nodes held where they are, handles included: their curve crossed in an earlier try. */
   heldNodes: ReadonlySet<PathNode>,
+  snapped: ShapeState | null,
 ): { report: SolveReport; splits: SplitCandidate[] } | null {
   const { vertices, edges, loopsByLabel, palette, isFlat, image, through } = input
   const { width: w, height: h, data } = image
@@ -895,6 +963,8 @@ function solveOnce(
   for (let si = 0; si < segs.length; si++) {
     const s = segs[si]
     if (s.h1 >= 0 || s.h2 >= 0 || !edgeMovable[s.edge] || held.has(edges[s.edge].id)) continue
+    // A side beautify made a line stays one.
+    if (snapped?.lines.has(edges[s.edge].id)) continue
     const ax = px[s.a]
     const ay = py[s.a]
     const bx = px[s.b]
@@ -910,7 +980,26 @@ function solveOnce(
     bent.push(si)
   }
   const np = px.length
-  const x = new Float64Array(np * 2)
+  const bound = snapped
+    ? bindShapes({
+        shapes: snapped.shapes,
+        edges,
+        vertices,
+        nodeRefs,
+        vertexPoint,
+        points: np,
+        width: w,
+        height: h,
+        originParams: snapped.origin,
+        originVertices: origins.vertices,
+        maxMove: tune.maxTotalAnchor,
+      })
+    : null
+  const isTied = (p: number): boolean => bound !== null && bound.tied[p] === 1
+  // The unknowns: every point's two coordinates, then the shapes' own.
+  const nx = np * 2 + (bound?.extra ?? 0)
+  const x = new Float64Array(nx)
+  if (bound) x.set(bound.start, np * 2)
   for (let i = 0; i < np; i++) {
     x[i * 2] = px[i]
     x[i * 2 + 1] = py[i]
@@ -935,10 +1024,25 @@ function solveOnce(
       startAt(refs[i].hOut, o.hOut)
     }
   }
+  if (bound) x0.set(bound.origin, np * 2)
 
   // --- what may move ---
-  const free = new Uint8Array(np * 2).fill(1)
+  const free = new Uint8Array(nx).fill(1)
+  const pin = (i: number): void => {
+    free[i] = 0
+    x0[i] = x[i]
+  }
+  // A point of a snapped shape stays by its shape staying.
+  const pinPoint = (p: number): void => {
+    pin(p * 2)
+    pin(p * 2 + 1)
+    if (bound && isTied(p)) for (const d of bound.deps(p)) pin(d)
+  }
   for (let i = 0; i < np; i++) {
+    if (isTied(i)) {
+      free[i * 2] = 0
+      free[i * 2 + 1] = 0
+    }
     if (isHandle[i]) continue
     // An anchor on the raster's frame slides along it only.
     if (onFrameX(x[i * 2])) free[i * 2] = 0
@@ -949,13 +1053,7 @@ function solveOnce(
   // it lies, and its neighbours settle against it. An edge that never moves has x0 = x already.
   for (const sg of segs) {
     if (edgeMovable[sg.edge] && !held.has(edges[sg.edge].id)) continue
-    for (const p of [sg.a, sg.h1, sg.h2, sg.b]) {
-      if (p < 0) continue
-      free[p * 2] = 0
-      free[p * 2 + 1] = 0
-      x0[p * 2] = x[p * 2]
-      x0[p * 2 + 1] = x[p * 2 + 1]
-    }
+    for (const p of [sg.a, sg.h1, sg.h2, sg.b]) if (p >= 0) pinPoint(p)
   }
   // So does a held node: its anchor (an end's is the vertex) and both handles, bent ones included.
   if (heldNodes.size > 0) {
@@ -964,13 +1062,7 @@ function solveOnce(
       const refs = nodeRefs[ei]
       for (let i = 0; i < e.nodes.length; i++) {
         if (!heldNodes.has(e.nodes[i])) continue
-        for (const p of [refs[i].anchor, refs[i].hIn, refs[i].hOut]) {
-          if (p < 0) continue
-          free[p * 2] = 0
-          free[p * 2 + 1] = 0
-          x0[p * 2] = x[p * 2]
-          x0[p * 2 + 1] = x[p * 2 + 1]
-        }
+        for (const p of [refs[i].anchor, refs[i].hIn, refs[i].hOut]) if (p >= 0) pinPoint(p)
       }
     }
   }
@@ -993,6 +1085,7 @@ function solveOnce(
   if (through) {
     for (const [vid, dir] of through) {
       const p = vertexPoint.get(vid)
+      // On a snapped ring it slides along that instead; its other arms keep their handles.
       if (p == null) continue
       throughDir.set(p, dir)
     }
@@ -1002,7 +1095,7 @@ function solveOnce(
       for (const r of ends) {
         if (!throughDir.has(r.anchor)) continue
         for (const hp of [r.hIn, r.hOut]) {
-          if (hp < 0) continue
+          if (hp < 0 || isTied(hp)) continue
           free[hp * 2] = 0
           free[hp * 2 + 1] = 0
           followsAnchor[hp] = 1
@@ -1030,6 +1123,7 @@ function solveOnce(
   const buildTangents = (): void => {
     tangents.length = 0
     for (let ei = 0; ei < edges.length; ei++) {
+      if (bound?.edges.has(ei)) continue
       const e = edges[ei]
       const refs = nodeRefs[ei]
       const n = e.nodes.length
@@ -1061,8 +1155,8 @@ function solveOnce(
   const handleOf: { handle: number; anchor: number }[] = []
   for (const refs of nodeRefs) {
     for (const r of refs) {
-      if (r.hIn >= 0 && !followsAnchor[r.hIn]) handleOf.push({ handle: r.hIn, anchor: r.anchor })
-      if (r.hOut >= 0 && !followsAnchor[r.hOut]) handleOf.push({ handle: r.hOut, anchor: r.anchor })
+      if (r.hIn >= 0 && !followsAnchor[r.hIn] && !isTied(r.hIn)) handleOf.push({ handle: r.hIn, anchor: r.anchor })
+      if (r.hOut >= 0 && !followsAnchor[r.hOut] && !isTied(r.hOut)) handleOf.push({ handle: r.hOut, anchor: r.anchor })
     }
   }
   const cosMaxTurn = Math.cos((tune.maxHandleTurnDeg * Math.PI) / 180)
@@ -1106,7 +1200,20 @@ function solveOnce(
 
   const project = (v: Float64Array): void => {
     // Limits first, so the tangent is taken from where the points may really be.
+    if (bound) {
+      for (const g of bound.groups) {
+        let d = 0
+        for (const j of g) d = Math.hypot(d, v[np * 2 + j] - x0[np * 2 + j])
+        if (d > tune.maxTotalAnchor)
+          for (const j of g) {
+            const i = np * 2 + j
+            v[i] = x0[i] + ((v[i] - x0[i]) / d) * tune.maxTotalAnchor
+          }
+      }
+      bound.placeVertices(v)
+    }
     for (let i = 0; i < np; i++) {
+      if (isTied(i)) continue
       const lim = isHandle[i] ? tune.maxTotalHandle : tune.maxTotalAnchor
       const dx = v[i * 2] - x0[i * 2]
       const dy = v[i * 2 + 1] - x0[i * 2 + 1]
@@ -1137,6 +1244,7 @@ function solveOnce(
       v[handle * 2 + 1] = v[anchor * 2 + 1] + ((dx0 * s + dy0 * c) / l0) * len
     }
     for (const [p, dir] of throughDir) {
+      if (isTied(p)) continue
       const l = Math.hypot(dir.x, dir.y) || 1
       const ux = dir.x / l
       const uy = dir.y / l
@@ -1184,7 +1292,7 @@ function solveOnce(
     if (tune.chordHandles) {
       for (let si = 0; si < segs.length; si++) {
         const sg = segs[si]
-        if (sg.h1 < 0 && sg.h2 < 0) continue
+        if ((sg.h1 < 0 && sg.h2 < 0) || bound?.edges.has(sg.edge)) continue
         const [along, across] = reachOf(v, sg)
         const [maxAlong, maxAcross] = reachAllowed[si]
         const k = Math.min(along > maxAlong ? maxAlong / along : 1, across > maxAcross ? maxAcross / across : 1)
@@ -1202,8 +1310,9 @@ function solveOnce(
     // A fixed coordinate stays put whatever the tangent asked of it. A rigid handle is fixed
     // to its junction, not to the page, so it has already moved with it.
     for (let i = 0; i < np * 2; i++) {
-      if (!free[i] && !followsAnchor[i >> 1]) v[i] = x0[i]
+      if (!free[i] && !followsAnchor[i >> 1] && !isTied(i >> 1)) v[i] = x0[i]
     }
+    bound?.placeEdges(v)
   }
 
   // --- flatten: the same polyline renders the picture and files the Jacobian ---
@@ -1474,6 +1583,7 @@ function solveOnce(
   const w4 = new Float64Array(4)
   const applyJ = (dv: Float64Array, out: Float64Array): void => {
     out.fill(0)
+    bound?.push(dv)
     for (let i = 0; i < pieceBand.length; i++) {
       const s = segs[pieceSeg[i]]
       weights(s, pieceT[i], w4)
@@ -1518,7 +1628,15 @@ function solveOnce(
         out[s.b * 2 + 1] += w4[3] * gy
       }
     }
+    bound?.pull(out)
     for (let i = 0; i < out.length; i++) if (!free[i]) out[i] = 0
+  }
+  // A piece's derivative by each shape unknown, summed over its control points.
+  const rowOf = new Float64Array(bound ? nx : 0)
+  const touched: number[] = []
+  const addRow = (unknown: number, v: number): void => {
+    if (rowOf[unknown] === 0) touched.push(unknown)
+    rowOf[unknown] += v
   }
   const diagonal = (out: Float64Array): void => {
     out.fill(0)
@@ -1536,9 +1654,19 @@ function solveOnce(
       const pts = [s.a, s.h1, s.h2, s.b]
       for (let k = 0; k < 4; k++) {
         if (!w4[k]) continue
+        if (bound && isTied(pts[k])) {
+          bound.row(pts[k] * 2, w4[k] * pieceAx[i], addRow)
+          bound.row(pts[k] * 2 + 1, w4[k] * pieceAy[i], addRow)
+          continue
+        }
         out[pts[k] * 2] += w4[k] * w4[k] * ax2
         out[pts[k] * 2 + 1] += w4[k] * w4[k] * ay2
       }
+      for (const u of touched) {
+        out[u] += rowOf[u] * rowOf[u] * cc
+        rowOf[u] = 0
+      }
+      touched.length = 0
     }
   }
 
@@ -1546,24 +1674,49 @@ function solveOnce(
   const before = energy(x)
   let eCur = before
   let lambda = 0.02
-  const g = new Float64Array(np * 2)
-  const diag = new Float64Array(np * 2)
-  const step = new Float64Array(np * 2)
-  const res = new Float64Array(np * 2)
-  const zv = new Float64Array(np * 2)
-  const pv = new Float64Array(np * 2)
-  const Ap = new Float64Array(np * 2)
+  const g = new Float64Array(nx)
+  const diag = new Float64Array(nx)
+  const step = new Float64Array(nx)
+  const res = new Float64Array(nx)
+  const zv = new Float64Array(nx)
+  const pv = new Float64Array(nx)
+  const Ap = new Float64Array(nx)
   const jp = new Float64Array(nb * 4)
   const resid = new Float64Array(nb * 4)
-  const trial = new Float64Array(np * 2)
+  const trial = new Float64Array(nx)
   let iters = 0
+  const stuck: number[] = []
   const run = (count: number): void => {
     for (let it = 0; it < count; it++) {
       iters++
       buildPieces(x)
+      bound?.linearise(x)
       paint(x)
       for (let i = 0; i < resid.length; i++) resid[i] = target[i] - render[i]
+      // A shape unknown at its limit that would go further is no unknown in this step: left in,
+      // the others settle for where it cannot go (a ring's radius, against a junction).
+      for (const i of stuck) free[i] = 1
+      stuck.length = 0
       applyJT(resid, g)
+      if (bound) {
+        for (const group of bound.groups) {
+          let d = 0
+          let out = 0
+          for (const j of group) {
+            const i = np * 2 + j
+            d = Math.hypot(d, x[i] - x0[i])
+            out += (x[i] - x0[i]) * g[i]
+          }
+          if (d < tune.maxTotalAnchor * 0.999 || out <= 0) continue
+          for (const j of group) {
+            const i = np * 2 + j
+            if (!free[i]) continue
+            free[i] = 0
+            g[i] = 0
+            stuck.push(i)
+          }
+        }
+      }
       diagonal(diag)
       let meanDiag = 0
       let nDiag = 0
@@ -1623,6 +1776,9 @@ function solveOnce(
           trial[i * 2] = x[i * 2] + sx * f
           trial[i * 2 + 1] = x[i * 2 + 1] + sy * f
         }
+        for (let i = np * 2; i < nx; i++) {
+          trial[i] = x[i] + Math.max(-tune.maxStepAnchor, Math.min(tune.maxStepAnchor, step[i]))
+        }
         project(trial)
         const eTrial = energy(trial)
         if (eTrial < eCur) {
@@ -1674,6 +1830,7 @@ function solveOnce(
   if (eCur >= before) return null
 
   // --- write back ---
+  bound?.save(x)
   const pt = (p: number): Vec => ({ x: x[p * 2], y: x[p * 2 + 1] })
   for (const v of vertices) {
     const p = vertexPoint.get(v.id)
@@ -1717,7 +1874,7 @@ function solveOnce(
     }
     for (let si = 0; si < segs.length; si++) {
       const s = segs[si]
-      if (score[si] < tune.splitMinScore || (s.h1 < 0 && s.h2 < 0)) continue
+      if (score[si] < tune.splitMinScore || (s.h1 < 0 && s.h2 < 0) || bound?.edges.has(s.edge)) continue
       if (Math.hypot(x[s.b * 2] - x[s.a * 2], x[s.b * 2 + 1] - x[s.a * 2 + 1]) < tune.splitMinLen) continue
       let bestT = 0.5
       let best = -1

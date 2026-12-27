@@ -176,6 +176,8 @@ export interface PlanarFitOptions {
    * Only effective where the caller hands over the source and the region colours.
    */
   boundarySolve: boolean
+  /** Diagnostic overrides for the solve's constants (DEFAULT_SOLVE_TUNE). */
+  solveTune?: Partial<import('../planarSolve.ts').SolveTune>
   /**
    * Underlap (planarUnderlap.ts): in a stacked output, the shape behind a shared edge draws a
    * hidden copy of it reaching under the shape in front, so the page or the layer beneath does

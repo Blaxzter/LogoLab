@@ -380,6 +380,22 @@ comment says what each bought). Six things that are easy to undo:
 * **A cubic stays a graph over its chord** (`chordHandles`): a 4 px handle on a 1 px side
   draws a flap (dot-ladder @2048, the test that fails without it).
 
+**A snapped shape moves as that shape** (`planarShapes.ts`, issue #79, benchmarks §49). Solved
+point by point, a circle Fidelity had made went back onto the wobble it was snapped away from,
+and the default had no visible effect. A snapped circle, ellipse or ring arc is now solved by its
+centre and radii, a snapped line by its ends. Four things that are easy to undo:
+
+* **A snap the art contradicts solves freely** (`drawnOffEllipse`): an outline that misses its
+  circle the same way on opposite sides was drawn that way (a letter's o). An ellipse, a line or
+  a centre two circles share also has to have moved little for its size (`keepWithin`,
+  `KEEP_FULL_LENGTH`).
+* **Don't hold the snapped edge where it is**: that is the obvious version and measured worse on
+  both corpora (logos-cc0 mean ΔE 0.510 → 0.530, as a shape 0.513).
+* **A junction on the raster's frame stays on it** when beautify puts it on its circle
+  (`circleOnFrame`). Moved radially it left a strip of page along the frame.
+* **Rounded polygons (`fillet.ts`) are solved freely**: the solve moves them closer to the art
+  (44 of 67 loops, 4 further) and adds one kink.
+
 Stacked completions (`planarStack.ts`) are built after the solve, so neither the guard nor the
 trim sees them. The pairs: `-boundary-solve`, `-crossing-guard`, `-solve-reach`, `-loop-guard`,
 `-local-guard`, `-ear-trim`.
