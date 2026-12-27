@@ -384,6 +384,16 @@ Stacked completions (`planarStack.ts`) are built after the solve, so neither the
 trim sees them. The pairs: `-boundary-solve`, `-crossing-guard`, `-solve-reach`, `-loop-guard`,
 `-local-guard`, `-ear-trim`.
 
+## No `Math.pow` and no `**` but a square on the trace path
+
+Their last bits come from the platform's C library, and the solve grows a last bit into pixels
+(benchmarks §48, issue #73): `u ** 3` in the cubic fit gave Windows and Linux different SVGs.
+Write products out; the sRGB curve has ONE copy, `src/lib/srgb.ts`, in + − × ÷ only (`exp` and
+`log` differ on arm64). `test/deterministic-math.test.ts` walks the import graph for powers and
+hashes one solved trace: after a tracer change put the new hash in, on Windows or Linux, and if
+CI then disagrees, something platform-dependent came in. The control previews can be regenerated
+on either x64 platform.
+
 ## A blend in several directions is a LAYERED paint, and every layer has a price
 
 `src/lib/trace/paintLayers.ts` (benchmarks §47, issue #65). SVG has no mesh gradient, so a

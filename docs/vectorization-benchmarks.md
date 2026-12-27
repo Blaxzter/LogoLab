@@ -8594,3 +8594,103 @@ Gate: `test/paint-layers.test.ts` (the fit on synthetic fields, what it emits, t
 veto, and the fixture end to end: one shape, layered, under 3 ΔE and closer than bands).
 Census: `bench/freeformDiag.ts` (`--ladder key=value` measures a threshold off and on);
 `bench/abVsSource.ts` scores two stamps against their inputs in a terminal.
+
+## 48. The same bits on Windows and Linux: a cube, not the colour curve (#73, 2026-12-27)
+
+The same image and options traced to a different SVG on Windows Node than on Linux Node. The
+issue measured it on a control preview (nebula, gradients off, up to 3 px), found that
+`Math.pow` and `**` return other last bits, and named the sRGB conversions as the source. The
+first half holds. The source is elsewhere.
+
+### 48.1 Where the bits differ
+
+One script over 400,000 inputs per function, Windows Node 24.22.1 against `node:24.22.3-bookworm`
+in Docker, hashing the raw doubles, in the JIT, without it (`--no-opt`) and in the interpreter
+(`--jitless`): `x ** 2.4` and `x ** 3` differ. `x ** 2` equals `x * x` on every input on both, and
+sin, cos, tan, atan, atan2, asin, acos, exp, log, log2, log10, log1p, expm1, sinh, cosh, tanh, cbrt,
+hypot and sqrt match. The differences are rare: 48 of 100,000 evenly spaced cubes, 1 of the 256
+byte levels of the sRGB curve.
+
+163 traces at full precision (every double of the document hashed; the A/B fixtures and marks at
+1024 px in flat, gradients and mono, plus stacked, solve-off and both stroke lanes):
+
+| | same document | same SVG at 2 decimals |
+|---|---|---|
+| before | 116 of 163 | 149 of 163 |
+| after | 163 of 163 | 163 of 163 |
+
+Which change does it, on 21 of those traces, 15 of which differed before:
+
+| changed | still different | moved against the old Windows output |
+|---|---|---|
+| the sRGB curve alone | 15 of 21 | 0 of 21 |
+| the cubes in `curveFit.ts` alone | 0 of 21 | 21 of 21 |
+
+The source is `(1 - u) ** 3` and `u ** 3` in `generateBezier`, the least-squares step of every
+cubic fit, evaluated for every point of every edge. That is why mono traces differed
+too (dot-ladder, corner-turns), and why three of the four traces with the solve off differed, by up
+to 1.7e-13 px. The solve then amplifies it, as the issue says.
+
+### 48.2 What replaced the powers
+
+- `curveFit.ts` writes the products out.
+- `src/lib/srgb.ts` is the one copy of the sRGB curve; `lab.ts`, `oklab.ts`, `colorUtils.ts`,
+  `mcp/logoProbe.ts` and `bench/color.ts` each had their own. It moved no trace here. It is on the
+  trace path with the same platform-dependent power, and one level in 256 already read differently.
+- **x^2.4 is (x · x^0.2)², the fifth root by Newton's method**, so it uses only + − × ÷, which
+  ECMAScript defines to the bit. The issue's `exp(2.4 · log(x))` matches between the two x64
+  builds but not on arm64 (§48.4). Against `Math.pow` it is at most 4.4e-16 off on a grid of a
+  million (3.3e-16 on the byte levels), exact at 0 and 1.
+- Whole levels are a lookup, so the scorer got faster: `deltaEField` at 512 px 65 to 78 ms before,
+  38 to 42 ms after, on a loaded machine.
+
+Nothing else on the path was found to depend on the platform: the sort comparators are consistent
+orders on a stable sort, there is no WASM, and the clock is read for timings only. Decoding WebP or
+JPEG in the MCP server goes through `sharp`, a native library per platform, and was not checked.
+
+### 48.3 What moved
+
+A product rounds differently from the library's cube in about a quarter of all inputs, so nearly
+every fit starts from other last bits, and where the solve's energy is flat it ends elsewhere. That
+sensitivity is still there: any later change in the last bits will move the same cases.
+
+`before-det-pow` ⇄ `after-det-pow` (84 cases, 260 lane files): 23 changed, 237 byte-identical. By
+lane: flat 8 of 58, gradients 4 of 46, mono 1 of 72, stacked 10 of 46, both stroke lanes 0 of 38.
+Against the input (`bench/abVsSource.ts`): 1 closer (IBM gradients, 0.011 → 0.004 ΔE), 0 further,
+22 ties, the largest rise +0.001. Path segments over all lanes 96,044 → 96,099. Looked at one by
+one, the movers are mostly boundaries inside a posterized ramp (`freeform-blend`, Firefox, Mercedes,
+nebula, `radial-glow`), where a curve sits up to a few pixels elsewhere and neither place is in the art.
+Four are worth naming:
+
+- `logo-mastercard`, `overlap` and `logo-firefox`, stacked: another shape is completed under its
+  neighbour. The two circles of Mastercard and of `overlap` hide equal areas, so the last bits pick
+  which one is whole (Mastercard: the yellow before, the red now). The light anti-aliasing line
+  moves with it: from one edge of Mastercard's lens to the other, onto a Firefox band edge that had
+  none, and off `overlap`'s lens.
+- `nebula`, stacked with gradients off: a gap of a few pixels that shows the page is wider (one
+  pixel is now fully white). It was there before on both platforms, and the Linux trace already
+  had it at this size. The gap itself is an open defect of the stacked output.
+- `dot-ladder` flat: a dot 16 px across that was cut flat on top is round.
+- `logo-ibm` gradients: a stripe edge that sat a fraction of a pixel off is on it.
+
+The control previews: Windows and Linux wrote different files before (the committed one was the
+Linux one) and write the same file now, byte for byte. Previews can be regenerated on either.
+The golden baseline was not re-blessed. Its default cases keep the hash they had before this
+change on both platforms (their mismatch against the file is older). `headphones-grad` moves (1216
+nodes on Windows and 1212 on Linux before, 1206 on both now); it runs only with `INCLUDE_SLOW=1`,
+where it failed on its node count before this change and still does.
+
+### 48.4 What is left
+
+- **arm64 is not covered.** Node's arm64 Linux build (run under QEMU) returns other last bits for
+  sin, cos, tan, atan, atan2, asin, acos, exp, log and their relatives. The curve in `srgb.ts` matches
+  there. Of six traces (nebula and petals in flat, gradients and mono) five hash the same as on x64
+  and nebula flat does not. macOS on Apple silicon was not run. Closing it means replacing the
+  trigonometry on the trace path too.
+- **Other engines.** Firefox and Safari have their own math libraries; not measured. Node 22, 24
+  and 26 on x64 Linux agree on the same six traces.
+
+Gate: `test/deterministic-math.test.ts`. The bits of the sRGB curve, one solved trace (nebula,
+gradients off) against a full-precision hash, and a walk of the import graph that fails on `pow` and
+on any `**` but a plain square (two exact integer powers are listed by name). The hash is a constant
+that every tracer change has to renew; CI then checks on Linux what a Windows checkout wrote.

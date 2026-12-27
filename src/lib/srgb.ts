@@ -1,9 +1,10 @@
 // The sRGB transfer curve, in arithmetic that gives the same bits on every machine.
 //
-// `Math.pow` and `**` are the platform's C library in V8: their last bits differ between
-// Windows and Linux Node, and the tracer's boundary solve grew that into an SVG up to 3 px
-// apart (issue #73). ECMAScript pins only + - * / and sqrt to the bit, so the curve is built
-// from those. exp(2.4 * log(x)) agrees between the two x64 builds but not on arm64.
+// `Math.pow` and `**` are the platform's C library in V8, and their last bits differ between
+// Windows and Linux Node (issue #73, benchmarks §48: a cube in curveFit.ts did the damage there,
+// and this curve held the same kind of power). ECMAScript pins only + - * / and sqrt to the bit,
+// so the curve is built from those. exp(2.4 * log(x)) agrees between the two x64 builds but not
+// on arm64.
 // `test/deterministic-math.test.ts` keeps other powers off the trace path.
 
 /**
