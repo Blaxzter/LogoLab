@@ -89,7 +89,10 @@ const KNOWN_DEFECTS: Record<string, string> = {
   // Back on 2026-11-07, and not for a worse trace: the boundary solve took @1024 from 0.260 to
   // 0.120 ref-px and left @256 where it was (0.409 → 0.417), so the ratio rose. The coarse lane
   // is what this gate asks for, and the solve does not reach it there.
-  petals: 'drift 2.78× — the solve halves @1024 (0.260 → 0.120 ref-px), @256 stays at 0.41',
+  // Off again on 2026-12-27 (§49), and only half of that is a better trace. The arcs its three discs
+  // are cut into now stay arcs of one circle through the solve: @256 0.41 → 0.269 ref-px, but
+  // @1024 0.120 → 0.258. The authored outlines are Béziers up to a pixel off round, which the
+  // solve used to follow at 1024 and Fidelity now takes for an unsteady circle at both sizes.
 }
 
 for (const c of SCALE_CORPUS) {
