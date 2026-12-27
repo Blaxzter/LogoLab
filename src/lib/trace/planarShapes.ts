@@ -81,6 +81,8 @@ const MAX_BREAK_GAIN = 3
 const MAX_BOW = 0.5
 const MIN_SIDE_CHANGES = 2
 const FRAME = 1e-3
+/** An arc may go this much further or less far round than it did (radians). */
+const MAX_SWEEP_CHANGE = Math.PI / 2
 
 interface CircleShape extends Circle {
   edges: number[]
@@ -381,14 +383,11 @@ function place(
     }
   }
   const armsAt = armsByVertex(edges)
-  // Where each arc passed, for the way round, before its junctions move.
-  const mids = new Map<number, Vec>()
+  // How far round each arc went, before its junctions move.
+  const sweeps = new Map<number, number>()
   for (const s of shapes) {
     if (s.kind !== 'circle' || s.closed) continue
-    for (const id of s.edges) {
-      const pts = outlineOf(byId.get(id)!)
-      mids.set(id, pts[pts.length >> 1])
-    }
+    for (const id of s.edges) sweeps.set(id, sweepOf(outlineOf(byId.get(id)!), s))
   }
 
   const sideOf = new Map(input.shapes.offFrame.map((o) => [o.vertex, o]))
@@ -451,7 +450,14 @@ function place(
         // Drawn between places on the circle: an end that stays on the frame, a little off it,
         // does not carry its handle along.
         const [a, b] = [n[0], n[n.length - 1]]
-        e.nodes = arcSlice(s.cx, s.cy, s.r, radially(s, a), radially(s, b), mids.get(id)!)
+        const was = sweeps.get(id)!
+        const from = Math.atan2(a.y - s.cy, a.x - s.cx)
+        const turn = Math.atan2(b.y - s.cy, b.x - s.cx) - from
+        const now = was < 0 ? -wrap(-turn) : wrap(turn)
+        // Its ends have changed places: the arc would go all the way round.
+        if (Math.abs(now - was) > MAX_SWEEP_CHANGE) failed.add(s)
+        const mid = { x: s.cx + s.r * Math.cos(from + now / 2), y: s.cy + s.r * Math.sin(from + now / 2) }
+        e.nodes = arcSlice(s.cx, s.cy, s.r, radially(s, a), radially(s, b), mid)
         Object.assign(e.nodes[0], { x: a.x, y: a.y })
         Object.assign(e.nodes[e.nodes.length - 1], { x: b.x, y: b.y })
       }
@@ -470,6 +476,20 @@ function place(
     }
   }
   return failed
+}
+
+/** An angle in [0, 2π). */
+const wrap = (a: number): number => ((a % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)
+
+/** The angle an outline goes round the circle's centre, with its sign. */
+function sweepOf(pts: readonly Vec[], c: Circle): number {
+  let sum = 0
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, ay] = [pts[i - 1].x - c.cx, pts[i - 1].y - c.cy]
+    const [bx, by] = [pts[i].x - c.cx, pts[i].y - c.cy]
+    sum += Math.atan2(ax * by - ay * bx, ax * bx + ay * by)
+  }
+  return sum
 }
 
 /** Is this arm the frame itself, as opposed to an outline that ends there? */

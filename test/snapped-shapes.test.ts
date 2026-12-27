@@ -363,3 +363,40 @@ test('a junction on the frame goes to where the ring touches it, not off the rin
   const worst = Math.max(...pts.map((p) => Math.abs(Math.hypot(p.x - 200, p.y - 150.1) - 150)))
   assert.ok(worst < 0.12, `the ring strays ${worst} px`)
 })
+
+test('a short piece of a ring at the frame does not turn into the whole ring', () => {
+  // deepinfra-icon: the disc touches the frame at x = 200, and the solve left the piece between its
+  // two junctions there beside that place. Drawn past where the piece had been, it went the long
+  // way round, over the rest of the ring, and the disc was gone.
+  const at = (deg: number): [number, number] => {
+    const a = (deg * Math.PI) / 180
+    return [200 + 60 * Math.cos(a), 60.2 + 60 * Math.sin(a)]
+  }
+  const between = (from: number, to: number) => Array.from({ length: 61 }, (_, i) => at(from + ((to - from) * i) / 60))
+  const [short, long] = [polyline(1, between(-91, -79)), polyline(2, between(-79, 269))]
+  long.startVertex = short.endVertex = 1
+  long.endVertex = short.startVertex = 0
+  const [p, q] = [short.nodes[0], short.nodes[60]]
+  const kept = keepShapes({
+    vertices: [
+      { id: 0, x: p.x, y: p.y },
+      { id: 1, x: q.x, y: q.y },
+    ],
+    edges: [short, long],
+    shapes: {
+      circles: [],
+      ellipses: [],
+      rings: [[1, 2]],
+      lines: [],
+      offFrame: [0, 1].map((vertex) => ({ vertex, x: null, y: 0 })),
+    },
+    fidelity: 1.5,
+    width: 400,
+    height: 400,
+  })
+  assert.equal(kept, 1)
+  assert.equal(short.nodes.length, 2, 'the short piece')
+  const pts = flatten({ nodes: [...long.nodes, ...short.nodes.slice(1)], closed: true })
+  const area = pts.reduce((s, a, i) => s + a.x * pts[(i + 1) % pts.length].y - a.y * pts[(i + 1) % pts.length].x, 0) / 2
+  assert.ok(Math.abs(Math.abs(area) - Math.PI * 60 ** 2) < 30, `the disc covers ${area} px²`)
+})
