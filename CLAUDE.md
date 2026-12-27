@@ -386,11 +386,12 @@ and the default had no visible effect. A snapped circle, ellipse or ring arc is 
 centre and radii, a snapped line by its ends. Four things that are easy to undo:
 
 * **A snap the art contradicts solves freely** (`drawnOffEllipse`): an outline that misses its
-  circle the same way on opposite sides was drawn that way (a letter's o). An ellipse, a line or
-  a centre two circles share also has to have moved little for its size (`keepWithin`,
-  `KEEP_FULL_LENGTH`).
+  circle the same way on opposite sides was drawn that way (a letter's o). A side that bows to
+  one side is a curve (`drawnBowed`): kept straight, Mercedes' ring met its neighbours at a kink.
+  A centre or radius two circles were given in common is shared only within their own
+  unsteadiness (`shareWithin`): acute-counter's discs of 80.9 and 79 px became one size.
 * **Don't hold the snapped edge where it is**: that is the obvious version and measured worse on
-  both corpora (logos-cc0 mean ΔE 0.510 → 0.530, as a shape 0.513).
+  both corpora (logos-cc0 mean ΔE 0.510 → 0.530, as a shape 0.512).
 * **A junction on the raster's frame stays on it** when beautify puts it on its circle
   (`circleOnFrame`). Moved radially it left a strip of page along the frame.
 * **Rounded polygons (`fillet.ts`) are solved freely**: the solve moves them closer to the art

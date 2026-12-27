@@ -380,7 +380,7 @@ export function planarBeautify(
 
   const discCircles: DiscCircle[] = []
   const ellipses: { edge: number; e: Ellipse; raw: Vec[] }[] = []
-  const lines: { edge: number; len: number; dev: number }[] = []
+  const lines: number[] = []
 
   for (let i = 0; i < edges.length; i++) {
     const e = edges[i]
@@ -436,8 +436,7 @@ export function planarBeautify(
       if (d > maxDev) maxDev = d
     }
     if (maxDev <= fid && !breaksThrough(e, snap.keep)) {
-      if (e.nodes.length > 2 || a.hOut || b.hIn)
-        lines.push({ edge: e.id, len: Math.hypot(b.x - a.x, b.y - a.y), dev: maxDev })
+      if ((e.nodes.length > 2 || a.hOut || b.hIn) && !drawnBowed(raw, maxDev, fid)) lines.push(e.id)
       e.nodes = [
         { x: a.x, y: a.y, hIn: null, hOut: null, kind: 'corner' },
         { x: b.x, y: b.y, hIn: null, hOut: null, kind: 'corner' },
@@ -472,7 +471,7 @@ export function planarBeautify(
     discCircles.forEach((c, i) => {
       const own = ownCircles[i]
       if (drawnOffEllipse([{ pts: c.raw, closed: true }], { ...own, rx: own.r, ry: own.r })) return
-      const keep = keepWithin(fid, c.r)
+      const keep = shareWithin(fid, maxRadialDev(c.raw, own))
       const centre = Math.hypot(c.cx - own.cx, c.cy - own.cy) <= keep
       const r = shared(`r${c.r}`, c.r, Math.abs(c.r - own.r) <= keep)
       discs.push({
@@ -484,7 +483,7 @@ export function planarBeautify(
       })
     })
     for (const { edge, e, raw } of ellipses) {
-      const keep = keepWithin(fid, Math.min(e.rx, e.ry))
+      const keep = fid * KEEP_ELLIPSE_SHARE
       if (maxEllipseDev(raw, e) > keep || maxEllipseToPolyDev(raw, e) > keep) continue
       if (drawnOffEllipse([{ pts: raw, closed: true }], e)) continue
       discs.push({ edge, cx: add(e.cx), cy: add(e.cy), rx: add(e.rx), ry: add(e.ry) })
@@ -500,7 +499,7 @@ export function planarBeautify(
       params,
       discs,
       arcs,
-      lines: lines.filter((l) => l.dev <= fid * Math.min(1, l.len / KEEP_FULL_LENGTH)).map((l) => l.edge),
+      lines,
     })
   }
 
@@ -509,15 +508,35 @@ export function planarBeautify(
   return { vertices, edges }
 }
 
-/** Radius (px) from which the boundary solve keeps an ellipse, or a centre or radius two circles
- *  were given in common, that moved an outline by the whole fidelity; and the share of it that a
- *  small one gets. */
-const KEEP_FULL_RADIUS = 40
-const KEEP_MIN_SHARE = 0.3
-const keepWithin = (fid: number, r: number): number => fid * Math.max(KEEP_MIN_SHARE, Math.min(1, r / KEEP_FULL_RADIUS))
-/** The same for a side made straight, by its length: under it the chord would leave its ends more
- *  than 3° off the outline it replaced, a kink at each. */
-const KEEP_FULL_LENGTH = 115
+/** Two circles the relation solver gave one centre or one radius keep it through the solve when it
+ *  moved neither by more than its outline was unsteady (px, for each px of `fid` over the default):
+ *  a crisp disc shows its own radius, and half a pixel off it is an error, not a correction. */
+const SHARE_FLOOR = 0.25
+const shareWithin = (fid: number, dev: number): number =>
+  Math.min(fid, Math.max(SHARE_FLOOR, (dev * fid) / DEFAULT_FIDELITY))
+const DEFAULT_FIDELITY = 1.5
+/** An ellipse has a parameter more to fit with: most outlines it comes within the whole fidelity
+ *  of are the counter of a letter. The solve keeps it when it moved by this share. */
+const KEEP_ELLIPSE_SHARE = 1 / 3
+
+/** A side is unsteady when it strays to both sides of its chord. One that strays to one side is
+ *  bowed, and kept straight it would meet its neighbours at this angle (sin 1°) or more. */
+const MAX_BOW_ANGLE = Math.sin(Math.PI / 180)
+/** ... and shorter than this for its height (chord ÷ px) there is no saying which it is. */
+const MIN_LINE_RATIO = 77
+function drawnBowed(raw: Vec[], maxDev: number, fid: number): boolean {
+  const a = raw[0]
+  const b = raw[raw.length - 1]
+  const len = Math.hypot(b.x - a.x, b.y - a.y)
+  if (!(len > 0) || maxDev * MIN_LINE_RATIO * (DEFAULT_FIDELITY / fid) > len) return true
+  let area = 0
+  for (let i = 1; i < raw.length - 1; i++) {
+    area += (raw[i].x - a.x) * (raw[i + 1].y - a.y) - (raw[i + 1].x - a.x) * (raw[i].y - a.y)
+  }
+  // An arc of height h over its chord covers 2/3·h·len, and leaves it at 4·h/len.
+  const height = (Math.abs(area) / 2 / len) * 1.5
+  return (4 * height) / len > MAX_BOW_ANGLE
+}
 
 /** How far (cos) a straight chord may turn from the tangent an edge leaves a through
  *  junction on before 1b would put the kink back. */

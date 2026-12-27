@@ -7,6 +7,9 @@ import type { SharedEdge } from '../src/lib/path/types.ts'
 import { decodePng } from '../src/lib/png/decode.ts'
 import { drawnOffEllipse, fitCircle, flatten } from '../src/lib/trace/circleFit.ts'
 import { DEFAULT_VECTORIZE_OPTIONS, traceImage, type VectorizeOptions } from '../src/lib/trace/index.ts'
+import { DEFAULT_BEAUTIFY_OPTIONS } from '../src/lib/trace/beautify.ts'
+import { planarBeautify } from '../src/lib/trace/planarBeautify.ts'
+import type { SnappedShapes } from '../src/lib/trace/planarShapes.ts'
 import { ensureImageData } from '../bench/nodeHarness.ts'
 
 ensureImageData()
@@ -96,6 +99,71 @@ test('an outline drawn off round is not forced round: a letter o keeps its shape
     Math.abs(Math.hypot(p.x - 48, p.y - 48) - o(Math.atan2(p.y - 48, p.x - 48))),
   )
   assert.ok(Math.max(...off) < 0.3, `${Math.max(...off)} px off the drawn outline`)
+})
+
+/** What beautify reports as snapped for a graph of these edges. */
+const snapped = (edges: SharedEdge[], fidelity = 1.5): SnappedShapes => {
+  let shapes: SnappedShapes | undefined
+  const vertices = edges.flatMap((e) =>
+    e.closed
+      ? []
+      : [
+          { id: e.startVertex!, x: e.nodes[0].x, y: e.nodes[0].y },
+          { id: e.endVertex!, x: e.nodes[e.nodes.length - 1].x, y: e.nodes[e.nodes.length - 1].y },
+        ],
+  )
+  const loops = new Map([[0, edges.map((e) => [{ edge: e.id, reversed: false }])]])
+  planarBeautify(
+    { vertices, edges },
+    loops,
+    { ...DEFAULT_BEAUTIFY_OPTIONS, fidelity },
+    { onShapes: (q) => (shapes = q) },
+  )
+  return shapes!
+}
+
+test('a side that strays to both sides stays straight, one that bows does not', () => {
+  const side = (id: number, y: number, h1: number, h2: number): SharedEdge => ({
+    id,
+    closed: false,
+    startVertex: id * 2,
+    endVertex: id * 2 + 1,
+    nodes: [
+      { x: 0, y, hIn: null, hOut: { x: 32, y: y + h1 }, kind: 'corner' },
+      { x: 96, y, hIn: { x: 64, y: y + h2 }, hOut: null, kind: 'corner' },
+    ],
+  })
+  // 0.9 px to either side; 1.2 px to one, where two chords in a row would meet at 6°; 0.3 px.
+  assert.deepEqual(snapped([side(1, 0, 3, -3), side(2, 50, 1.6, 1.6), side(3, 100, 0.4, 0.4)]).lines, [1, 3])
+})
+
+test('circles share a radius or a centre only where their own outlines leave it open', () => {
+  const ring = (id: number, cx: number, r: number, wobble: number): SharedEdge => {
+    const at = (a: number): number => r + wobble * Math.sin(3 * a + id)
+    const nodes = Array.from({ length: 120 }, (_, i) => {
+      const a = (i / 120) * Math.PI * 2
+      return {
+        x: cx + at(a) * Math.cos(a),
+        y: 100 + at(a) * Math.sin(a),
+        hIn: null,
+        hOut: null,
+        kind: 'smooth' as const,
+      }
+    })
+    return { id, closed: true, nodes }
+  }
+  // Two crisp discs 0.8 px apart in size are two sizes; drawn by an unsteady hand, one.
+  const crisp = snapped([ring(1, 100, 80.9, 0), ring(2, 300, 80.1, 0)])
+  assert.equal(crisp.discs.length, 2)
+  assert.notEqual(crisp.discs[0].rx, crisp.discs[1].rx)
+  const loose = snapped([ring(1, 100, 80.9, 1), ring(2, 300, 80.1, 1)])
+  assert.equal(loose.discs.length, 2)
+  assert.equal(loose.discs[0].rx, loose.discs[1].rx)
+  // The same for a centre.
+  const apart = snapped([ring(1, 100, 80, 0), ring(2, 100.6, 40, 0)])
+  assert.notEqual(apart.discs[0].cx, apart.discs[1].cx)
+  const one = snapped([ring(1, 100, 80, 1), ring(2, 100.6, 40, 1)])
+  assert.equal(one.discs[0].cx, one.discs[1].cx)
 })
 
 test('drawnOffEllipse tells an even deviation from an unsteady one', () => {
