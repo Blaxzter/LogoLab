@@ -8687,8 +8687,11 @@ What got worse inside the limits: `la-loops` @2048 p95 0.51 → 0.69 px, `la-y-c
 
 ### 51.5 What is left
 
-- The envelope's sides still lean out by a few pixels at 2048 where the flap meets them: the junction
-  point is the arms' meeting point, and the arc is read a width away from it.
+- The envelope's sides still lean out by 6 px at 2048 (15 before) where the flap meets them: the
+  junction point is the arms' meeting point, and the arc is read a width away from it.
+  In `la-y-corner` the same thing shows more: the arc below the V comes back flattened.
+- `cl-loops` (rings over a ring) carries a short stub at one crossing it did not have before
+  (ΔE 0.121 → 0.127). Dense loops are the open junction case of §39.
 - A stroke that ends on a slash close to the slash's own end can still take that end with it (tabler
   toilet-paper-off, 2.568 → 1.150): under the width rule above the slash's stub is a spur.
 - Letters that touch, and petals that share their ink, are not read as strokes (html, flower-off).
