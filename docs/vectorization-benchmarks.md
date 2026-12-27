@@ -8624,123 +8624,105 @@ entries, and the wedge was filed under one of them.
 
 After the first segmentation and before anything is fitted:
 
-1. `ridgeMap`: pixels that stand out from an even ground on both sides, in four directions.
-2. `thinLines`: ridges chained across the gaps of a dashed line, at least 16 px long, and lost by
-   the segmentation that ran. A line that has a region is left to it.
-3. `centrelines`: the centreline engine (§39) over each net, on a 3× coverage raster of that net
-   alone. Each stroke's width is the one that carries the ink measured across it.
-4. `drawable`: a stroke outside 0.3 to 2.5 px, or uneven along its length, is dropped, and a net of
-   which less than 45% survives that is dropped whole.
-5. The lines are painted out of the picture along their paths, with the ground beside them. The
-   regions are fitted on that picture.
-6. The lines are drawn over the regions as filled ribbons (`line-<i>`, one path per ink). They are
-   fills because a colour trace is fills everywhere else: strokes would have reached the editor,
-   the sheet and the MCP as a second kind of item.
+1. `ridgeMap` (`thinInk/track.ts`): pixels that stand out from an even ground on both sides, in four
+   directions.
+2. `track`: each line is followed by itself, a pixel at a time, and re-centred at every step on the
+   centroid of the ink across it. It keeps its direction through a crossing and over the gap of a
+   dashed line, so two lines that cross stay two lines.
+3. `strokeOf` judges one line at a time. Its **ink** is the colour distance from the ground
+   integrated ACROSS it, which does not depend on where the line falls on the pixel grid. It is no
+   line if that ink varies (a shape's thin tip), if less than 60% of its length has even ground on
+   both sides (the diagonal of a checkerboard), or if it is under 20 px long.
+4. `shapeOf` (`thinInk/stroke.ts`) fits what the points are: a straight line, else an arc, else
+   cubics on one tangent. A line within 0.3 px of upright is upright.
+5. A net of ridges is drawn only if lines account for three quarters of it, an ink only if one of
+   its lines reaches 64 px across. Small text passes neither. A line the segmentation kept, over
+   more than three quarters of its length, stays a region. A net whose walks take over 10 steps per
+   ridge pixel is given up: drawn nets take up to 5.4, a checkerboard took 80 and 13 s.
+6. `settleInks`: lines of one ink take the colour of the one that sits squarest on the pixels.
+7. Ends are walked to where the ink stops and joined to the line or the shape they meet, at its edge
+   (an umbrella's handle followed on into the umbrella cut a channel through it). The lines
+   are painted out of the picture, and drawn over the regions as filled ribbons (`line-<i>`, one path
+   per ink). They are fills because a colour trace is fills everywhere else.
 
 No line found means null, and the trace is the one from before, byte for byte. `thinLines: false`
 turns the step off for diagnosis. A locked palette paints the lines in its nearest colour, and a
 remove marker on a line takes that line and leaves the region under it.
 
+**The first version went another way and was thrown out in review.** It ran the centreline engine
+(§39) over an upscaled mask of each net, and accepted a net when the raster under it looked right by
+several thresholds. A one-pixel #888 grid beside black came back BLACK and in wavy pieces, because
+the colour was the one of the palette label; a #ccc grid, or one that fell between two pixel rows,
+was dropped or kept by its offset, because it judged a pixel's contrast; a cross with both diagonals
+was lost; "Corporation" at 256 px became a squiggle. More thresholds moved these cases around.
+
 ### 50.3 The regions are carried over, not found again (`keptRegions.ts`)
 
-The first version segmented the picture without its lines from scratch. The palette is clustered
-from a seed hashed off the pixels, so that re-rolls the palette of the whole picture: `debian`
-went from 160 to 309 nodes because of one line, and removing a 2 px hook from the end of a line on
-`matplotlib-icon` turned the blue wedge white. Choosing the better of two rolls by a score had the same
-problem one step later.
+Segmenting the picture again without its lines changes shapes nowhere near one. The palette is
+clustered from a seed hashed off the pixels (`debian` went from 160 to 309 nodes because of one
+line), and the smoothness segmenter regroups. So the first segmentation stands, on both paths:
 
-`keepRegions` keeps the regions of the first segmentation. The painted-out pixels go to their
-nearest palette colour. A flat shape (pixels whose 8 neighbours all have their colour) that its
-region paints more than 48 RGB off gets its own colour, as a new palette entry if there is none
-within 24. This is what brings the blue wedge back, and at 1024 px it also empties the square on
-`parcel` that had been filled with its frame's dark brown. The smoothness segmenter has no
-such seed; there the picture is segmented again.
+- `carryLabels` gives each painted-out pixel to the nearest region beside it of its colour. What is
+  left of a region that WAS the line, such as its pale rim, goes with it.
+- `joinDivided` (smoothness path) joins regions of one colour that only a line kept apart. A grid had
+  made every cell of its page a region.
+- `keepRegions` (palette path): a flat shape that its region paints more than 48 RGB off gets its own
+  colour. This is what brings the blue wedge back.
+
+One older fault came out on the way. In stacked layering a hole was given to the outline around it only
+if its box lay inside that outline's to 1e-6 px. The solve moves the two by up to 1.5 px each where
+they touch at a point, and the blue wedge's outline was painted over by the page. The box has 3 px of
+slack now; `loopInside` still decides.
 
 ### 50.4 Numbers
 
-512 px, product options, the comparison's own scorer. "Missed" is the mean distance from the
-authored boundary to the trace, "invented" the corners the art does not have:
+ΔE against the source, product defaults (stacked), before the feature and now. Every trace with a line in
+it was looked at, and none got further from its source.
 
-| lane | case | ΔE | edge error (px) | missed (px) | nodes | invented | kinks |
-|---|---|---|---|---|---|---|---|
-| flat | matplotlib-icon | 0.848 → 0.425 | 5.48 → 0.32 | 10.93 → 0.52 | 84 → 426 | 0 → 1 | 0 → 0 |
-| flat | matplotlib | 1.213 → 0.995 | 1.23 → 0.76 | 2.35 → 1.41 | 197 → 210 | 0 → 0 | 6 → 5 |
-| flat | maven | 0.968 → 0.687 | 0.65 → 0.26 | 1.13 → 0.34 | 181 → 234 | 12 → 17 | 18 → 19 |
-| flat | kinto | 1.530 → 1.468 | 0.75 → 0.59 | 0.69 → 0.44 | 218 → 239 | 5 → 7 | 11 → 17 |
-| flat | debian | 0.147 → 0.140 | 0.34 → 0.22 | 0.62 → 0.38 | 160 → 166 | 18 → 19 | 21 → 22 |
-| gradients | matplotlib-icon | 2.809 → 2.400 | 5.64 → 0.52 | 11.05 → 0.85 | 992 → 550 | 6 → 3 | 8 → 7 |
-| gradients | matplotlib | 1.220 → 0.977 | 0.70 → 0.43 | 1.25 → 0.70 | 586 → 459 | 7 → 9 | 12 → 9 |
-| gradients | maven | 0.744 → 0.647 | 0.30 → 0.25 | 0.42 → 0.32 | 212 → 258 | 13 → 17 | 16 → 25 |
-| gradients | mint-lang | 0.485 → 0.416 | 0.26 → 0.18 | 0.33 → 0.12 | 126 → 146 | 3 → 13 | 14 → 25 |
-| gradients | percy | 0.463 → 0.424 | 0.48 → 0.31 | 0.89 → 0.54 | 162 → 168 | 10 → 10 | 26 → 26 |
-| gradients | kinto | 0.552 → 0.580 | 0.49 → 0.38 | 0.89 → 0.67 | 178 → 190 | 4 → 6 | 6 → 7 |
-| gradients | debian | 0.266 → 0.249 | 0.79 → 0.36 | 1.44 → 0.57 | 303 → 321 | 32 → 33 | 36 → 41 |
+| trace | gradients off | nodes | gradients on | nodes |
+|---|---|---|---|---|
+| `matplotlib-icon` @512 | 0.848 → 0.437 | 84 → 190 | 2.809 → 2.423 | 992 → 669 |
+| `matplotlib-icon` @512, JPEG 90 | 1.724 → 1.246 | 86 → 200 | 3.438 → 3.061 | 1291 → 728 |
+| `parcel` @1024 | 1.076 → 0.789 | 499 → 516 | 0.967 → 0.787 | 559 → 462 |
+| `swc` @256 | 4.301 → 2.782 | 287 → 233 | 3.207 → 1.122 | 208 → 205 |
+| `daisyui` @256 | no line | | 0.162 → 0.023 | 53 → 22 |
+| `better-auth` @512 | 0.036 → 0.030 | 28 → 32 | 0.010 → 0.004 | 32 → 36 |
+| `hairlines` @512 (fixture) | 0.055 → 0.020 | 81 → 82 | 1.392 → 0.040 | 31 → 49 |
+| `thin-grid` @512 (fixture) | 0.405 → 0.286 | 161 → 270 | 2.282 → 1.819 | 723 → 326 |
+| `thin-table` @512 (fixture) | 0.805 → 0.157 | 26 → 114 | 0.687 → 0.157 | 167 → 151 |
 
-These are all the cases of logos-cc0 that move. A ribbon has four ends' corners of its own, which
-is most of the added invented corners.
+How many traces move, both colour lanes together:
 
-**The opposite error**, an edge's anti-aliasing or JPEG noise coming back as a line, is what the
-rules of 50.2 are for. How many traces change at all:
-
-| corpus | flat | gradients |
+| set the rules were tuned on | traces | with a line |
 |---|---|---|
-| logos-cc0 @512 | 5 of 300 | 7 of 300 |
-| logos-cc0 @512, JPEG 90 | 4 of 300 | not run |
-| gallery @512 | 1 of 152 | 5 of 152 |
-| gallery @512, JPEG 75 | 1 of 152 | 2 of 152 |
-| gallery @256 | 4 of 152 | not run |
-| gallery @1024 | 2 of 152 | not run |
-| svgemoji-v0 @512 | 2 of 100 | 3 of 100 |
-| svgemoji-v0 @512, JPEG 75 | 0 of 100 | not run |
-| edge cases @512 | 1 of 30 | 2 of 30 |
+| logos-cc0 @512, PNG and JPEG 90 | 1200 | 4 |
+| gallery @512 PNG and JPEG 75, @256, @1024 | 1216 | 11 |
+| svgemoji-v0 @512, PNG and JPEG 75 | 400 | 0 |
+| edge cases @512 and @256 | 124 | 10 |
 
-Every other trace is byte-identical. The changed traces at 512 px from a clean raster were looked at one by one, and
-the lines drawn there are lines of the art. Before the acceptance rules of step 4, `snapchat` had come back at ΔE 10.3 (from 0.95)
-and `chalk` with 6,809 nodes; both are untouched now.
+| set it was not tuned on | traces | with a line |
+|---|---|---|
+| Fluent emoji @512 | 54 | 0 |
+| truth corpus, tier 0 @512 | 58 | 2 (`hairlines`, which is an edge case too) |
+| strokes-oss (line icons) @2048, gradients off | 201 | 0 |
 
-Traces that read further from their source than before: `kinto` with gradients (0.552 → 0.580),
-`wikipedia` flat at 1024 (0.878 → 0.893) and with gradients from a JPEG (1.155 → 1.199), `debian`
-from a JPEG 90 (0.843 → 0.866), and one emoji by 0.001.
-
-Pair `before-thin-lines` ⇄ `after-thin-lines` (85 cases; the fixture was folded into the baseline with `--only`
-before the tracer was touched): 4 of 264 lane files move, all closer to their input, 260
-byte-identical. `bench/abVsSource.ts`:
-
-| case | lane | before | after |
-|---|---|---|---|
-| thin-grid | flat | 0.471 | 0.421 |
-| thin-grid | stack | 0.405 | 0.345 |
-| thin-grid | grad | 2.255 | 1.975 |
-| hairlines | grad | 0.207 | 0.050 |
-
-The golden baseline and the control previews (generated on Linux) do not move.
-
-**Time.** Looking for lines costs every colour trace, found or not: at 2048 px 15.0 → 16.8 s on `aurora`,
-12.3 → 14.0 on `petals`, 22.7 → 25.0 on `round-polys` (best of three, on a machine busy with other
-work, so read the difference and not the totals).
+The box slack in stacking was counted by itself on 583 traces with gradients off. Outside `thin-grid` it
+applied in seven: five came out byte-identical, `chalk` kept its ΔE of 2.407 to three decimals, and
+`google-antigravity-wordmark` got the eye of its "e" back (0.408 → 0.290, same nodes).
 
 ### 50.5 What is left
 
-- **A dashed line comes back solid**, at the width that carries its average ink. The dashes of
-  `matplotlib-icon` are about 3 px long at 512.
-- **Small text and marks come back in parts.** The ring of the ® on `intel-wm` and `ibm-wm` is an open,
-  angular arc without its R, where there was nothing before. "Corporation" on `fedex-wm` at 256 px had three
-  readable letters (C, o, a) and now has more ink and only the C readable: worse to look at, though
-  its ΔE falls from 2.66 to 2.27.
-- **One ink per line.** On `1f574-1f3fc` the strip between hat and glasses is skin in the middle and hair at
-  the ends; it comes back hair yellow all along.
-- **Black outlines about 2.4 px wide between two colours** are still eaten by the smoothness
-  segmenter, so `matplotlib-icon` with gradients stays at ΔE 2.40. It is an older and larger defect,
-  and not a thin line by the test in 50.1: its two sides differ.
-- **Lines about 2.5 px wide on an even ground** can fall between the two readers with gradients on:
-  the third bar of the `hairlines` fixture is still missing there.
-- **Lines on transparency** are not read (alpha under 250).
-- **JPEG at quality 75** leaves the frames on `parcel` broken and slightly wavy.
-- **The lines meet shapes and each other with visible errors** at high zoom: a small jog where a line crosses
-  a ring, dashed rings of small radius that come back angular, radial lines that stop short of
-  the centre, and on `mint-lang` a white sliver of a region at the tip of the leaf's rib that was not
-  there before.
+- **A dashed line comes back solid**, at the width that carries its average ink.
+- **Small text is left as it was**, which is usually lost. So is every ink that never reaches 64 px
+  across, a grid with cells under about 18 px, and a line on transparency (alpha under 250).
+- **A line's colour is the strongest one the raster shows.** When every line of an ink falls between two
+  pixel rows (offset 0), a one-pixel #888 line is a two-pixel #c3c3c3 one, in the raster and in the trace.
+- **Lines the smoothness segmenter keeps stay as it drew them.** A 1 px grid at 512 px with gradients on
+  keeps its hundreds of nodes where the segmenter had held the lines as regions.
+- **Black outlines about 2.4 px wide between two colours** are still eaten by the smoothness segmenter, so
+  `matplotlib-icon` and `thin-grid` with gradients stay over ΔE 1.8. Older, larger, and not a thin line by the
+  test in 50.1: its two sides differ.
 - `explainStages` shows the segmentation without this step.
 
-Gate: `test/thin-ink.test.ts`. Fixture: `thin-grid` (edge cases and the A/B corpus). It is not in the
-truth corpus: its answer sheet is strokes, which `svgGround` refuses.
+Gate: `test/thin-ink.test.ts`. Fixtures: `thin-grid` and `thin-table` (edge cases and the A/B corpus). They
+are not in the truth corpus: the answer sheet is strokes, which `svgGround` refuses.

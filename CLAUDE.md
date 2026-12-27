@@ -437,25 +437,36 @@ and an overlay still duplicates its outline (one outline with several paints is 
 
 ## Thin lines in colour art are taken OUT before the regions and drawn back over them
 
-`src/lib/trace/thinInk.ts` (benchmarks §50, issue #67). A line about a pixel wide is lost by both
-colour segmenters: the palette files its colour under another edge's anti-aliasing, the
-smoothness path floods it. So lost lines are read off the raster (same colour on BOTH sides, which
-an edge's anti-aliasing never has), painted out of the picture, and drawn over the regions as
-filled ribbons (`line-<i>`, one path per ink). No lost line, no change: the trace is byte-identical.
-`before-thin-lines` ⇄ `after-thin-lines` is the pair. Four things that are easy to undo:
+`src/lib/trace/thinInk.ts` + `thinInk/` (benchmarks §50, issue #67). A line about a pixel wide is
+lost by both colour segmenters: the palette files its colour under another edge's anti-aliasing,
+the smoothness path floods it. So lost lines are read off the raster (same ground on BOTH sides,
+which an edge's anti-aliasing never has), painted out of the picture, and drawn over the regions
+as filled ribbons (`line-<i>`, one path per ink). No lost line, no change: the trace is
+byte-identical. `before-thin-lines` ⇄ `after-thin-lines` is the pair; the fixtures are `thin-grid`
+(dashed, on outlined wedges) and `thin-table` (on the pixel grid). Eight things easy to undo:
 
+* **A line is FOLLOWED, not skeletonised** (`track.ts`): a step a pixel, re-centred on the ink
+  across it, its direction carried through crossings and dash gaps. The first version ran the
+  centreline engine over an upscaled mask: wavy lines, split at every crossing, a cross with
+  diagonals lost.
+* **Its ink is what lies ACROSS it, integrated**, never a pixel's contrast. A 1px line between two
+  pixel rows shows half its colour twice, and a contrast test kept or dropped a grid by its
+  offset. The COLOUR comes from the strongest reading of the lines of that ink (`settleInks`), not
+  from a palette label: #888 beside black has the label black and was drawn black.
+* **It is fitted as a line, then an arc, then a curve** (`stroke.ts`), near-upright ones snapped. An end
+  stops at the edge of a shape of its own ink, or painting the line out cuts the shape in two.
+* **What is no line**: one that tapers (a shape's tip), one with even ground along less than 60%
+  of it (a checkerboard's diagonal), a net that does not come apart into lines, and any ink whose
+  farthest line reaches under 64 px: those are small letters, and two of a word are worse than
+  none. Each was a visible false positive on the corpora first.
+* **A line the segmentation KEPT stays a region** (`lost`): redrawing it moved what was already right.
 * **Everything after the segmentation reads `picture`, not `imageData`** (the source without
   the lines). A step that reads the source again sees a line where no region has one.
-* **The regions are carried over, not found again** (`keptRegions.ts`). The palette is seeded from a
-  hash of the pixels, so segmenting the picture without its lines re-rolls every colour in it:
-  one line cost debian 150 nodes. A flat shape the greys had crowded out of the palette gets its
-  colour back there, not by another roll.
-* **A net is drawn whole or not at all** (`drawable`: width 0.3 to 2.5 px, even along its length, at
-  least 45% of the net). Without it a gradient's flank came back as a giant ribbon (snapchat
-  ΔE 0.95 → 10.3) and chalk with 6,800 nodes.
-* **Judge a change here by how many traces move**, not by the case it fixes: 5 of 300 on logos-cc0,
-  0 of 100 on JPEG emoji. An edge's rim or JPEG ringing read as a line is the failure to look for
-  (`test/thin-ink.test.ts` has both).
+* **The regions are carried over, on both colour paths, never found again** (`keptRegions.ts`). The
+  palette is seeded from a hash of the pixels and the smoothness path regroups far from any line,
+  so a second segmentation changed shapes nowhere near one. Cells that only a line divided are
+  joined (`joinDivided`); a flat shape the greys crowded out of the palette gets its colour there.
+* **Judge a change here by how many traces MOVE**, and look at each, not by the case it fixes.
 
 ## Line art traces as STROKES — the centreline engine, and its own lane
 
