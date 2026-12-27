@@ -6,6 +6,7 @@
 // so an SVG and a raster answer the same way.
 
 import { hasOpaqueBorder } from '../lib/path/paper.ts'
+import { levelToLinear } from '../lib/srgb.ts'
 
 interface Pixels {
   width: number
@@ -26,11 +27,7 @@ const hex = (r: number, g: number, b: number): string =>
 
 /** WCAG relative luminance of an sRGB colour (0–255 channels). */
 function luminance(r: number, g: number, b: number): number {
-  const lin = (v: number) => {
-    const c = v / 255
-    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
-  }
-  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+  return 0.2126 * levelToLinear(r) + 0.7152 * levelToLinear(g) + 0.0722 * levelToLinear(b)
 }
 
 const contrast = (a: number, b: number): number => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
