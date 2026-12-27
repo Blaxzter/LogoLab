@@ -15,8 +15,8 @@
     "junctionClusters": 0,
     "clusterSpanMax": 0,
     "jaggedness": 0.417,
-    "hash": "d7ea0090",
-    "geomSig": "aa6bf164"
+    "hash": "9b23c6ef",
+    "geomSig": "dc19c46c"
   },
   "petals": {
     "name": "petals",
@@ -26,16 +26,16 @@
     "paths": 4,
     "nodes": 28,
     "gradientCount": 3,
-    "meanDeltaE": 1.366,
+    "meanDeltaE": 1.371,
     "p95DeltaE": 3.89,
-    "ssim": 0.9931,
+    "ssim": 0.993,
     "seamMax": 3.87,
     "junctions": 4,
     "junctionClusters": 0,
     "clusterSpanMax": 0,
     "jaggedness": 0.345,
-    "hash": "964b7785",
-    "geomSig": "e2299aa0"
+    "hash": "e4e2d161",
+    "geomSig": "bef224e6"
   },
   "schild-flat": {
     "name": "schild-flat",
@@ -62,18 +62,18 @@
     "height": 512,
     "gradients": true,
     "paths": 60,
-    "nodes": 1208,
+    "nodes": 1216,
     "gradientCount": 37,
-    "meanDeltaE": 2.967,
-    "p95DeltaE": 12.49,
-    "ssim": 0.8166,
-    "seamMax": 60.95,
+    "meanDeltaE": 2.964,
+    "p95DeltaE": 12.51,
+    "ssim": 0.8164,
+    "seamMax": 68.39,
     "junctions": 108,
     "junctionClusters": 11,
     "clusterSpanMax": 2.99,
-    "jaggedness": 3.51,
-    "hash": "519b7b5a",
-    "geomSig": "3d384ef1"
+    "jaggedness": 3.439,
+    "hash": "8b499dd0",
+    "geomSig": "80d9f99b"
   },
   "bloom-flat": {
     "name": "bloom-flat",
@@ -100,17 +100,17 @@
     "height": 512,
     "gradients": false,
     "paths": 12,
-    "nodes": 172,
+    "nodes": 173,
     "gradientCount": 0,
-    "meanDeltaE": 1.761,
-    "p95DeltaE": 4.57,
-    "ssim": 0.9487,
-    "seamMax": 26.16,
+    "meanDeltaE": 1.751,
+    "p95DeltaE": 4.56,
+    "ssim": 0.9477,
+    "seamMax": 51.74,
     "junctions": 32,
     "junctionClusters": 0,
     "clusterSpanMax": 0,
-    "jaggedness": 0.401,
-    "hash": "e709388e",
-    "geomSig": "1f298b41"
+    "jaggedness": 0.413,
+    "hash": "3a7d9701",
+    "geomSig": "6eefb41e"
   }
 }
