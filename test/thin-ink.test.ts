@@ -11,8 +11,8 @@ import { readFileSync } from 'node:fs'
 import { Resvg } from '@resvg/resvg-js'
 import sharp from 'sharp'
 import { decodePng } from '../src/lib/png/decode.ts'
-import { ribbon } from '../src/lib/trace/thinInk.ts'
-import { keepRegions } from '../src/lib/trace/keptRegions.ts'
+import { ribbon } from '../src/lib/trace/thinInk/ribbon.ts'
+import { carryLabels, keepRegions } from '../src/lib/trace/keptRegions.ts'
 import { DEFAULT_PALETTE_SEGMENT } from '../src/lib/trace/paletteSegment.ts'
 import { DEFAULT_VECTORIZE_OPTIONS, traceImage } from '../src/lib/trace/index.ts'
 import { serializeDoc } from '../src/lib/path/model.ts'
@@ -90,12 +90,219 @@ for (const gradients of [false, true])
     assert.ok(nodes(doc) < 400, `${nodes(doc)} nodes`)
   })
 
-test('thin-grid: the small blue wedge keeps its blue', async () => {
-  const doc = await traceImage(grid, flat())
-  assert.ok(
-    doc.items.some((it) => it.kind === 'path' && it.fill?.toLowerCase() === '#709bff'),
-    doc.items.map((it) => (it.kind === 'path' ? it.fill : '')).join(' '),
-  )
+/** The colour a trace shows at a point of the 512 px picture. */
+const shown = (img: ImageData, x: number, y: number): [number, number, number] => {
+  const i = (Math.floor(y) * img.width + Math.floor(x)) * 4
+  return [img.data[i], img.data[i + 1], img.data[i + 2]]
+}
+const apart = (a: readonly number[], b: readonly number[]): number => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+test('thin-grid: the small blue wedge keeps its blue and its outline, tiled and stacked', async () => {
+  for (const layering of ['tiled', 'stacked'] as const) {
+    const out = raster(serializeDoc(await traceImage(grid, flat({ layering }))), 512)
+    assert.ok(apart(shown(out, 256 + 42, 256 - 7), [112, 155, 255]) < 12, `${layering}: blue inside`)
+    // The arc of its outline, 1.3 px inside r = 56 and 2.6 px wide, at 9 degrees. Stacked, the
+    // page was once painted over it: the wedge's tip stood 2 px past the page's corner.
+    const a = (9 * Math.PI) / 180
+    const [r, g, b] = shown(out, 256 + 54.7 * Math.cos(a), 256 - 54.7 * Math.sin(a))
+    assert.ok(r + g + b < 200, `${layering}: outline ${[r, g, b].join(' ')}`)
+  }
+})
+
+/** How far a ribbon's side strays from one straight line (px), its two ends aside. */
+function bend(s: SubPath): number {
+  const long = s.nodes.map((n, i) => ({ a: n, b: s.nodes[(i + 1) % s.nodes.length] }))
+  let worst = 0
+  for (const { a, b } of long) {
+    const len = Math.hypot(b.x - a.x, b.y - a.y)
+    if (len < 20) continue
+    for (const h of [a.hOut, b.hIn])
+      if (h) worst = Math.max(worst, Math.abs((h.x - a.x) * (b.y - a.y) - (h.y - a.y) * (b.x - a.x)) / len)
+  }
+  return worst
+}
+
+const page = (body: string, size = 256): string =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}"><rect width="${size}" height="${size}" fill="#fff"/>${body}</svg>`
+const stroke = (x1: number, y1: number, x2: number, y2: number, colour: string, width: number): string =>
+  `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${colour}" stroke-width="${width}"/>`
+
+// Black beside a grey grid: to the palette the grey is that black's anti-aliasing. The first
+// version took each line's colour from its label and drew the grid black, in wavy pieces.
+for (const [colour, offset] of [
+  ['#888888', 0.5],
+  ['#888888', 0],
+  ['#888888', 0.25],
+  ['#cccccc', 0.5],
+  ['#cccccc', 0],
+] as const)
+  test(`a one-pixel ${colour} grid, ${offset} px off the pixels, comes back straight and in its ink`, async () => {
+    const at = [1, 2, 3, 4, 5, 6, 7].map((i) => 32 * i + offset)
+    const body = at.map((p) => stroke(0, p, 256, p, colour, 1) + stroke(p, 0, p, 256, colour, 1)).join('')
+    const svg = page(`${body}<circle cx="176" cy="80" r="14" fill="#000"/>`)
+    const img = raster(svg, 256)
+    const doc = await traceImage(img, flat())
+    const drawnLines = lines(doc).flatMap((l) => l.subPaths)
+    assert.equal(lines(doc).length, 1, 'one ink')
+    for (const s of drawnLines) {
+      assert.ok(bend(s) < 0.05, `a side bends by ${bend(s)}`)
+      const xs = s.nodes.map((n) => n.x)
+      const ys = s.nodes.map((n) => n.y)
+      const upright = Math.max(...ys) - Math.min(...ys) > Math.max(...xs) - Math.min(...xs)
+      const across = upright ? xs : ys
+      const middle = (Math.max(...across) + Math.min(...across)) / 2
+      assert.ok(
+        at.some((p) => Math.abs(p - middle) < 0.1),
+        `a line at ${middle}`,
+      )
+    }
+    // Every line, on its own colour: the ink across it is the ink that was drawn.
+    const out = raster(serializeDoc(doc), 256)
+    const ink = (from: ImageData, p: number, q: number, upright: boolean): number => {
+      let sum = 0
+      for (let d = -3; d <= 3; d++) sum += 255 - (upright ? shown(from, p + d, q) : shown(from, q, p + d))[1]
+      return sum
+    }
+    for (const p of at)
+      for (const upright of [true, false])
+        for (const q of [16, 48, 240]) {
+          const [want, got] = [ink(img, p, q, upright), ink(out, p, q, upright)]
+          assert.ok(Math.abs(got - want) < 0.15 * want, `${upright ? 'x' : 'y'} ${p}: ${got} for ${want}`)
+        }
+    // On the pixels a line shows its colour itself; between two rows it cannot.
+    if (offset === 0.5) assert.deepEqual([...new Set(lines(doc).map((l) => l.fill))], [colour])
+  })
+
+test('a cross with both diagonals is four straight lines through one point', async () => {
+  const c = '#888888'
+  const body =
+    stroke(128, 10, 128, 246, c, 1.2) +
+    stroke(10, 128, 246, 128, c, 1.2) +
+    stroke(40, 40, 216, 216, c, 1.2) +
+    stroke(216, 40, 40, 216, c, 1.2)
+  for (const width of [256, 512])
+    for (const gradients of [false, true]) {
+      const img = raster(page(`${body}<circle cx="30" cy="30" r="12" fill="#000"/>`), width)
+      const doc = await traceImage(img, flat({ gradients }))
+      const subs = lines(doc).flatMap((l) => l.subPaths)
+      assert.equal(subs.length, 4, `${width} gradients ${gradients}: ${subs.length} lines`)
+      for (const s of subs) {
+        assert.equal(s.nodes.length, 4)
+        assert.ok(bend(s) < 0.05)
+      }
+      const fill = lines(doc)[0].fill!
+      const rgb = [1, 3, 5].map((i) => parseInt(fill.slice(i, i + 2), 16))
+      assert.ok(apart(rgb, [136, 136, 136]) < 20, fill)
+    }
+})
+
+const TABLE = decodePng(
+  readFileSync(new URL('../public/examples/edge-cases/thin-table.png', import.meta.url)),
+) as unknown as ImageData
+
+for (const gradients of [false, true])
+  test(`thin-table: lines in their colours, letters left alone, gradients ${gradients ? 'on' : 'off'}`, async () => {
+    const doc = await traceImage(TABLE, flat({ gradients }))
+    const out = raster(serializeDoc(doc), 512)
+    const subs = lines(doc).flatMap((l) => l.subPaths)
+    assert.deepEqual(
+      lines(doc).map((l) => l.fill),
+      ['#888888', '#e5e5e5'],
+    )
+    for (const s of subs) assert.ok(bend(s) < 0.05)
+    // The rows of letters are x 288 to 480, y 290 to 380. No line is one of them.
+    for (const s of subs)
+      assert.ok(!s.nodes.some((n) => n.x > 280 && n.y > 280 && n.y < 400), 'a line among the letters')
+    // The table, cell by cell: the lines around it, and clean paper in it.
+    for (let row = 0; row < 5; row++)
+      for (let col = 0; col < 4; col++) {
+        const [x, y] = [32 + 48 * col, 32 + 32 * row]
+        assert.ok(apart(shown(out, x + 24, y), [136, 136, 136]) < 12, `over cell ${row} ${col}`)
+        assert.ok(apart(shown(out, x, y + 16), [136, 136, 136]) < 12, `left of cell ${row} ${col}`)
+        assert.ok(apart(shown(out, x + 24, y + 16), [255, 255, 255]) < 4, `in cell ${row} ${col}`)
+      }
+  })
+
+test('a checkerboard has no diagonals, and one letter of a word is not drawn', async () => {
+  const cells = Array.from({ length: 32 * 32 }, (_, i) => [i % 32, (i / 32) | 0]).filter(([x, y]) => (x + y) % 2)
+  const board = cells.map(([x, y]) => `<rect x="${x * 8}" y="${y * 8}" width="8" height="8" fill="#1a1a22"/>`).join('')
+  // Letters 28 px high in strokes a line's width: o and c, two of a word that has more.
+  const word = [40, 76]
+    .map((x) => `<circle cx="${x}" cy="128" r="14" fill="none" stroke="#672f90" stroke-width="1.6"/>`)
+    .concat('<path d="M122 118a14 14 0 1 0 0 20" fill="none" stroke="#672f90" stroke-width="1.6"/>')
+    .join('')
+  for (const body of [board, `${word}<rect x="20" y="20" width="200" height="60" fill="#672f90"/>`])
+    for (const gradients of [false, true]) {
+      const img = raster(page(body), 256)
+      const doc = await traceImage(img, flat({ gradients }))
+      assert.equal(lines(doc).length, 0)
+      assert.equal(serializeDoc(doc), serializeDoc(await traceImage(img, flat({ gradients, thinLines: false }))))
+    }
+})
+
+test('with gradients on, a line changes no region away from it', async () => {
+  // Shapes the smoothness segmenter groups anew when it is run again without the line.
+  const art = (line: string): string =>
+    page(`<defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#fdd"/><stop offset="1" stop-color="#c22"/></linearGradient></defs>
+      <rect x="20" y="20" width="90" height="90" fill="url(#g)"/><circle cx="180" cy="60" r="40" fill="#11557c"/>
+      <circle cx="195" cy="52" r="24" fill="#1a6a94"/><path d="M20 236l60-90 60 90z" fill="#207a40"/>${line}`)
+  const img = raster(art(stroke(150, 130, 250, 240, '#888888', 1)), 512)
+  const on = await traceImage(img, flat({ gradients: true }))
+  const off = await traceImage(img, flat({ gradients: true, thinLines: false }))
+  assert.equal(lines(on).length, 1)
+  const [a, b] = [raster(serializeDoc(on), 512), raster(serializeDoc(off), 512)]
+  let moved = 0
+  for (let y = 0; y < 512; y++)
+    for (let x = 0; x < 512; x++) {
+      // The line runs from (300, 260) to (500, 480); 12 px either side of it are its own.
+      const near = Math.abs((x - 300) * 220 - (y - 260) * 200) / Math.hypot(220, 200) < 12
+      if (!near && apart(shown(a, x, y), shown(b, x, y)) > 24) moved++
+    }
+  assert.ok(moved < 20, `${moved} px away from the line look different`)
+})
+
+test('a line that runs into a shape of its own colour leaves the shape whole', async () => {
+  // An umbrella's handle. The line was once followed 24 px on into the umbrella and painted out
+  // with a channel to either side of it.
+  const svg = page(`<rect width="256" height="256" fill="#dcae76"/><circle cx="128" cy="70" r="40" fill="#332315"/>
+      ${stroke(134.2, 70, 128.4, 240, '#332315', 0.8)}<rect x="20" y="200" width="60" height="30" fill="#fff"/>`)
+  for (const gradients of [false, true]) {
+    const doc = await traceImage(raster(svg, 256), flat({ gradients }))
+    assert.equal(lines(doc).flatMap((l) => l.subPaths).length, 1, `gradients ${gradients}`)
+    const out = raster(serializeDoc(doc), 256)
+    for (let y = 40; y < 100; y++)
+      for (let x = 120; x < 145; x++)
+        assert.ok(apart(shown(out, x, y), [51, 35, 21]) < 40, `${x} ${y}: ${shown(out, x, y).join(' ')}`)
+  }
+})
+
+test('carried over, a region grows over the line and no other pixel changes hands', () => {
+  // Two regions of one colour with a line on their border, and a third that touches neither.
+  const w = 40
+  const picture = (line: boolean) => {
+    const data = new Uint8ClampedArray(w * w * 4).fill(255)
+    if (line) for (let y = 0; y < w; y++) data.set([136, 136, 136], (y * w + 20) * 4)
+    return { width: w, height: w, data }
+  }
+  const label = (i: number): number => (((i / w) | 0) > 30 ? 2 : i % w < 20 ? 0 : i % w === 20 ? 3 : 1)
+  const labels = Int32Array.from({ length: w * w }, (_, i) => label(i))
+  const white = { r: 255, g: 255, b: 255 }
+  const palette = [white, white, white, { r: 136, g: 136, b: 136 }]
+  const out = carryLabels(labels, palette, picture(true), picture(false))
+  for (let i = 0; i < out.length; i++) {
+    if (i % w === 20 && label(i) === 3) assert.ok(out[i] !== 3, 'the line has no region left')
+    else assert.equal(out[i], labels[i])
+  }
+})
+
+test('progress never runs backwards', async () => {
+  for (const gradients of [false, true]) {
+    let last = 0
+    await traceImage(grid, flat({ gradients }), (p) => {
+      assert.ok(p.fraction >= last - 1e-9, `${last} then ${p.fraction}`)
+      last = p.fraction
+    })
+  }
 })
 
 test('a shape filed under another colour gets its own back, and the rest of the regions stay', () => {
@@ -184,12 +391,12 @@ test('a locked palette paints the lines in its own colours', async () => {
 
 test('a remove marker on a line takes that line and leaves the ground', async () => {
   const all = await traceImage(grid, flat())
-  // On the lower right radius, between the middle ring and the outer one.
-  const at = 256 + 168 * Math.SQRT1_2
-  const doc = await traceImage(grid, flat({ markers: [{ x: at / 512, y: at / 512, remove: true }] }))
+  // On the dashed radius down the middle, between the middle ring and the outer one.
+  const at: [number, number] = [256, 256 + 168]
+  const doc = await traceImage(grid, flat({ markers: [{ x: at[0] / 512, y: at[1] / 512, remove: true }] }))
   const subs = (d: EditableDoc): number => lines(d).reduce((n, l) => n + l.subPaths.length, 0)
   assert.ok(subs(doc) < subs(all), `${subs(all)} ribbons, then ${subs(doc)}`)
-  const points: [number, number][] = [[at, at]]
+  const points = [at]
   assert.equal(drawn(serializeDoc(all), points), 1)
   assert.equal(drawn(serializeDoc(doc), points), 0)
   assert.equal(doc.items.length, all.items.length, 'the page under it is not dissolved')

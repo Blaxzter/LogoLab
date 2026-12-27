@@ -27,7 +27,7 @@ import { colourInkCut, paintStrokes } from './centerline/colour.ts'
 import { type PlanarFitOptions, DEFAULT_PLANAR_FIT, FLAT_LINE_COST } from './planarFit.ts'
 import { planarBeautify } from './planarBeautify.ts'
 import { peelThinInk } from './thinInk.ts'
-import { keepRegions } from './keptRegions.ts'
+import { carryLabels, countLabels, joinDivided, joinSamples, keepRegions } from './keptRegions.ts'
 import { weldConvergedJunctions } from './planarReseat.ts'
 import { materializeRegion, edgeMap } from '../path/topology.ts'
 import { stackRegions, type StackLayer, type StackResult } from './planarStack.ts'
@@ -661,22 +661,40 @@ export async function traceImage(
   const usedLockedPalette = wantFlatPalette && locked !== undefined
   const source = imageData as unknown as Picture
   let regions = segmentRegions(source)
-  // Lines about a pixel wide that the segmentation lost come out of the picture, which is
-  // segmented again without them, and are painted over the regions at the end (thinInk.ts).
-  // Everything below reads `picture`; art that lost no line is traced as it always was.
-  // A locked palette is looked past here: the lines are the ones the automatic trace draws.
-  const found = locked && wantFlatPalette ? segmentFlatPalette(source, paletteOptions) : regions.q
+  // Lines about a pixel wide that the segmentation lost come out of the picture and are painted
+  // over the regions at the end (thinInk.ts). The regions stand; the ones beside a line grow
+  // over where it was (keptRegions.ts). Everything below reads `picture`; art that lost no line
+  // is traced as it always was. A locked palette is looked past here: the lines are the ones
+  // the automatic trace draws.
+  const found = usedLockedPalette ? segmentFlatPalette(source, paletteOptions) : regions.q
   const thin =
     options.thinLines === false
       ? null
-      : peelThinInk(source, found.labels, found.palette, paletteOptions.minRegionArea, fitOpts, beautifyOpts.fidelity, {
-          locked: wantFlatPalette ? locked : undefined,
+      : peelThinInk(source, found.labels, found.palette, paletteOptions.minRegionArea, {
+          locked: usedLockedPalette ? locked : undefined,
           remove: (options.markers ?? []).filter((m) => m.remove).map((m) => ({ x: m.x * width, y: m.y * height })),
         })
-  if (thin && regions.paletteOpts && !usedLockedPalette) {
-    const q = keepRegions(regions.q, regions.paletteOpts, source, thin.base)
-    regions = { ...regions, q, preMergeLabels: q.labels }
-  } else if (thin) regions = segmentRegions(thin.base)
+  if (thin) {
+    const { palette } = regions.q
+    let q: QuantizeResult
+    let { regionSamples } = regions
+    if (regions.paletteOpts && !usedLockedPalette) q = keepRegions(regions.q, regions.paletteOpts, source, thin.base)
+    else {
+      let labels = carryLabels(regions.q.labels, palette, source, thin.base)
+      if (regionSamples.length > 0) {
+        const to = joinDivided(labels, palette, source, thin.base)
+        labels = labels.map((l) => (l < 0 ? l : to[l]))
+        regionSamples = joinSamples(regionSamples, to)
+      }
+      q = { palette, labels, counts: countLabels(labels, palette.length) }
+    }
+    regions = {
+      ...regions,
+      regionSamples,
+      q,
+      preMergeLabels: regions.paletteOpts ? q.labels : carryLabels(regions.preMergeLabels, null, source, thin.base),
+    }
+  }
   const picture: Picture = thin ? thin.base : source
   const { q, preMergeLabels, regionSamples, paletteOpts } = regions
   stage('segment')

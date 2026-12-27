@@ -117,6 +117,12 @@ export const AB_CORPUS: AbCorpusCase[] = [
     path: 'public/examples/edge-cases/thin-grid.png',
   },
   {
+    id: 'thin-table',
+    name: '⟐ thin-table (512 PNG): one-pixel lines on the pixel grid (#67)',
+    kind: 'png',
+    path: 'public/examples/edge-cases/thin-table.png',
+  },
+  {
     id: 'gradient-flat',
     name: '⟐ gradient-flat — render gate',
     kind: 'svg',

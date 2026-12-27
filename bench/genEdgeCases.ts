@@ -1450,9 +1450,10 @@ const CASES: { name: string; note: string; make: () => string }[] = [
     // Issue #67: a polar chart's grid, after matplotlib's icon. The lines are 1.4 px wide at
     // the 512 the PNG twin below is written at, grey on white in art that also has black, so
     // to a palette segmenter their pixels are the anti-aliasing of a black edge. Some are
-    // dashed, some solid, and they stop at outlined wedges of flat colour. The small blue
-    // wedge is the other half of the report: the greys of the lines crowded its colour out of
-    // the palette and it came back grey.
+    // dashed, some solid, and they stop at outlined wedges of flat colour. The other half of
+    // the report, the small blue wedge that comes back grey because the greys of the lines
+    // crowd its colour out of the palette, happens on the real mark only: here it keeps its
+    // blue with or without the lines (test/thin-ink.test.ts gates that rule on labels).
     name: 'thin-grid',
     note: '1.4px grey grid lines over flat wedges with black outlines -> lines a segmenter drops (#67)',
     make: () => {
@@ -1525,6 +1526,58 @@ const CASES: { name: string; note: string; make: () => string }[] = [
       )
     },
   },
+  // Thin lines that lie ON the pixel grid, which is what a chart, a table or a screenshot has.
+  // Drawn at 512 px (half a unit is a pixel): a table in one-pixel #888 lines next to black, a
+  // bar chart over #ccc lines that fall BETWEEN two rows of pixels (two rows at half the ink),
+  // a cross with both diagonals (four lines through one point, 2.4 px, the axes' ink spread
+  // over four rows), and rows of small letters. The lines have to come back straight, in their
+  // colour; the letters are strokes too thin and too short to be read as lines, and three of
+  // them joined into one squiggle are worse than none.
+  {
+    name: 'thin-table',
+    note: 'one-pixel lines on the pixel grid: table, chart, cross with diagonals, small letters (#67)',
+    make: () => {
+      const GREY = rgb(136, 136, 136)
+      const PALE = rgb(204, 204, 204)
+      const bar = (x: number, y: number, w: number, h: number, fill: string): string =>
+        `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"/>`
+      const table = [0, 1, 2, 3, 4, 5]
+        .map((i) => bar(16, 16 + 16 * i, 96.5, 0.5, GREY) + (i < 5 ? bar(16 + 24 * i, 16, 0.5, 80.5, GREY) : ''))
+        .join('')
+      const chart = [0, 1, 2, 3, 4].map((i) => bar(136, 23.75 + 18 * i, 104, 0.5, PALE)).join('')
+      const cross = [0, 45, 90, 135]
+        .map((deg) => {
+          const a = (deg * Math.PI) / 180
+          const [dx, dy] = [48 * Math.cos(a), 48 * Math.sin(a)]
+          return `<polygon points="${thickLine(64 - dx, 184 - dy, 64 + dx, 184 + dy, 1.2)}" fill="${GREY}"/>`
+        })
+        .join('')
+      // n, o, l, i as strokes of a pixel: 14 px high at 512.
+      const letter = (k: number, x: number, y: number): string =>
+        k % 4 === 0
+          ? bar(x, y, 0.5, 5, GREY) + bar(x + 3, y + 1, 0.5, 4, GREY) + bar(x, y, 3, 0.5, GREY)
+          : k % 4 === 1
+            ? ring(x + 2, y + 2.5, 2.25, 0.5, GREY)
+            : bar(x + 1, k % 4 === 2 ? y - 2 : y, 0.5, k % 4 === 2 ? 7 : 5, GREY)
+      const words = [0, 1, 2]
+        .map((r) =>
+          Array.from({ length: 16 }, (_, k) => (k % 6 === 5 ? '' : letter(k + r, 144 + k * 6, 150 + r * 16))).join(''),
+        )
+        .join('')
+      return svg(
+        bar(0, 0, V, V, rgb(255, 255, 255)) +
+          table +
+          bar(16, 104, 96, 8, rgb(0, 0, 0)) +
+          chart +
+          bar(150, 42, 14, 54, rgb(17, 85, 124)) +
+          bar(180, 60, 14, 36, rgb(17, 85, 124)) +
+          bar(210, 30, 14, 66, rgb(255, 170, 112)) +
+          cross +
+          words +
+          bar(144, 210, 90, 24, rgb(0, 0, 0)),
+      )
+    },
+  },
 ]
 
 // --- emit -------------------------------------------------------------------
@@ -1535,11 +1588,12 @@ for (const c of CASES) {
   writeFileSync(join(dir, `${c.name}.svg`), c.make())
   console.log(`  ${c.name}.svg  — ${c.note}`)
 }
-// `thin-grid` is about lines a pixel wide, and the A/B lanes rasterize an SVG at 2048, where
-// they are six. So the A/B corpus takes this 512px raster of it, the size the defect shows at.
-const thin = CASES.find((c) => c.name === 'thin-grid')!
-writeFileSync(
-  join(dir, 'thin-grid.png'),
-  new Resvg(thin.make(), { fitTo: { mode: 'width', value: 512 } }).render().asPng(),
-)
+// These two are about lines a pixel or two wide, and the A/B lanes rasterize an SVG at 2048,
+// where they are four times that. So the A/B corpus takes 512px rasters, the size the defect
+// shows at.
+for (const name of ['thin-grid', 'thin-table']) {
+  const drawn = CASES.find((c) => c.name === name)!.make()
+  const png = new Resvg(drawn, { fitTo: { mode: 'width', value: 512 } }).render().asPng()
+  writeFileSync(join(dir, `${name}.png`), png)
+}
 console.log(`\n${CASES.length} edge-case SVGs written to public/examples/edge-cases/`)
