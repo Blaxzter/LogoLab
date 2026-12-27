@@ -512,28 +512,28 @@ function radially(c: Circle, v: Vec): Vec {
  *  junctions there do not fall together (px). */
 const MIN_TOUCH = 2
 
+/** How far off its circle a junction may stay on the frame (px). */
+const MAX_OFF = 0.5
+
 /**
  * Where the circle cuts the frame line `v` lies on, on `v`'s side. A circle that only touches the
- * frame runs within a pixel of it for a long way, and the junction may come that long way too, as
- * long as it passes no other. Anywhere else it stays.
+ * frame runs close to it for a long way, and the junction may come that long way too, as long as it
+ * passes no other. Where it may not it stays, if that is near enough to the circle; else null.
  */
-function onFrame(c: Circle, v: Vertex, vertical: boolean, maxMove: number, vertices: readonly Vertex[]): Vec {
+function onFrame(c: Circle, v: Vertex, vertical: boolean, maxMove: number, vertices: readonly Vertex[]): Vec | null {
   const off = vertical ? v.x - c.cx : v.y - c.cy
   const [was, mid] = vertical ? [v.y, c.cy] : [v.x, c.cx]
   const h = Math.max(MIN_TOUCH, Math.sqrt(Math.max(0, c.r * c.r - off * off)))
   const is = was >= mid ? mid + h : mid - h
-  const stay = { x: v.x, y: v.y }
-  if (Math.abs(off) > c.r + 1) return stay
-  if (Math.abs(is - was) > maxMove) {
-    if (Math.abs(Math.hypot(v.x - c.cx, v.y - c.cy) - c.r) > 1) return stay
-    const passed = vertices.some((o) => {
-      if (o.id === v.id || Math.abs(vertical ? o.x - v.x : o.y - v.y) > FRAME) return false
-      const at = vertical ? o.y : o.x
-      return (was - at) * (is - at) <= 0
-    })
-    if (passed) return stay
-  }
-  return vertical ? { x: v.x, y: is } : { x: is, y: v.y }
+  const from = Math.abs(Math.hypot(v.x - c.cx, v.y - c.cy) - c.r)
+  const passed = vertices.some((o) => {
+    if (o.id === v.id || Math.abs(vertical ? o.x - v.x : o.y - v.y) > FRAME) return false
+    const at = vertical ? o.y : o.x
+    return (was - at) * (is - at) <= 0
+  })
+  if (Math.abs(off) <= c.r + MAX_OFF && from <= maxMove && !passed)
+    return vertical ? { x: v.x, y: is } : { x: is, y: v.y }
+  return from <= MAX_OFF ? { x: v.x, y: v.y } : null
 }
 
 /** The crossing of two of the circles nearest `v`, or null where none cross. */

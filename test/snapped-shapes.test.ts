@@ -331,3 +331,35 @@ test('a disc touching the frame leaves no strip of page along it', async () => {
     assert.ok(Math.abs(along - 100) < 9, `it leaves the frame ${Math.abs(along - 100)} px from where it touches`)
   }
 })
+
+test('a junction on the frame goes to where the ring touches it, not off the ring', () => {
+  // CircleCI: the snap had taken the junction of a disc of 150 that touches the frame 1.5 px inside.
+  const arc: SharedEdge = polyline(
+    1,
+    Array.from({ length: 61 }, (_, i): [number, number] => {
+      const a = -Math.PI / 2 + 0.14 + (i / 60) * 4.5
+      return [200 + 150 * Math.cos(a), 150.1 + 150 * Math.sin(a)]
+    }),
+  )
+  const [first] = arc.nodes
+  const frame = polyline(2, [
+    [first.x, first.y],
+    [400, 0],
+  ])
+  frame.startVertex = arc.startVertex
+  const vertices = [arc.nodes[0], arc.nodes[60], frame.nodes[1]].map((n, i) => ({ id: i + 2, x: n.x, y: n.y }))
+  frame.endVertex = 4
+  const kept = keepShapes({
+    vertices,
+    edges: [arc, frame],
+    shapes: { circles: [], ellipses: [], rings: [[1]], lines: [], offFrame: [{ vertex: 2, x: null, y: 0 }] },
+    fidelity: 1.5,
+    width: 400,
+    height: 400,
+  })
+  assert.equal(kept, 1)
+  assert.equal(vertices[0].y, 0)
+  const pts = flatten({ nodes: arc.nodes, closed: false })
+  const worst = Math.max(...pts.map((p) => Math.abs(Math.hypot(p.x - 200, p.y - 150.1) - 150)))
+  assert.ok(worst < 0.12, `the ring strays ${worst} px`)
+})
