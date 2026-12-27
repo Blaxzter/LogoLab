@@ -435,6 +435,28 @@ What it does not do (§47.7): the fit stops at a joint local optimum (2.6 to 3.6
 built exactly from the model), Google Meet's blurred glow keeps the rim the segmenter draws,
 and an overlay still duplicates its outline (one outline with several paints is a model change).
 
+## Thin lines in colour art are taken OUT before the regions and drawn back over them
+
+`src/lib/trace/thinInk.ts` (benchmarks §50, issue #67). A line about a pixel wide is lost by both
+colour segmenters: the palette files its colour under another edge's anti-aliasing, the
+smoothness path floods it. So lost lines are read off the raster (same colour on BOTH sides, which
+an edge's anti-aliasing never has), painted out of the picture, and drawn over the regions as
+filled ribbons (`line-<i>`, one path per ink). No lost line, no change: the trace is byte-identical.
+`before-thin-lines` ⇄ `after-thin-lines` is the pair. Four things that are easy to undo:
+
+* **Everything after the segmentation reads `picture`, not `imageData`** (the source without
+  the lines). A step that reads the source again sees a line where no region has one.
+* **The regions are carried over, not found again** (`keptRegions.ts`). The palette is seeded from a
+  hash of the pixels, so segmenting the picture without its lines re-rolls every colour in it:
+  one line cost debian 150 nodes. A flat shape the greys had crowded out of the palette gets its
+  colour back there, not by another roll.
+* **A net is drawn whole or not at all** (`drawable`: width 0.3 to 2.5 px, even along its length, at
+  least 45% of the net). Without it a gradient's flank came back as a giant ribbon (snapchat
+  ΔE 0.95 → 10.3) and chalk with 6,800 nodes.
+* **Judge a change here by how many traces move**, not by the case it fixes: 5 of 300 on logos-cc0,
+  0 of 100 on JPEG emoji. An edge's rim or JPEG ringing read as a line is the failure to look for
+  (`test/thin-ink.test.ts` has both).
+
 ## Line art traces as STROKES — the centreline engine, and its own lane
 
 Mono has a second output. `centerline: true` (the **Strokes** toggle under Mono, MCP

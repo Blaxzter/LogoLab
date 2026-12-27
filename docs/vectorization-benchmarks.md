@@ -8594,3 +8594,153 @@ Gate: `test/paint-layers.test.ts` (the fit on synthetic fields, what it emits, t
 veto, and the fixture end to end: one shape, layered, under 3 ΔE and closer than bands).
 Census: `bench/freeformDiag.ts` (`--ladder key=value` measures a threshold off and on);
 `bench/abVsSource.ts` scores two stamps against their inputs in a terminal.
+
+## 50. Thin lines in colour art: read from the raster before the regions (#67, 2026-12-27)
+
+`matplotlib-icon` in the v9 run at 512 px: the wedges and the outer ring came back, the dotted
+grid circles and the radial grid lines (about 1 px wide) did not, and the small blue wedge at the
+centre came out grey. Edge error 5.48 px. Nothing in the output said that ink was missing.
+The mono path enlarges thin ink before it traces (§36); the colour path has no such rule, and
+enlarging every colour raster was ruled out from the start (§36: the palette follows every
+interpolated tone).
+
+### 50.1 Where the lines went
+
+Both segmenters lose them, each by a rule that is right about what it was written for:
+
+- **Palette (flat).** A 1 px grey line on white, in art that also has black, has exactly the
+  colour of a black edge's anti-aliasing. `classifyBlends` routes that colour to its parents.
+- **Smoothness (gradients).** Every pixel of a 1 px line is an edge pixel. The line gets no region
+  and is flooded from both sides, or it is cut into dozens of specks: 87 paths and 992 nodes on
+  `matplotlib-icon`.
+
+What tells a line from an edge is local. An anti-aliased pixel lies between the colours on its two
+sides; a line's pixel has the SAME colour on both.
+
+The blue wedge was a second defect with the same source. The greys of the dashes took palette
+entries, and the wedge was filed under one of them.
+
+### 50.2 What runs now (`src/lib/trace/thinInk.ts`)
+
+After the first segmentation and before anything is fitted:
+
+1. `ridgeMap`: pixels that stand out from an even ground on both sides, in four directions.
+2. `thinLines`: ridges chained across the gaps of a dashed line, at least 16 px long, and lost by
+   the segmentation that ran. A line that has a region is left to it.
+3. `centrelines`: the centreline engine (§39) over each net, on a 3× coverage raster of that net
+   alone. Each stroke's width is the one that carries the ink measured across it.
+4. `drawable`: a stroke outside 0.3 to 2.5 px, or uneven along its length, is dropped, and a net of
+   which less than 45% survives that is dropped whole.
+5. The lines are painted out of the picture along their paths, with the ground beside them. The
+   regions are fitted on that picture.
+6. The lines are drawn over the regions as filled ribbons (`line-<i>`, one path per ink). They are
+   fills because a colour trace is fills everywhere else: strokes would have reached the editor,
+   the sheet and the MCP as a second kind of item.
+
+No line found means null, and the trace is the one from before, byte for byte. `thinLines: false`
+turns the step off for diagnosis. A locked palette paints the lines in its nearest colour, and a
+remove marker on a line takes that line and leaves the region under it.
+
+### 50.3 The regions are carried over, not found again (`keptRegions.ts`)
+
+The first version segmented the picture without its lines from scratch. The palette is clustered
+from a seed hashed off the pixels, so that re-rolls the palette of the whole picture: `debian`
+went from 160 to 309 nodes because of one line, and removing a 2 px hook from the end of a line on
+`matplotlib-icon` turned the blue wedge white. Choosing the better of two rolls by a score had the same
+problem one step later.
+
+`keepRegions` keeps the regions of the first segmentation. The painted-out pixels go to their
+nearest palette colour. A flat shape (pixels whose 8 neighbours all have their colour) that its
+region paints more than 48 RGB off gets its own colour, as a new palette entry if there is none
+within 24. This is what brings the blue wedge back, and at 1024 px it also empties the square on
+`parcel` that had been filled with its frame's dark brown. The smoothness segmenter has no
+such seed; there the picture is segmented again.
+
+### 50.4 Numbers
+
+512 px, product options, the comparison's own scorer. "Missed" is the mean distance from the
+authored boundary to the trace, "invented" the corners the art does not have:
+
+| lane | case | ΔE | edge error (px) | missed (px) | nodes | invented | kinks |
+|---|---|---|---|---|---|---|---|
+| flat | matplotlib-icon | 0.848 → 0.425 | 5.48 → 0.32 | 10.93 → 0.52 | 84 → 426 | 0 → 1 | 0 → 0 |
+| flat | matplotlib | 1.213 → 0.995 | 1.23 → 0.76 | 2.35 → 1.41 | 197 → 210 | 0 → 0 | 6 → 5 |
+| flat | maven | 0.968 → 0.687 | 0.65 → 0.26 | 1.13 → 0.34 | 181 → 234 | 12 → 17 | 18 → 19 |
+| flat | kinto | 1.530 → 1.468 | 0.75 → 0.59 | 0.69 → 0.44 | 218 → 239 | 5 → 7 | 11 → 17 |
+| flat | debian | 0.147 → 0.140 | 0.34 → 0.22 | 0.62 → 0.38 | 160 → 166 | 18 → 19 | 21 → 22 |
+| gradients | matplotlib-icon | 2.809 → 2.400 | 5.64 → 0.52 | 11.05 → 0.85 | 992 → 550 | 6 → 3 | 8 → 7 |
+| gradients | matplotlib | 1.220 → 0.977 | 0.70 → 0.43 | 1.25 → 0.70 | 586 → 459 | 7 → 9 | 12 → 9 |
+| gradients | maven | 0.744 → 0.647 | 0.30 → 0.25 | 0.42 → 0.32 | 212 → 258 | 13 → 17 | 16 → 25 |
+| gradients | mint-lang | 0.485 → 0.416 | 0.26 → 0.18 | 0.33 → 0.12 | 126 → 146 | 3 → 13 | 14 → 25 |
+| gradients | percy | 0.463 → 0.424 | 0.48 → 0.31 | 0.89 → 0.54 | 162 → 168 | 10 → 10 | 26 → 26 |
+| gradients | kinto | 0.552 → 0.580 | 0.49 → 0.38 | 0.89 → 0.67 | 178 → 190 | 4 → 6 | 6 → 7 |
+| gradients | debian | 0.266 → 0.249 | 0.79 → 0.36 | 1.44 → 0.57 | 303 → 321 | 32 → 33 | 36 → 41 |
+
+These are all the cases of logos-cc0 that move. A ribbon has four ends' corners of its own, which
+is most of the added invented corners.
+
+**The opposite error**, an edge's anti-aliasing or JPEG noise coming back as a line, is what the
+rules of 50.2 are for. How many traces change at all:
+
+| corpus | flat | gradients |
+|---|---|---|
+| logos-cc0 @512 | 5 of 300 | 7 of 300 |
+| logos-cc0 @512, JPEG 90 | 4 of 300 | not run |
+| gallery @512 | 1 of 152 | 5 of 152 |
+| gallery @512, JPEG 75 | 1 of 152 | 2 of 152 |
+| gallery @256 | 4 of 152 | not run |
+| gallery @1024 | 2 of 152 | not run |
+| svgemoji-v0 @512 | 2 of 100 | 3 of 100 |
+| svgemoji-v0 @512, JPEG 75 | 0 of 100 | not run |
+| edge cases @512 | 1 of 30 | 2 of 30 |
+
+Every other trace is byte-identical. The changed traces at 512 px from a clean raster were looked at one by one, and
+the lines drawn there are lines of the art. Before the acceptance rules of step 4, `snapchat` had come back at ΔE 10.3 (from 0.95)
+and `chalk` with 6,809 nodes; both are untouched now.
+
+Traces that read further from their source than before: `kinto` with gradients (0.552 → 0.580),
+`wikipedia` flat at 1024 (0.878 → 0.893) and with gradients from a JPEG (1.155 → 1.199), `debian`
+from a JPEG 90 (0.843 → 0.866), and one emoji by 0.001.
+
+Pair `before-thin-lines` ⇄ `after-thin-lines` (85 cases; the fixture was folded into the baseline with `--only`
+before the tracer was touched): 4 of 264 lane files move, all closer to their input, 260
+byte-identical. `bench/abVsSource.ts`:
+
+| case | lane | before | after |
+|---|---|---|---|
+| thin-grid | flat | 0.471 | 0.421 |
+| thin-grid | stack | 0.405 | 0.345 |
+| thin-grid | grad | 2.255 | 1.975 |
+| hairlines | grad | 0.207 | 0.050 |
+
+The golden baseline and the control previews (generated on Linux) do not move.
+
+**Time.** Looking for lines costs every colour trace, found or not: at 2048 px 15.0 → 16.8 s on `aurora`,
+12.3 → 14.0 on `petals`, 22.7 → 25.0 on `round-polys` (best of three, on a machine busy with other
+work, so read the difference and not the totals).
+
+### 50.5 What is left
+
+- **A dashed line comes back solid**, at the width that carries its average ink. The dashes of
+  `matplotlib-icon` are about 3 px long at 512.
+- **Small text and marks come back in parts.** The ring of the ® on `intel-wm` and `ibm-wm` is an open,
+  angular arc without its R, where there was nothing before. "Corporation" on `fedex-wm` at 256 px had three
+  readable letters (C, o, a) and now has more ink and only the C readable: worse to look at, though
+  its ΔE falls from 2.66 to 2.27.
+- **One ink per line.** On `1f574-1f3fc` the strip between hat and glasses is skin in the middle and hair at
+  the ends; it comes back hair yellow all along.
+- **Black outlines about 2.4 px wide between two colours** are still eaten by the smoothness
+  segmenter, so `matplotlib-icon` with gradients stays at ΔE 2.40. It is an older and larger defect,
+  and not a thin line by the test in 50.1: its two sides differ.
+- **Lines about 2.5 px wide on an even ground** can fall between the two readers with gradients on:
+  the third bar of the `hairlines` fixture is still missing there.
+- **Lines on transparency** are not read (alpha under 250).
+- **JPEG at quality 75** leaves the frames on `parcel` broken and slightly wavy.
+- **The lines meet shapes and each other with visible errors** at high zoom: a small jog where a line crosses
+  a ring, dashed rings of small radius that come back angular, radial lines that stop short of
+  the centre, and on `mint-lang` a white sliver of a region at the tip of the leaf's rib that was not
+  there before.
+- `explainStages` shows the segmentation without this step.
+
+Gate: `test/thin-ink.test.ts`. Fixture: `thin-grid` (edge cases and the A/B corpus). It is not in the
+truth corpus: its answer sheet is strokes, which `svgGround` refuses.
