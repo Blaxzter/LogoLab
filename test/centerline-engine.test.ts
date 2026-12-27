@@ -376,3 +376,26 @@ test('placing an end drops the points past it, not the side before the last corn
   const back = applyEnd(pts, 'b', { end: { x: last.x + 20, y: last.y - 34.8 }, cap: 'round', advance: -40 })
   assert.ok(back.length > 100, `${pts.length - back.length + 1} points dropped for a 40 px overshoot`)
 })
+
+test('a run cut back at a fill keeps the node beyond it only where the lost stretch ran straight', () => {
+  const width = 200
+  const cut = (pts: { x: number; y: number }[], inFill: (k: number) => boolean): { a: number; b: number } => {
+    const blobMask = new Uint8Array(width * width)
+    pts.forEach((p, k) => {
+      if (inFill(k)) blobMask[Math.floor(p.y) * width + Math.floor(p.x)] = 1
+    })
+    const line = { pts, w: new Float32Array(pts.length).fill(10), a: 1, b: 2, closed: false }
+    const runs = strokeRuns([line] as never, { blobMask, blobWidth: Infinity } as never, width)
+    assert.equal(runs.length, 1)
+    return runs[0]
+  }
+  // A stem into a note head: the node beyond the cut is where the stem ends.
+  const stem = [...Array(100)].map((_, k) => ({ x: 100.5, y: 20.5 + k }))
+  assert.equal(cut(stem, (k) => k > 80).b, 2)
+  // Half a ring lost to a fill: the node is on the far side of the hole.
+  const ring = [...Array(200)].map((_, k) => ({
+    x: 100.5 + 60 * Math.cos((k * Math.PI) / 100),
+    y: 100.5 + 60 * Math.sin((k * Math.PI) / 100),
+  }))
+  assert.equal(cut(ring, (k) => k > 90).b, -1)
+})
