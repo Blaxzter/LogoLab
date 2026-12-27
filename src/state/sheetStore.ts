@@ -20,6 +20,7 @@ import { getImageData } from '../lib/image'
 import { dismissNotice, getNotice, notify, runNoticeAction } from '../lib/notice'
 import { logError } from '../lib/report/errorLog'
 import { raiseFailure } from '../lib/report/failureNotice'
+import { failureAdvice } from '../lib/report/failureAdvice'
 import { saveSlot, SLOTS, srcToBlob, type StoredSheet } from '../lib/persist/session'
 import { runPool, traceInputsMoved, type TileTraceInputs } from './sheetRun'
 
@@ -894,7 +895,13 @@ export const useSheetStore = create<SheetState>((set, get) => ({
           })
           // raiseFailure keys on what+message, so many tiles failing the
           // same way ask only once.
-          raiseFailure('the icon sheet', 'An icon in the sheet could not be traced.', err)
+          const advice = failureAdvice(err)
+          raiseFailure(
+            'the icon sheet',
+            advice?.message ?? 'An icon in the sheet could not be traced.',
+            err,
+            advice?.recovery === 'reload' ? { kind: 'reload' } : undefined,
+          )
         }
       } finally {
         controllers.delete(id)

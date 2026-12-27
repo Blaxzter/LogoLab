@@ -8594,3 +8594,76 @@ Gate: `test/paint-layers.test.ts` (the fit on synthetic fields, what it emits, t
 veto, and the fixture end to end: one shape, layered, under 3 ΔE and closer than bands).
 Census: `bench/freeformDiag.ts` (`--ladder key=value` measures a threshold off and on);
 `bench/abVsSource.ts` scores two stamps against their inputs in a terminal.
+
+## 52. "Trace worker failed": what a worker's failure looks like, and which ones the app can fix (#77, 2026-12-27)
+
+Not a tracer change: no lane moves. The report was one line, `Error: Trace worker failed`, from
+Chrome 154 on Android with a 1024×1024 PNG, gradients on, stacked. That string was the client's
+fallback for an `error` event without a message, so the question was which failures send one.
+
+### 52.1 What the page is told
+
+One module worker per row, production-like server on localhost, Chrome 159 on Windows. The
+rows marked * were repeated in Chromium 153 and 156, Firefox 162 and WebKit 27.2, with the same
+event type.
+
+| what goes wrong | what the page gets |
+|---|---|
+| server answers the missing file with the app's HTML, 200 * | plain `Event`, no message |
+| connection dropped * | plain `Event`, no message |
+| 404, browser offline, failing static import, syntax error | plain `Event`, no message |
+| blocked by `worker-src` | plain `Event`, no message |
+| uncaught throw *, stack overflow, bad array length | `ErrorEvent` with the thrown message |
+| `ArrayBuffer` allocation fails | `ErrorEvent`, "Array buffer allocation failed" (Firefox gave nothing in 15 s, WebKit not run) |
+| JS heap exhausted | nothing: the page's process dies with the worker |
+
+So the reported string means the worker's script did not load, or was not allowed to. It was not memory: a failed
+buffer is a `RangeError` the worker catches and names, and an exhausted heap takes the tab down
+before anything can be reported (measured without a debugger attached: with one, Chrome pauses
+there instead). For scale, that trace peaks at 480 to 626 MB of private memory in the renderer
+(petals 576, nebula 626, freeform-blend 480; 1024², gradients, stacked, desktop Chrome). A phone
+was not measured.
+
+### 52.2 Which of them it was
+
+Not pinned. A page left open across a deploy, the first suspect, does not fit: the reported
+build (3644484) was deployed on 8 December and was still the live one when the report was filed
+the next day. What is left is a connection that dropped, or this, which was a real bug:
+
+**The service worker stored HTML as the tracer.** The host answers a file it does not have with
+200 and the app's HTML. `serveAsset` refused to cache that; `install` checked `response.ok`
+only. If one file is missing for the moment the precache is filled (a deploy going out), the
+HTML is kept under the script's URL and served cache-first: every trace fails with exactly the
+reported line, and so does every trace after a reload, until the next build. Reproduced against
+the production build; whether the reporter was in that state is unknown.
+
+### 52.3 What changed
+
+* `src/lib/worker/workerJob.ts` runs the trace, analyze and score jobs. On a load failure it
+  fetches the script once to see what its URL answers, then retries (after 0.4 s and 1.5 s, or at once when
+  the script is back), three tries in all. HTML or a 404 is not retried: only a reload finds a
+  build that exists. `messageerror` ends the job on both sides; before, it hung.
+* The failure has a kind (`unreachable`, `outdated`, `blocked`, `memory`, `unreadable`,
+  `threw`), and the report's error line says which, what the URL answered, how many tries, and
+  whether a service worker was active. A throw keeps the worker's own name and stack.
+* The studio says what to do instead of "try other settings": Reload, or Try again.
+* The service worker neither stores nor serves HTML under a file's URL.
+* Reload fetches the newer build first (`newerBuild`, `src/pwa/handover.ts`): the old service
+  worker answers a plain reload from the old shell, with the same file missing.
+
+The production build before and after, a phone-sized page, the same faults (`petals`, 1024²):
+
+| fault | before | after |
+|---|---|---|
+| connection gone for 1.2 s | failed | traced |
+| connection gone | failed, "try other settings" | "check your connection", Try again traces once it is back |
+| worker file gone from the server | failed, "try other settings" | "Reload to continue" |
+| …and a new build is live, service worker on | failed | Reload lands on the new build and traces |
+| HTML during the precache | failed, and again after a reload | traced |
+| `worker-src 'none'` | failed, "try other settings" | says the browser did not start the worker |
+
+Not done: tracing on the main thread when the worker cannot load. The code is in the page's
+bundle, but the same traces took 6 to 16 s on a desktop, with the page frozen and Stop dead.
+
+Gates: `test/worker-client.test.ts` (fake `Worker` and `fetch`, every row above, abort in each
+phase), `test/pwa-shell-redirect.test.ts`, `test/pwa-handover.test.ts`, `test/failure-notice.test.ts`.

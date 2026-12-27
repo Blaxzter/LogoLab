@@ -4,6 +4,7 @@
 
 import { rasterizeDoc } from './raster.ts'
 import { deltaEField, deltaEStats, deltaEHeat } from './fidelity.ts'
+import { workerError } from '../worker/workerJob.ts'
 import type { EditableDoc } from '../path/types'
 
 export interface ScoreReq {
@@ -39,6 +40,9 @@ export interface ScoreRes {
 // the worker signature that takes a transfer list; the buffers are large.
 const post = self.postMessage as unknown as (message: unknown, transfer?: Transferable[]) => void
 
+// A job that arrives unreadable fires this instead of `message`; unanswered, the page waits forever.
+self.onmessageerror = () => post(workerError(new Error('The job could not be read by the worker')))
+
 self.onmessage = (e: MessageEvent<ScoreReq>) => {
   const { doc, source, scale } = e.data
   try {
@@ -63,6 +67,6 @@ self.onmessage = (e: MessageEvent<ScoreReq>) => {
     }
     post(res, [heat.buffer, de32.buffer, render.buffer, source.data.buffer])
   } catch (err) {
-    post({ type: 'error', message: err instanceof Error ? err.message : String(err) })
+    post(workerError(err))
   }
 }
