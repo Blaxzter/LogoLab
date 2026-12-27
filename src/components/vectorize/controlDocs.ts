@@ -93,10 +93,11 @@ export const CONTROL_DOCS: ControlDoc[] = [
     label: 'Fidelity',
     hint: 'Snaps near-circles, near-lines and shared centers to exact shapes.',
     blurb:
-      'After tracing, near-circles, near-lines and shared centers are snapped to perfect shapes, but only when the snap moves the outline by less than this many pixels. Off keeps the traced outline exactly as it came out. The default (1.5px) only allows corrections that are hard to see. High (6px) lets shapes move further, so a wobbly ring becomes a true circle, which suits clean, regular icons; on organic artwork it can make shapes too regular.',
+      'After tracing, near-circles, near-lines and shared centers are snapped to perfect shapes, but only when the snap moves the outline by less than this many pixels. Off keeps the traced outline exactly as it came out. The default (1.5px) makes a ring round that strayed by about a pixel, and leaves one that strayed further as it was drawn. High (6px) lets shapes move further, so a wobbly ring becomes a true circle too, which suits clean, regular icons; on organic artwork it can make shapes too regular.',
     example: synthetic('fidelity'),
     variants: [
       { label: 'Off', patch: { fidelity: 0 } },
+      { label: 'Default', patch: { fidelity: 1.5 } },
       { label: 'High', patch: { fidelity: 6 } },
     ],
   },
