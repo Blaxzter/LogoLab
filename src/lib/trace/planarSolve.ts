@@ -1672,6 +1672,7 @@ function solveOnce(
 
   // --- damped Gauss-Newton ---
   const before = energy(x)
+  const start = x.slice()
   let eCur = before
   let lambda = 0.02
   const g = new Float64Array(nx)
@@ -1787,7 +1788,9 @@ function solveOnce(
           eCur = eTrial
           lambda = Math.max(1e-4, lambda / 2)
           accepted = true
-          if (gain < tune.minGain) it = count
+          // A step that had to be damped to be taken says nothing about what is left to gain. Tied
+          // shapes make those common; without any, the old stop is kept as it was.
+          if (gain < tune.minGain && (!bound || attempt === 0)) it = count
         } else {
           lambda *= 4
         }
@@ -1827,7 +1830,11 @@ function solveOnce(
     lambda = Math.max(lambda, 0.02)
     run(tune.bendFinish)
   }
-  if (eCur >= before) return null
+  // Around tied shapes a round can gain nothing where the next, with its new nodes, gains a lot
+  // (hugo, mint-lang): then nothing moves and the round still says where nodes are missing.
+  const stalled = eCur >= before
+  if (stalled && !(bound && wantSplits)) return null
+  if (stalled) x.set(start)
 
   // --- write back ---
   bound?.save(x)
@@ -1852,7 +1859,7 @@ function solveOnce(
   }
   let unknowns = 0
   for (let i = 0; i < free.length; i++) if (free[i]) unknowns++
-  const report = { before, after: eCur, iters, unknowns, band: nb }
+  const report = { before, after: stalled ? before : eCur, iters, unknowns, band: nb }
   const splits: SplitCandidate[] = []
   if (wantSplits) {
     // What each curve still misses, and where along it.
