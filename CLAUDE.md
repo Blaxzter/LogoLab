@@ -566,6 +566,14 @@ fail only the gates its prefix names.
 * **A free end's hook goes only where the end reads flat** (`dropEndHook`): thinning curls a
   butt end into its cap's corner. A round cap has none, and on a curve the same test eats
   the curvature.
+* **On a tight bend the POINT moves, not the reach** (`climbRidge`, `settle` in `profile.ts`,
+  §51). Thinning drifts by a twentieth of the width, 9 px at 2048, past the profile's 2.5 px of slack.
+  The displacement is smoothed, never the position, and only above 12 px of half-width.
+* **The tight-arc reading of an arm is a SECOND look** (`runsInto`), taken only where three arms
+  meet and nothing pairs. As the first reading it broke `la-junctions` and `la-cup`.
+* **A short stub at a corner is a stroke only if its end sits in a full stroke of ink**
+  (`endsInInk`), and on the corner's bisector only if it also has the stroke's width along it: a
+  spur into a round corner passes the first test alone.
 
 ## Path data is written COMPACT, and the A/B lab reads the old form
 

@@ -7431,9 +7431,8 @@ arrowhead commit and each with its own pair:
   between them. Such a stroke now goes out round when neither of its nodes is crossed by a
   through pair; a crossed node keeps butt, because a round end bulges past the through
   stroke wherever the node sits off its centre (the first, unconditional version put knobs
-  under a printer's bar). Fixture `la-y-corner`, on `KNOWN_DEFECTS` for what is left: the
-  rect is still not paired round that corner, so it comes back as two open strokes with
-  the corner arc cut to a chord (`ends`). Pair `before-junction-caps` ⇄
+  under a printer's bar). Fixture `la-y-corner`; what was left then (the rect not paired round
+  that corner, two open strokes and a chord for the arc) is fixed in §51. Pair `before-junction-caps` ⇄
   `after-junction-caps`.
 * **A split crossing welded five widths apart.** `weldCrossings` (`graph.ts`) merges two
   degree-3 nodes whose outer arms continue each other — a split X. Its comment said the line
@@ -8594,3 +8593,107 @@ Gate: `test/paint-layers.test.ts` (the fit on synthetic fields, what it emits, t
 veto, and the fixture end to end: one shape, layered, under 3 ΔE and closer than bands).
 Census: `bench/freeformDiag.ts` (`--ladder key=value` measures a threshold off and on);
 `bench/abVsSource.ts` scores two stamps against their inputs in a terminal.
+
+## 51. Strokes: tight corners and the junctions on them (#69, 2026-12-27)
+
+The witness is Lucide's mail-open at 2048 px: bumps where the flap meets the envelope's sides, an
+uneven bulge at the rounded bottom corners, a dent at the flap's apex. Three symptoms, two
+mechanisms.
+
+### 51.1 The bulge and the dent: thinning leaves the centre of a tight arc
+
+Thinning drifts off the centreline on a tight bend by about a twentieth of the stroke's width: 2 px at
+512, 9 px at 2048 (up to 14.7 px on the corner next to the junction). `readProfile` looks across the
+stroke for one half-width plus 2.5 px. At 512 that covers the drift. At 2048 the walk stops before the
+far edge, the point is treated as a hairline, and the hairline's centroid moves it by one pixel
+(8.9 → 7.75 px off) and reads the stroke 155 px wide instead of 171. The fit then follows the skeleton.
+
+Widening the reach is the version §39.2 measured worse, so the reach stays and the POINT moves
+(`profile.ts`):
+
+- A point whose profile does not cross the stroke, or crosses it lopsided, goes to the ridge of the
+  distance transform along its normal (`climbRidge`) and is read again there.
+- Where the inner edge of the bend is a point (a corner arc of half a width), a chord half a degree
+  off runs along the next side. There the centre and the width come from the two flanks of the
+  distance transform instead (`readFlanks`), and only further than the node's zone plus a half-width
+  from a junction.
+- The skeleton's tangent is wrong at those points too, so they are read three more times along the
+  line they make. `settle` smooths the DISPLACEMENT along the chain, never the position: smoothing a
+  position shrinks every arc.
+- Only above 12 px of half-width. Below, the 2.5 px of slack covers the drift, and the extra step put
+  `la-score` @2048 over its `missed` limit.
+
+### 51.2 The bumps: three arms at a node and no two of them in line
+
+The flap ends where the side runs into its rounded corner. The arm on the corner was read with one
+circle over two widths, corner arc and side together: 129° where the arc leaves the node at about 104°. That is
+39° from the side, over the 35° bar, so nothing paired and three strokes ended at their
+least-squares meeting point. `la-y-corner` (§39.8) was the same defect. In `assemble.ts`:
+
+- An arm is read from where its own ink begins (`cleanStart`). Outside the junction's zone the V still
+  runs along one side of it, and the profile there reads another width.
+- When three arms meet and nothing pairs, and only then, a curved arm is read again as the one tight
+  arc it starts on (`tightArcArm`), and an arc whose circle the side touches pairs with that side
+  (`runsInto`). As the FIRST reading the arc rule broke `la-junctions` and `la-cup`.
+- The bridge leaves each arm on its tangent at the trim point.
+
+### 51.3 What came up on the way
+
+- **A corner under about 60° lost its apex**: its arms were read inside the bend. `cornerArm` reads
+  them past it, no further than half way to the next corner, and only if the skipped points lie
+  beside the side it found (a star's tip was cut across without that).
+- **A short stroke past a corner was dropped as a tip spur**: both ends of a bin's lid
+  (feather trash-2). `endsInInk` keeps a stub whose far end still has a full stroke of ink around it.
+  On the bisector of an acute corner that is not enough, because a spur into a round corner has
+  it too: such a stub must also show the stroke's own width along its length.
+- **`dropEndHook` cut whole feet.** A hook ends in the cap's corner, half a width off the line. A
+  chain that leaves the line by more is a foot.
+- **`applyEnd` cut the side before the last corner**, because seen along a short foot that turns back
+  the whole side lies past the end. It now drops no more than the read says was overshot.
+- **A stroke cut back at a fill was bridged by a chord across paper** when the stretch it lost went
+  round a bend (`BRIDGE_ARC`).
+- **`la-hybrid`'s caption came back as strokes** once its "h" was drawn right, because the routing
+  needs one broken letter. A row is now also a caption when a member misses 4% of its ink
+  (`CAPTION_MISS`): the letters of that line miss 5.5%, and the worst mark in a row on 201 open icons 2.2%.
+
+### 51.4 Numbers
+
+201 icons of the open strokes sample (67 each of Feather, Lucide, Tabler), traced as strokes at
+2048 px, the same list before and after, scored against the authored paths:
+
+| | before | after |
+|---|---|---|
+| ΔE median / mean | 0.433 / 0.683 | 0.101 / 0.363 |
+| ΔE better / worse by more than 0.01 | | 180 / 5 |
+| nodes (authored: 2920) | 8240 | 6061 |
+| icons with fewer / more nodes | | 171 / 8 |
+| kinks (count, degrees) | 434, 11037 | 171, 5097 |
+| centre error, mean of means / of p95 | 2.11 / 10.11 px | 0.99 / 4.63 px |
+| icons failing a gate limit | 100 | 69 |
+
+The two worst movers are drawings the engine did not read before either. tabler html (0.552 → 1.397):
+the letters touch, and the M's fused middle comes back as a crossbar where the old trace left it as a
+fill. tabler flower-off (1.452 → 1.718, 801 → 647 nodes): most petals are now strokes, the bottom one is half a
+fill with a rough edge. The other three are lucide heading-1 (0.042 → 0.069), feather pie-chart
+(0.163 → 0.187) and tabler math-x-minus-y (0.027 → 0.050). Two icons that passed every limit now
+fail one: feather file-text (`ends`, ΔE 0.448 → 0.080) and lucide wallpaper (`turns`, 0.721 → 0.136).
+
+The line-art gate, 26 cases at 512 and 2048 without the new one: 45 → 47 of 52 pass, 2196 → 2028 nodes.
+`la-y-corner` leaves KNOWN_DEFECTS at both sizes. `lucide-mail-open` is a new case; the old code fails it at both sizes
+(`ends`), and at 2048 its p95 goes from 7.87 to 2.06 px and its nodes from 36 to 20.
+What got worse inside the limits: `la-loops` @2048 p95 0.51 → 0.69 px, `la-y-corner` @512 p95 0.70 → 1.01 px,
+`lucide-git-branch` @2048 p95 6.92 → 11.01 px, `la-hub` @2048 ΔE 1.278 → 1.309,
+`lucide-map-pin` @512 ΔE 1.726 → 1.774.
+
+### 51.5 What is left
+
+- The envelope's sides still lean out by a few pixels at 2048 where the flap meets them: the junction
+  point is the arms' meeting point, and the arc is read a width away from it.
+- A stroke that ends on a slash close to the slash's own end can still take that end with it (tabler
+  toilet-paper-off, 2.568 → 1.150): under the width rule above the slash's stub is a spur.
+- Letters that touch, and petals that share their ink, are not read as strokes (html, flower-off).
+- `la-caps`, `lucide-star` and `la-score` @512 stay listed (§39.4, §39.8).
+
+Gate: `test/centerline-gate.test.ts` and the six new tests in `test/centerline-engine.test.ts`, each of
+which fails on the code before. Pair: `before-stroke-junctions` ⇄ `after-stroke-junctions`; only
+the `line` and `cline` lanes can move.
