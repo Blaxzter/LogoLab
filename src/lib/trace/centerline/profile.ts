@@ -122,6 +122,7 @@ export function readProfile(
   p: Vec,
   n: Vec,
   rGuess: number,
+  plus = 2.5,
 ): { offset: number; width: number; crossed: boolean; lopsided: boolean } {
   // The search reach: one half-width and a little. Measured wider (2.5 r + 3, to let
   // a point thinning drifted off-centre find its far edge) it made every case WORSE —
@@ -129,7 +130,7 @@ export function readProfile(
   // the walk then runs far along the other arm before it finds paper, and reads a
   // centre and a width that belong to nothing. Capped at r + 2.5 the profile is
   // bounded by the stroke it is on.
-  const R = Math.max(2, rGuess + 2.5)
+  const R = Math.max(2, rGuess + plus)
   const sample = (s: number): number => covAt(f, p.x + s * n.x, p.y + s * n.y)
   const c0 = sample(0)
   let sPlus = NaN
@@ -187,12 +188,137 @@ export function readProfile(
   return { offset: sum > 1e-6 ? mom / sum : 0, width: sum, crossed: false, lopsided: false }
 }
 
+/** Half-window of the tangent estimate, as a share of the local radius (at least 3 px). */
+export const TANGENT_R = 0.15
+/** σ, as a share of the largest local radius, that smooths the DISPLACEMENT along a chain. */
+export const SETTLE_R = 0.08
+/** Times the off-centre points are read again, each with the tangent the last read gave. */
+const RIDGE_PASSES = 3
+/** How far off the centre thinning is followed, as a share of the local radius. */
+export const RIDGE_REACH = 0.35
+
+/** Half-width (px) up to which `readProfile`'s own 2.5 px slack covers thinning's drift. */
+export const RIDGE_MIN_R = 12
+
+/** Bilinear distance transform at a point (pixel centres at +0.5). */
+function dtBilinear(dt: Float32Array, w: number, h: number, p: Vec): number {
+  const fx = p.x - 0.5
+  const fy = p.y - 0.5
+  const x0 = Math.floor(fx)
+  const y0 = Math.floor(fy)
+  if (x0 < 0 || y0 < 0 || x0 + 1 >= w || y0 + 1 >= h) return 0
+  const tx = fx - x0
+  const ty = fy - y0
+  const i = y0 * w + x0
+  return (dt[i] * (1 - tx) + dt[i + 1] * tx) * (1 - ty) + (dt[i + w] * (1 - tx) + dt[i + w + 1] * tx) * ty
+}
+
+/**
+ * Offset along `n` from `p` to the ridge of the distance transform. Thinning leaves the ridge
+ * on a tight bend by up to about a tenth of the half-width: 2 px at 512, 9 px at 2048, where the
+ * profile's fixed 2.5 px of slack can no longer cross the far edge and falls back to a hairline's
+ * centroid, which hardly moves the point. Widening the profile is the version that was
+ * measured worse (see `readProfile`), so the POINT is brought back to the ridge and the profile is
+ * read there, with one half-width of reach and a tenth more for a tilted normal.
+ */
+function climbRidge(dt: Float32Array, w: number, h: number, p: Vec, n: Vec, r: number): number {
+  const reach = RIDGE_REACH * r
+  let bestS = 0
+  let best = dtBilinear(dt, w, h, p)
+  for (const dir of [1, -1]) {
+    let top = dtBilinear(dt, w, h, p)
+    let at = 0
+    for (let s = 0.5; s <= reach; s += 0.5) {
+      const v = dtBilinear(dt, w, h, { x: p.x + dir * s * n.x, y: p.y + dir * s * n.y })
+      if (v > top) {
+        top = v
+        at = s
+      } else if (s - at > 2) break
+    }
+    if (top > best) {
+      best = top
+      bestS = dir * at
+    }
+  }
+  return bestS
+}
+
+/**
+ * The centre and the width read from the distance transform alone. Across a stroke the
+ * distance to the paper rises at slope one from each edge, so the values the same step to the
+ * left and to the right of a point differ by twice its offset from the centre, and add up
+ * to the width. This is the read for a bend whose inner edge is a point (a corner arc no
+ * wider than half the stroke): a chord across the stroke has to pass through that point
+ * exactly, and one half a degree off runs along the next side instead. Null where the two
+ * flanks are not that shape.
+ */
+function readFlanks(
+  dt: Float32Array,
+  w: number,
+  h: number,
+  p: Vec,
+  n: Vec,
+  r: number,
+): { offset: number; width: number } | null {
+  let left = 0
+  let right = 0
+  let spread = 0
+  let u0 = 0
+  let v0 = 0
+  let m = 0
+  for (let a = 0.35 * r; a <= 0.65 * r; a += Math.max(0.5, 0.05 * r)) {
+    const u = dtBilinear(dt, w, h, { x: p.x + a * n.x, y: p.y + a * n.y }) + a
+    const v = dtBilinear(dt, w, h, { x: p.x - a * n.x, y: p.y - a * n.y }) + a
+    if (m === 0) {
+      u0 = u
+      v0 = v
+    }
+    spread = Math.max(spread, Math.abs(u - u0), Math.abs(v - v0))
+    right += u
+    left += v
+    m++
+  }
+  if (m < 3 || spread > Math.max(1, 0.02 * r)) return null
+  return { offset: (right - left) / (2 * m), width: (right + left) / m - 1 }
+}
+
+/**
+ * The line the off-centre points settle on: the skeleton plus the displacement read at each
+ * point, bridged across short unread stretches between two read ones and smoothed ALONG
+ * the chain. The displacement is smoothed, never the position: smoothing a position
+ * shrinks every curve.
+ */
+function settle(sm: Vec[], pts: Vec[], moved: Uint8Array, dt: Float32Array, pixels: number[], closed: boolean): Vec[] {
+  const n = sm.length
+  const d: Vec[] = pts.map((p, k) => ({ x: p.x - sm[k].x, y: p.y - sm[k].y }))
+  for (let k = 0; k < n; k++) {
+    if (moved[k] !== 2) continue
+    let j = k
+    while (j < n && moved[j] === 2) j++
+    if (k > 0 && j < n && j - k <= 2 * dt[pixels[k]])
+      for (let i = k; i < j; i++) {
+        const t = (i - k + 1) / (j - k + 1)
+        d[i] = { x: d[k - 1].x + (d[j].x - d[k - 1].x) * t, y: d[k - 1].y + (d[j].y - d[k - 1].y) * t }
+      }
+    k = j
+  }
+  let r = 0
+  for (const px of pixels) r = Math.max(r, dt[px])
+  const s = gaussSmooth(d, SETTLE_R * r, closed)
+  return sm.map((p, k) => (moved[k] ? { x: p.x + s[k].x, y: p.y + s[k].y } : pts[k]))
+}
+
 /**
  * Turn a skeleton chain into a sub-pixel centreline. The tangent at each pixel is read
  * over a short window of the (box-smoothed) pixel centres; each point is then moved
  * along its normal to the profile centre, and the widths are median-filtered. Points
  * whose normal reaches into a junction (within `r` of a node) keep their skeleton
  * position and a NaN width — assemble.ts re-derives that stretch from the arm lines.
+ *
+ * A point whose profile does not cross the stroke, or crosses it lopsided, may be a point
+ * thinning left off the centre: it is read again from the ridge of the distance transform
+ * (`climbRidge`). The skeleton's tangent is wrong there too, so those points are read
+ * `RIDGE_PASSES` more times along the line they make.
  */
 export function refineChain(
   g: SkeletonGraph,
@@ -213,30 +339,57 @@ export function refineChain(
   const nearB = c.b >= 0 ? nodeRadius(c.b) : 0
   const A = c.a >= 0 ? g.nodes[c.a] : null
   const B = c.b >= 0 ? g.nodes[c.b] : null
+  // Points read off the skeleton's own place: 1 re-centred, 2 not read yet.
+  const moved = new Uint8Array(n)
+  let retry = 0
+  const nearNode = (k: number, extra: number): boolean =>
+    (A !== null && Math.hypot(raw[k].x - A.x - 0.5, raw[k].y - A.y - 0.5) < nearA + extra) ||
+    (B !== null && Math.hypot(raw[k].x - B.x - 0.5, raw[k].y - B.y - 0.5) < nearB + extra)
+  const normalAt = (line: Vec[], k: number): Vec | null => {
+    const h = Math.min(Math.max(3, Math.round(TANGENT_R * dt[c.pixels[k]])), c.closed ? n >> 1 : Math.min(k, n - 1 - k))
+    const p = line[c.closed ? (k - h + n) % n : k - h]
+    const q = line[c.closed ? (k + h) % n : k + h]
+    const l = Math.hypot(q.x - p.x, q.y - p.y)
+    return l < 1e-6 ? null : { x: -(q.y - p.y) / l, y: (q.x - p.x) / l }
+  }
+  const readOffCentre = (k: number, p: Vec, nrm: Vec, rGuess: number): { offset: number; width: number } | null => {
+    const at = climbRidge(dt, w, g.height, p, nrm, rGuess)
+    const q = { x: p.x + at * nrm.x, y: p.y + at * nrm.y }
+    const r = Math.max(rGuess, dtBilinear(dt, w, g.height, q) - 0.5)
+    const prof = readProfile(f, q, nrm, r, Math.max(2.5, 0.1 * r))
+    const flanks = nearNode(k, 1 + r) ? null : readFlanks(dt, w, g.height, q, nrm, r)
+    // Two reads of one stroke agree on its width; where the chord is the longer one it ran past
+    // the inner point of a bend.
+    if (prof.crossed && !prof.lopsided && !(flanks && prof.width > flanks.width + Math.max(1, 0.02 * r)))
+      return { offset: prof.offset + at, width: prof.width }
+    return flanks ? { offset: flanks.offset + at, width: flanks.width } : null
+  }
   for (let k = 0; k < n; k++) {
-    const h = Math.min(3, c.closed ? n >> 1 : Math.min(k, n - 1 - k))
-    const kp = c.closed ? (k - h + n) % n : k - h
-    const kn = c.closed ? (k + h) % n : k + h
-    let tx = sm[kn].x - sm[kp].x
-    let ty = sm[kn].y - sm[kp].y
-    const tl = Math.hypot(tx, ty)
-    if (tl < 1e-6) {
+    const nrm = normalAt(sm, k)
+    if (!nrm) {
       pts[k] = raw[k]
       width[k] = NaN
       continue
     }
-    tx /= tl
-    ty /= tl
-    const nrm = { x: -ty, y: tx }
     const rGuess = Math.max(0.5, dt[c.pixels[k]] - 0.5)
-    const inA = A ? Math.hypot(raw[k].x - A.x - 0.5, raw[k].y - A.y - 0.5) < nearA + 1 : false
-    const inB = B ? Math.hypot(raw[k].x - B.x - 0.5, raw[k].y - B.y - 0.5) < nearB + 1 : false
-    if (inA || inB) {
+    if (nearNode(k, 1)) {
       pts[k] = sm[k]
       width[k] = NaN
       continue
     }
     const prof = readProfile(f, sm[k], nrm, rGuess)
+    if (rGuess > RIDGE_MIN_R && (!prof.crossed || prof.lopsided)) {
+      const again = readOffCentre(k, sm[k], nrm, rGuess)
+      if (again && Math.abs(again.offset) <= rGuess + 1) {
+        pts[k] = { x: sm[k].x + again.offset * nrm.x, y: sm[k].y + again.offset * nrm.y }
+        width[k] = again.width
+        moved[k] = 1
+        retry++
+        continue
+      }
+      moved[k] = 2
+      retry++
+    }
     if (prof.lopsided) {
       // Not a stroke's profile (a concave corner, a crossing): keep the skeleton point
       // and read no width here.
@@ -249,6 +402,26 @@ export function refineChain(
     const off = Math.abs(prof.offset) <= rGuess + 1 ? prof.offset : 0
     pts[k] = { x: sm[k].x + off * nrm.x, y: sm[k].y + off * nrm.y }
     width[k] = prof.width
+  }
+  if (retry > 0) {
+    for (let pass = 0; pass < RIDGE_PASSES; pass++) {
+      const line = settle(sm, pts, moved, dt, c.pixels, c.closed)
+      for (let k = 0; k < n; k++) {
+        if (!moved[k]) continue
+        const nrm = normalAt(line, k)
+        if (!nrm) continue
+        const rGuess = Math.max(0.5, dtBilinear(dt, w, g.height, line[k]) - 0.5)
+        const again = readOffCentre(k, line[k], nrm, rGuess)
+        const limit = pass === 0 ? RIDGE_REACH * dt[c.pixels[k]] + 1 : 0.02 * dt[c.pixels[k]] + 0.5
+        if (!again || Math.abs(again.offset) > limit) {
+          pts[k] = line[k]
+          continue
+        }
+        pts[k] = { x: line[k].x + again.offset * nrm.x, y: line[k].y + again.offset * nrm.y }
+        width[k] = again.width
+        moved[k] = 1
+      }
+    }
   }
   medianFilterInPlace(width, 5, c.closed)
   return { pts, w: width, dtAt, a: c.a, b: c.b, closed: c.closed, chain: c }

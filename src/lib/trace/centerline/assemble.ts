@@ -32,7 +32,7 @@ import type { PathItem, SubPath, Vec } from '../../path/types'
 import type { PlanarFitOptions } from '../planarFit/options.ts'
 import type { StrokeRun } from './blobs.ts'
 import { applyEnd, dropEndHook, outwardTangent, readEnd, type CapKind, type EndRead } from './ends.ts'
-import { armLineOf, fitClosedCentreline, fitOpenCentreline, type FitContext } from './fit.ts'
+import { armLineOf, fitClosedCentreline, fitOpenCentreline, tightArcArm, type FitContext } from './fit.ts'
 import type { SkeletonGraph } from './graph.ts'
 import type { Hole } from './holes.ts'
 import { gaussSmooth, type CoverageField } from './profile.ts'
@@ -65,6 +65,10 @@ interface End {
   dir: Vec
   /** A point on the arm's line. */
   at: Vec
+  /** Unit direction toward the node at the trim point itself: `dir`, but for a curved arm. */
+  tan: Vec
+  /** The arm read as the one tight arc it starts on (`tightArcArm`); null when it is none. */
+  arc: ReturnType<typeof tightArcArm>
   /** Index of the first point outside the junction zone (from the run's far end) — the trim point. */
   keep: number
   ok: boolean
@@ -81,6 +85,54 @@ const dist = (a: Vec, b: Vec): number => Math.hypot(a.x - b.x, a.y - b.y)
 /** Distance of `p` from the line through `at` along unit `dir`. */
 const lineDist = (p: Vec, at: Vec, dir: Vec): number => Math.abs((p.x - at.x) * dir.y - (p.y - at.y) * dir.x)
 
+/** An arm's width reads clean within this share of its run's own width. */
+export const CLEAN_WIDTH = 0.03
+/** …for this many widths of arc, no further out than CLEAN_REACH_W widths past the zone. */
+export const CLEAN_RUN_W = 0.1
+export const CLEAN_REACH_W = 1.5
+/** An arm that turns by more than this on the way there has gone round a corner of its own. */
+const CLEAN_TURN_COS = Math.cos((35 * Math.PI) / 180)
+
+/**
+ * Where an arm's own ink begins. Outside the junction's zone a second stroke's ink still
+ * lies along one side of the arm as far as the two run together (a V ending on a side at 58°
+ * covers 1.2 widths of it): the profile there reads another width, and its centre is not
+ * the stroke's. The first point, counted from the node, from which the width stays the
+ * run's own; `start` when there is none within reach or before the run's middle.
+ */
+function cleanStart(run: StrokeRun, side: 'a' | 'b', start: number, W: number, freeOther: boolean): number {
+  const n = run.pts.length
+  const at = (k: number): number => (side === 'a' ? k : n - 1 - k)
+  const own = widthOfRun(run, W)
+  const tol = Math.max(0.75, CLEAN_WIDTH * own)
+  const need = Math.max(3, Math.round(CLEAN_RUN_W * own))
+  let arc = 0
+  let good = 0
+  // A stroke that ends free is read almost to its end; one between two junctions, to its middle.
+  let last = n >> 1
+  if (freeOther) {
+    last = n - 1
+    for (let left = 0; last > start && left < 0.75 * own; last--) left += dist(run.pts[at(last)], run.pts[at(last - 1)])
+  }
+  const chord = (k: number): Vec => {
+    const p = run.pts[at(k)]
+    const q = run.pts[at(Math.min(n - 1, k + Math.max(3, Math.round(0.25 * own))))]
+    const l = dist(p, q) || 1
+    return { x: (q.x - p.x) / l, y: (q.y - p.y) / l }
+  }
+  const from = chord(start)
+  for (let k = start; k < last; k++) {
+    if (k > start) arc += dist(run.pts[at(k)], run.pts[at(k - 1)])
+    if (arc > CLEAN_REACH_W * own) break
+    good = Math.abs(run.w[at(k)] - own) <= tol ? good + 1 : 0
+    if (good >= need) {
+      const to = chord(k - need + 1)
+      return from.x * to.x + from.y * to.y >= CLEAN_TURN_COS ? k - need + 1 : start
+    }
+  }
+  return start
+}
+
 /** The arm of run `r` at `side`. */
 function readArm(g: SkeletonGraph, runs: StrokeRun[], r: number, side: 'a' | 'b', W: number): End {
   const run = runs[r]
@@ -90,6 +142,7 @@ function readArm(g: SkeletonGraph, runs: StrokeRun[], r: number, side: 'a' | 'b'
   const seq = side === 'a' ? run.pts : run.pts.slice().reverse() // seq[0] nearest the node
   let start = 0
   while (start < seq.length - 1 && dist(seq[start], J) < zone) start++
+  start = cleanStart(run, side, start, W, (side === 'a' ? run.b : run.a) < 0)
   let len = 0
   for (let i = 1; i < run.pts.length; i++) len += dist(run.pts[i], run.pts[i - 1])
   const otherNode = side === 'a' ? run.b : run.a
@@ -116,13 +169,23 @@ function readArm(g: SkeletonGraph, runs: StrokeRun[], r: number, side: 'a' | 'b'
     }
   }
   const base = { run: r, side, node: nodeId, keep, len, freeOther: otherNode < 0 && !otherFill, ringPts }
-  const line = armLineOf(seq.slice(start), W, Math.max(0.5, 0.06 * W), J)
-  if (line) return { ...base, dir: line.dir, at: line.at, ok: true }
+  const tol = Math.max(0.5, 0.06 * W)
+  const line = armLineOf(seq.slice(start), W, tol, J)
+  if (line)
+    return {
+      ...base,
+      dir: line.dir,
+      at: line.at,
+      tan: line.here ?? line.dir,
+      arc: tightArcArm(seq.slice(start), W, tol, J),
+      ok: true,
+    }
   const far = seq[seq.length - 1]
   const dx = J.x - far.x
   const dy = J.y - far.y
   const l = Math.hypot(dx, dy) || 1
-  return { ...base, dir: { x: dx / l, y: dy / l }, at: seq[start], ok: false }
+  const d = { x: dx / l, y: dy / l }
+  return { ...base, dir: d, at: seq[start], tan: d, arc: null, ok: false }
 }
 
 /** Reach of another stroke's line, in widths, within which an arm's skeleton is bent. */
@@ -156,6 +219,7 @@ function recutWelded(e: End, others: End[], runs: StrokeRun[], W: number): void 
   if (line) {
     e.at = line.at
     e.dir = line.dir
+    e.tan = line.here ?? line.dir
   }
 }
 
@@ -300,6 +364,29 @@ export const CLUSTER_LINK_W = 3
 /** A link's points must lie within this share of its width of some pair's bridge. */
 export const CLUSTER_COVER_W = 0.5
 
+/** An arc runs into a side when the side's line touches its circle, within this share of W… */
+export const TANGENT_TOL_W = 0.06
+/** …and the stroke still turns by no more than this on the way there. */
+export const TANGENT_TURN_DEG = 75
+
+/**
+ * Arm `A` is an arc that runs tangentially into the straight arm `B`: a rounded corner and the
+ * side it belongs to, met by a third stroke somewhere on the arc. The two directions, read a
+ * junction's width apart, differ by the piece of arc between them, so no bar on the turn can
+ * tell it from a corner; that the side touches the arc's own circle does.
+ */
+function runsInto(A: End, B: End, W: number): boolean {
+  const c = A.arc?.circle
+  if (!c || B.arc) return false
+  if (Math.abs(lineDist({ x: c.cx, y: c.cy }, B.at, B.dir) - c.r) > Math.max(1, TANGENT_TOL_W * W)) return false
+  const cos = -(A.dir.x * B.dir.x + A.dir.y * B.dir.y)
+  if (cos < Math.cos((TANGENT_TURN_DEG * Math.PI) / 180)) return false
+  // The arc bends TOWARD the side: walking on along it, its tangent turns into the side's.
+  const turnArc = A.dir.x * (c.cy - A.at.y) - A.dir.y * (c.cx - A.at.x)
+  const turnTo = A.dir.x * -B.dir.y - A.dir.y * -B.dir.x
+  return turnArc * turnTo > 0
+}
+
 /** Every point near the ring a hole's edge implies: within the ring pairing's tolerance
  *  and a quarter width more, since a link is read through its junctions' zones. */
 function onRing(pts: Vec[], h: Hole, W: number): boolean {
@@ -317,6 +404,37 @@ function readsAsStroke(run: StrokeRun, armWidths: number[]): boolean {
   if (ws.length < Math.max(3, 0.5 * wArm)) return false
   ws.sort((a, b) => a - b)
   return ws[ws.length >> 1] >= 0.75 * wArm
+}
+
+/** How much of a half-width a stroke's free end still has around it. */
+export const END_INK_R = 0.85
+
+/**
+ * The run's far end lies half a width or more from the node and the ink around it is still a full
+ * stroke wide: a short stroke's own round end. A tip spur has run into the point of a
+ * corner by then, where the ink closes in on it, or, where the corner is round, to the apex
+ * the two arms make. At an acute corner that apex is misread by up to a width, so a run on the
+ * arms' bisector must also show the stroke's own width along it.
+ */
+function endsInInk(
+  run: StrokeRun,
+  side: 'a' | 'b',
+  node: Vec,
+  A: End,
+  B: End,
+  W: number,
+  dt: Float32Array,
+  width: number,
+): boolean {
+  const p = side === 'a' ? run.pts[run.pts.length - 1] : run.pts[0]
+  const d = dt[Math.floor(p.y) * width + Math.floor(p.x)]
+  const len = dist(p, node)
+  if (len < W / 2 || dist(p, meetLines([A, B], node)) < W / 2 || d - 0.5 < END_INK_R * (W / 2)) return false
+  if (readsAsStroke(run, [W])) return true
+  const bx = A.dir.x + B.dir.x
+  const by = A.dir.y + B.dir.y
+  const along = Math.abs((p.x - node.x) * bx + (p.y - node.y) * by) / (len * (Math.hypot(bx, by) || 1))
+  return along < Math.cos((TIP_SPUR_DEG * Math.PI) / 180)
 }
 
 /** Median readable width of a run, or `W`. */
@@ -709,6 +827,7 @@ export function assembleStrokes(
         if (!S.freeOther) continue
         const [A, B] = ends.filter((_, i) => i !== si)
         if (!A.ok || !B.ok) continue
+        if (endsInInk(runs[S.run], S.side, centroid, A, B, W, dt, f.width)) continue
         // Two arcs of one circle are no corner, so the third arm is no corner's tip.
         if (ringPair(A, B, centroid, W, holes)) continue
         // Only a CORNER has a tip: the two arms must turn by at least the sharp bar
@@ -765,6 +884,23 @@ export function assembleStrokes(
         const cos = -(ends[i].dir.x * ends[j].dir.x + ends[i].dir.y * ends[j].dir.y)
         if (cos >= cosThrough) cands.push({ i, j, cos })
       }
+    }
+    // Three arms and nothing runs through: before the node is read as three strokes that end
+    // there, the curved arms are read again as the tight arc each one starts on. A V
+    // meeting a rect just where its rounded corner begins has a side and an arc that are one
+    // stroke, and the arc's first reading, blended with the side beyond it, hides that.
+    if (cands.length === 0 && ends.length === 3) {
+      const read = ends.map((e) =>
+        e.ok && e.arc ? { ...e, dir: e.arc.dir, at: e.arc.at, tan: e.arc.here ?? e.arc.dir } : e,
+      )
+      for (let i = 0; i < 3; i++)
+        for (let j = i + 1; j < 3; j++) {
+          const [A, B] = [read[i], read[j]]
+          if (!A.ok || !B.ok || (A === ends[i] && B === ends[j])) continue
+          const cos = -(A.dir.x * B.dir.x + A.dir.y * B.dir.y)
+          if (cos >= cosThrough || runsInto(A, B, W) || runsInto(B, A, W)) cands.push({ i, j, cos })
+        }
+      if (cands.length > 0) read.forEach((e, i) => Object.assign(ends[i], e))
     }
     cands.sort((p, q) => q.cos - p.cos)
     const used = new Set<number>()
@@ -1122,9 +1258,9 @@ export function assembleStrokes(
           const eB = endOf.get(next)!
           for (const p of hermiteBridge(
             pts[pts.length - 1],
-            eA.dir,
+            eA.tan,
             q,
-            { x: -eB.dir.x, y: -eB.dir.y },
+            { x: -eB.tan.x, y: -eB.tan.y },
             Math.max(1, W / 4),
           )) {
             pts.push(p)

@@ -19,7 +19,7 @@ import {
 } from '../src/lib/trace/centerline/graph.ts'
 import { coverageField, refineChain } from '../src/lib/trace/centerline/profile.ts'
 import { splitBlobs, strokeRuns } from '../src/lib/trace/centerline/blobs.ts'
-import { readEnd } from '../src/lib/trace/centerline/ends.ts'
+import { applyEnd, dropEndHook, readEnd } from '../src/lib/trace/centerline/ends.ts'
 import { monoLabels, MONO_INK } from '../src/lib/trace/mono.ts'
 import { traceCenterline } from '../src/lib/trace/centerline/index.ts'
 import { DEFAULT_PLANAR_FIT } from '../src/lib/trace/planarFit.ts'
@@ -292,4 +292,87 @@ test('traceCenterline: an L of two bars comes back as one three-node stroke of t
     Math.abs(apex.x - 80) <= 1.5 && Math.abs(apex.y - 20) <= 1.5,
     `apex at (${apex.x.toFixed(1)}, ${apex.y.toFixed(1)})`,
   )
+})
+
+// Issue #69: at the app's 2048 px an icon's stroke is 170 px wide and thinning leaves the
+// centre of a tight arc by a twentieth of that. 512 px hides all of it (the drift is 2 px).
+
+/** A bar, a quarter turn of centreline radius R, a bar: centre of the turn at (400, 400). */
+const bend = (R: number, w: number) => (x: number, y: number) => {
+  if (x <= 400 && y <= 400) return false
+  if (x > 400 && y > 400) return Math.abs(Math.hypot(x - 400, y - 400) - R) <= w / 2
+  return x <= 400 ? x >= 40 && Math.abs(y - 400 - R) <= w / 2 : y >= 40 && Math.abs(x - 400 - R) <= w / 2
+}
+const offBend = (p: { x: number; y: number }, R: number): number =>
+  p.x > 400 && p.y > 400
+    ? Math.abs(Math.hypot(p.x - 400, p.y - 400) - R)
+    : p.x <= 400
+      ? Math.abs(p.y - 400 - R)
+      : Math.abs(p.x - 400 - R)
+
+for (const [R, what] of [
+  [170, 'an arc one stroke width in radius'],
+  [85, 'an arc of half a width, whose inner edge is a point'],
+] as const)
+  test(`refineChain follows the centre of ${what}, however wide the stroke`, () => {
+    const size = 700
+    const img = canvas(size, size, bend(R, 170))
+    const mask = inkMask(img)
+    const dt = distanceTransform(mask, size, size)
+    const g = skeletonGraph(thinZhangSuen(mask, size, size), dt, size, size)
+    pruneSpurs(g, dt)
+    const labels = monoLabels(img, 128, false, 1)
+    const f = coverageField(labels.image, labels.labels, MONO_INK)
+    const lines = g.chains
+      .filter((c) => c.alive && c.pixels.length > 100)
+      .map((c) => refineChain(g, c, f, dt, (i) => g.nodes[i].r))
+    assert.equal(lines.length, 1)
+    // The flat ends' own corners pull the skeleton; read the bend and a width either side.
+    const read = lines[0].pts.filter((p) => p.x > 250 && p.y > 250)
+    const worst = Math.max(...read.map((p) => offBend(p, R)))
+    assert.ok(read.length > 200 && worst <= 2, `${worst.toFixed(2)} px off the centreline`)
+  })
+
+test('a bar that runs a short way past its two legs keeps both ends', () => {
+  // A bin's lid. Each overhang is a little under a width of stroke: read as the
+  // tip of the corner that lid and leg make, it was dropped, and its ink with it.
+  const W = 120
+  const img = canvas(
+    1000,
+    700,
+    union(seg(100, 150, 900, 150, W), seg(200, 150, 200, 640, W), seg(800, 150, 800, 640, W)),
+  )
+  const { doc } = traceCenterline({
+    seg: monoLabels(img, 128, false, 1),
+    width: 1000,
+    height: 700,
+    fitOpts: DEFAULT_PLANAR_FIT,
+    fidelity: 1.5,
+    traceFills: () => ({ items: [] }),
+  })
+  const paths = doc.items.flatMap((p) => (p.kind === 'path' ? p.subPaths.flatMap((s) => s.nodes) : []))
+  const left = Math.min(...paths.map((n) => n.x))
+  const right = Math.max(...paths.map((n) => n.x))
+  assert.ok(left <= 108 && right >= 892, `the lid runs ${left.toFixed(0)} to ${right.toFixed(0)}, drawn 100 to 900`)
+})
+
+test("a free end's hook is a hook only as far as the cap's corner", () => {
+  // A foot shorter than the reach the hook is looked for in: 90° off the stroke, a width long.
+  const pts = [...Array(300)].map((_, k) => ({ x: 100, y: k }))
+  const foot = [...Array(90)].map((_, k) => ({ x: 100 - k, y: 300 }))
+  assert.equal(dropEndHook([...pts, ...foot], 'b', 50).length, 390, 'the foot is drawn')
+  const hook = [...Array(45)].map((_, k) => ({ x: 100 - k, y: 300 + k }))
+  assert.ok(dropEndHook([...pts, ...hook], 'b', 50).length < 345, 'a hook into the corner is cut')
+})
+
+test('placing an end drops the points past it, not the side before the last corner', () => {
+  // A side 150 long, then a foot that turns back over it by more than a right angle: seen along
+  // the foot, the whole side lies past the end too (a phone receiver's earpiece lost it).
+  const pts = [
+    ...[...Array(150)].map((_, k) => ({ x: k, y: 200 })),
+    ...[...Array(20)].map((_, k) => ({ x: 150 - k * 0.5, y: 200 + k * 0.87 })),
+  ]
+  const last = pts[pts.length - 1]
+  const back = applyEnd(pts, 'b', { end: { x: last.x + 20, y: last.y - 34.8 }, cap: 'round', advance: -40 })
+  assert.ok(back.length > 100, `${pts.length - back.length + 1} points dropped for a 40 px overshoot`)
 })

@@ -426,6 +426,7 @@ const LUCIDE: { name: string; why: string }[] = [
   { name: 'settings', why: 'a 12-lobed gear outline around a small circle' },
   { name: 'search', why: 'a circle with a handle: a stroke leaving a ring tangentially' },
   { name: 'mail', why: 'a rounded rect crossed by a V — three junctions on one edge' },
+  { name: 'mail-open', why: 'an envelope whose flap meets its sides where the rounded corners begin (#69)' },
   { name: 'heart', why: 'a single closed curve with one sharp cusp' },
   { name: 'git-branch', why: 'three small rings joined by short straight and curved runs' },
   { name: 'shopping-cart', why: 'two solid dots (stroked r=1 at width 2) under an open polyline' },

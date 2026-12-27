@@ -74,6 +74,8 @@ export function outwardTangent(pts: Vec[], side: 'a' | 'b', span: number): Vec |
 export const END_HOOK_R = 2
 /** A hook point lies more than this many half-widths off the run's line. */
 export const END_HOOK_TOL_R = 0.15
+/** …and none further than this, plus a pixel: the cap's corner is one half-width off it. */
+export const END_HOOK_MAX_R = 1.05
 
 /**
  * Drop a free end's HOOK: thinning keeps a flat end's corner pixels, so the chain's own
@@ -101,6 +103,9 @@ export function dropEndHook(pts: Vec[], side: 'a' | 'b', r: number): Vec[] {
   const at = body[body.length - 1]
   const tol = Math.max(0.5, END_HOOK_TOL_R * r)
   const off = (p: Vec): number => Math.abs((p.x - at.x) * t.y - (p.y - at.y) * t.x)
+  // A hook ends in the cap's corner, half a width off the line. A chain that leaves the line
+  // by more has gone round a corner of its own: a foot shorter than the reach.
+  for (let i = k + 1; i < n; i++) if (off(seq[i]) > END_HOOK_MAX_R * r + 1) return pts
   let m = n
   while (m - 1 > k && off(seq[m - 1]) > tol) m--
   if (m === n) return pts
@@ -195,7 +200,14 @@ export function applyEnd(pts: Vec[], side: 'a' | 'b', read: EndRead): Vec[] {
   const t = outwardTangent(seq, 'b', 3)
   if (t) {
     const proj = read.end.x * t.x + read.end.y * t.y
-    while (seq.length > 2 && seq[seq.length - 1].x * t.x + seq[seq.length - 1].y * t.y >= proj - 0.05) seq.pop()
+    // No further back than the read says the run overshot: a run that has just turned a corner
+    // has its whole previous side "past the end", and lost it.
+    const most = 1.5 * Math.max(0, -read.advance) + 3
+    let cut = 0
+    while (seq.length > 2 && cut <= most && seq[seq.length - 1].x * t.x + seq[seq.length - 1].y * t.y >= proj - 0.05) {
+      const p = seq.pop()!
+      cut += Math.hypot(p.x - seq[seq.length - 1].x, p.y - seq[seq.length - 1].y)
+    }
   }
   seq.push({ x: read.end.x, y: read.end.y })
   return side === 'b' ? seq : seq.reverse()

@@ -66,6 +66,11 @@ export const APEX_MIN_RADIUS = 0.85
 export const STRAIGHT_TOL_W = 0.02
 export const STRAIGHT_TOL_MIN = 0.35
 
+/** Shortest stretch, in widths, a curved arm's circle is read from. */
+export const ARC_MIN_W = 0.4
+/** …and the least it must turn over that stretch (rad): less is not measurably a curve. */
+export const ARC_MIN_TURN = 0.35
+
 const corner = (p: Vec): PathNode => ({ x: p.x, y: p.y, hIn: null, hOut: null, kind: 'corner' })
 const dist = (a: Vec, b: Vec): number => Math.hypot(a.x - b.x, a.y - b.y)
 
@@ -89,26 +94,20 @@ function dtAt(ctx: FitContext, p: Vec): number {
 interface Line {
   at: Vec
   dir: Vec
+  /** On a curved arm, the tangent at the arm's own first point (`dir` is the one where it
+   *  reaches the junction). */
+  here?: Vec
+  /** …and the circle it was read from. */
+  circle?: { cx: number; cy: number; r: number }
 }
 
-/**
- * The line an arm follows as it approaches a corner or a junction, read from the points
- * beyond the rounded zone: a total-least-squares line over the longest straight stretch
- * (grown outward while it stays within `tol`), or — when the arm curves — the tangent
- * of the circle through its first ~2 W at the point nearest the zone. `seq[0]` is the
- * point nearest the corner. Null when the arm is too short to read.
- *
- * `tol` is the fit tolerance for the CIRCLE and the fallback; the straight test uses a
- * tighter bar of its own (`STRAIGHT_TOL`), because a chord of a small ring passes a
- * loose one — a 24 px chord of a 48 px circle deviates 1.5 px — and its direction is
- * then 20° off the tangent, which is the difference between a ring's two ends pairing
- * through their stem and the ring opening into a V.
- */
-export function armLineOf(seq: Vec[], W: number, tol: number, toward?: Vec): Line | null {
-  if (seq.length < 2) return null
+const straightTolOf = (W: number, tol: number): number => Math.min(tol, Math.max(STRAIGHT_TOL_MIN, STRAIGHT_TOL_W * W))
+
+/** The line of the longest straight stretch starting at `seq[0]` (up to 4 W, at least
+ *  0.75 W), oriented toward `seq[0]`; null when there is none. */
+function straightArm(seq: Vec[], W: number, tol: number): Line | null {
   const maxSpan = 4 * W
-  const straightTol = Math.min(tol, Math.max(STRAIGHT_TOL_MIN, STRAIGHT_TOL_W * W))
-  // Grow a straight window.
+  const straightTol = straightTolOf(W, tol)
   let acc = 0
   let best: Vec[] | null = null
   const win: Vec[] = [seq[0]]
@@ -138,42 +137,36 @@ export function armLineOf(seq: Vec[], W: number, tol: number, toward?: Vec): Lin
     }
     return { at: { x: mx / best.length, y: my / best.length }, dir: d }
   }
-  // Curved arm: circle over ~2 W of arc, tangent at the point nearest the corner.
+  return null
+}
+
+/**
+ * The line an arm follows as it approaches a corner or a junction, read from the points
+ * beyond the rounded zone: a total-least-squares line over the longest straight stretch
+ * (grown outward while it stays within `tol`), or — when the arm curves — the tangent
+ * of the circle through its first ~2 W at the point nearest the zone. `seq[0]` is the
+ * point nearest the corner. Null when the arm is too short to read.
+ *
+ * `tol` is the fit tolerance for the CIRCLE and the fallback; the straight test uses a
+ * tighter bar of its own (`STRAIGHT_TOL`), because a chord of a small ring passes a
+ * loose one — a 24 px chord of a 48 px circle deviates 1.5 px — and its direction is
+ * then 20° off the tangent, which is the difference between a ring's two ends pairing
+ * through their stem and the ring opening into a V.
+ */
+export function armLineOf(seq: Vec[], W: number, tol: number, toward?: Vec): Line | null {
+  if (seq.length < 2) return null
+  const straight = straightArm(seq, W, tol)
+  if (straight) return straight
+  // Curved arm: a circle, and its tangent.
   const arc: Vec[] = []
-  acc = 0
+  let acc = 0
   for (let k = 0; k < seq.length; k++) {
     arc.push(seq[k])
     if (k > 0) acc += dist(seq[k], seq[k - 1])
     if (acc >= 2 * W) break
   }
-  if (arc.length >= 4) {
-    const c = fitCircle(arc)
-    const dev = circleMaxDev(arc)
-    if (c && dev !== null && dev <= tol) {
-      // The tangent where the circle passes nearest the point the arm heads for (the
-      // junction, or the corner candidate) — not at the arm's first point, which sits
-      // a zone's length back around the circle: on a 48 px ring that is 23° of arc, and
-      // a tangent read there says a ring's two ends turn 46° through their stem. Only
-      // when that point IS on the circle, though: a rounded rect's side reaches its
-      // junction below the corner arc, where the stroke has straightened, and the
-      // circle's tangent at the junction's projection would be the arc's, tilted.
-      const onCircle =
-        toward !== undefined && Math.abs(Math.hypot(toward.x - c.cx, toward.y - c.cy) - c.r) <= Math.max(2, 0.1 * c.r)
-      const p = onCircle ? toward! : arc[0]
-      const rx = p.x - c.cx
-      const ry = p.y - c.cy
-      const rl = Math.hypot(rx, ry) || 1
-      // Tangent, oriented toward the corner (away from the arc's far end).
-      let tx = -ry / rl
-      let ty = rx / rl
-      const far = arc[arc.length - 1]
-      if (tx * (arc[0].x - far.x) + ty * (arc[0].y - far.y) < 0) {
-        tx = -tx
-        ty = -ty
-      }
-      return { at: { x: c.cx + (rx / rl) * c.r, y: c.cy + (ry / rl) * c.r }, dir: { x: tx, y: ty } }
-    }
-  }
+  const curved = tangentOf(arc, tol, toward)
+  if (curved) return curved
   // Short or irregular: the chord of what there is.
   const far = seq[Math.min(seq.length - 1, Math.max(2, Math.round(W)))]
   const dx = seq[0].x - far.x
@@ -181,6 +174,106 @@ export function armLineOf(seq: Vec[], W: number, tol: number, toward?: Vec): Lin
   const l = Math.hypot(dx, dy)
   if (l < 1e-6) return null
   return { at: seq[0], dir: { x: dx / l, y: dy / l } }
+}
+
+/**
+ * The tangent of a run of points that lie on one circle within `tol`, at the point where that
+ * circle passes nearest `toward` (the junction, or the corner candidate) and not at the arm's
+ * first point, which sits a zone's length back around the circle: on a 48 px ring that is
+ * 23° of arc, and a tangent read there says a ring's two ends turn 46° through their stem.
+ * Only when `toward` IS on the circle, though: a rounded rect's side reaches its junction
+ * below the corner arc, where the stroke has straightened, and the circle's tangent at the
+ * junction's projection would be the arc's, tilted. Null when the points are no arc.
+ */
+function tangentOf(arc: Vec[], tol: number, toward: Vec | undefined): Line | null {
+  if (arc.length < 4) return null
+  const c = fitCircle(arc)
+  const dev = circleMaxDev(arc)
+  if (!c || dev === null || dev > tol) return null
+  const onCircle =
+    toward !== undefined && Math.abs(Math.hypot(toward.x - c.cx, toward.y - c.cy) - c.r) <= Math.max(2, 0.1 * c.r)
+  const far = arc[arc.length - 1]
+  const tangentAt = (p: Vec): Line => {
+    const rx = p.x - c.cx
+    const ry = p.y - c.cy
+    const rl = Math.hypot(rx, ry) || 1
+    // Tangent, oriented toward the corner (away from the arc's far end).
+    let tx = -ry / rl
+    let ty = rx / rl
+    if (tx * (arc[0].x - far.x) + ty * (arc[0].y - far.y) < 0) {
+      tx = -tx
+      ty = -ty
+    }
+    return { at: { x: c.cx + (rx / rl) * c.r, y: c.cy + (ry / rl) * c.r }, dir: { x: tx, y: ty } }
+  }
+  return { ...tangentAt(onCircle ? toward! : arc[0]), here: tangentAt(arc[0]).dir, circle: c }
+}
+
+/**
+ * A curved arm read a second time, from the ONE arc it starts on. Over the fixed 2 W of
+ * `armLineOf` a tight corner arc and the side beyond it pass the loose circle test
+ * together, and the tangent of that circle belongs to neither (an envelope's side read 25°
+ * off its own corner arc). Here the window grows only while it stays one circle to the straight
+ * test's bar. Null when the arm is straight, or turns too little to call it a curve.
+ */
+export function tightArcArm(seq: Vec[], W: number, tol: number, toward?: Vec): Line | null {
+  const bar = straightTolOf(W, tol)
+  if (seq.length < 4 || straightArm(seq, W, tol)) return null
+  let arc: Vec[] | null = null
+  let acc = 0
+  for (let k = 1; k < seq.length && acc < 2 * W; k++) {
+    acc += dist(seq[k], seq[k - 1])
+    if (k < 3 || acc < ARC_MIN_W * W || k % 4 !== 3) continue
+    const win = seq.slice(0, k + 1)
+    const dev = circleMaxDev(win)
+    if (dev === null || dev > bar) break
+    arc = win
+  }
+  const c = arc && fitCircle(arc)
+  if (!arc || !c || dist(arc[0], arc[arc.length - 1]) / c.r < ARC_MIN_TURN) return null
+  return tangentOf(arc, bar, toward)
+}
+
+/** How far past the corner's zone, in widths, an arm's straight part may begin. */
+export const BEND_SKIP_W = 1
+
+/**
+ * A corner's arm, read past its bend. At an acute corner the two strokes' ink overlaps for
+ * r / tan(half the angle) from the apex (2 r at 53°), and the skeleton leaves each centreline
+ * along all of it: a zone sized for the thinning's own rounding ends inside that bend, and
+ * the arm read there points at the corner's inside. When the stretch at the zone is not
+ * straight, the first straight stretch within `BEND_SKIP_W` widths beyond it is the arm.
+ * `skip` is how many points of `seq` lie before it; `maxSkip` keeps it short of the next corner.
+ */
+function cornerArm(
+  seq: Vec[],
+  W: number,
+  tol: number,
+  toward: Vec,
+  maxSkip: number,
+): { line: Line | null; skip: number } {
+  const step = Math.max(1, Math.round(0.05 * W))
+  let acc = 0
+  for (let s = 0; s + 2 < seq.length && s <= maxSkip; s += step) {
+    const line = straightArm(seq.slice(s), W, tol)
+    if (line) return { line, skip: s }
+    for (let k = s; k < Math.min(seq.length - 1, s + step); k++) acc += dist(seq[k + 1], seq[k])
+    if (acc > BEND_SKIP_W * W) break
+  }
+  return { line: armLineOf(seq, W, tol, toward), skip: 0 }
+}
+
+/** The skipped points all lie within half a half-width of the side they are replaced by. */
+function beside(arm: Vec[], skip: number, apex: Vec, r: number): boolean {
+  const q = arm[skip]
+  const l = dist(q, apex) || 1
+  const u = { x: (apex.x - q.x) / l, y: (apex.y - q.y) / l }
+  for (let k = 0; k < skip; k++) {
+    const dx = arm[k].x - q.x
+    const dy = arm[k].y - q.y
+    if (dx * u.x + dy * u.y < 0 || Math.abs(dx * u.y - dy * u.x) > 0.5 * r) return false
+  }
+  return true
 }
 
 /** Intersection of two lines, or null when near-parallel. */
@@ -254,9 +347,22 @@ export function rebuildCorners(raw: Vec[], W: number, opts: PlanarFitOptions, ct
     }
     const armA = pts.slice(0, ia + 1).reverse()
     const armB = pts.slice(ib)
-    const la = armLineOf(armA, W, tol, pts[c])
-    const lb = armLineOf(armB, W, tol, pts[c])
-    const apex = la && lb ? lineMeet(la, lb) : null
+    // Half way to the next corner on either side, no further.
+    const before = C[C.indexOf(c) + 1] ?? 0
+    const after = corners.length ? Math.min(...corners) : n - 1
+    let ra = cornerArm(armA, W, tol, pts[c], ia - (c + before) / 2)
+    let rb = cornerArm(armB, W, tol, pts[c], (c + after) / 2 - ib)
+    let la = ra.line
+    let lb = rb.line
+    let apex = la && lb ? lineMeet(la, lb) : null
+    if (ra.skip + rb.skip > 0 && !(apex && beside(armA, ra.skip, apex, r) && beside(armB, rb.skip, apex, r))) {
+      // What was skipped is not the bend of this corner: read the arms at the zone.
+      ra = { line: armLineOf(armA, W, tol, pts[c]), skip: 0 }
+      rb = { line: armLineOf(armB, W, tol, pts[c]), skip: 0 }
+      la = ra.line
+      lb = rb.line
+      apex = la && lb ? lineMeet(la, lb) : null
+    }
     if (!apex || dist(apex, pts[c]) > zone + W) {
       corners.push(c)
       diag({ armA: la, armB: lb, apex, dtAtApex: null, outcome: 'kept-turn' })
@@ -269,6 +375,8 @@ export function rebuildCorners(raw: Vec[], W: number, opts: PlanarFitOptions, ct
       continue // a smooth bend (or a bevel): leave it
     }
     diag({ armA: la, armB: lb, apex, dtAtApex: have, outcome: 'rebuilt' })
+    ia -= ra.skip
+    ib += rb.skip
     pts = [...pts.slice(0, ia + 1), apex, ...pts.slice(ib)]
     // The zone's ib − ia − 1 points became one: every corner recorded so far sits past
     // ib and moves back by that much. (Left uncorrected, each earlier corner's node

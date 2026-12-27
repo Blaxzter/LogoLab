@@ -15,8 +15,9 @@
 //             their widths, leave 8% of its ink uncovered: a mangled letter, a keyhole
 //             read as a bar. A long stroke that misses a miter tip, or an icon that lost
 //             a handle, is not small, and stays.
-//   caption   three or more glyph-sized marks in a row, one of them broken: a line of
-//             text goes to the fills whole, not letter by letter as each happens to read.
+//   caption   three or more glyph-sized marks in a row, one of them broken or nearly
+//             (4% of its ink uncovered): a line of text goes to the fills whole, not
+//             letter by letter as each happens to read.
 //             A row with no broken mark is a trash can's bars or a broadcast's arcs.
 //
 // Each component's ink then joins the fill mask and its strokes are dropped.
@@ -31,6 +32,10 @@ export const TEXTURE_SPREAD = 2.2
 export const TEXTURE_JUNCTIONS = 0.2
 /** Share of a small mark's ink its strokes leave uncovered that says the reading broke. */
 export const BROKEN_MISS = 0.08
+/** …and, for a mark that stands in a row of them, that it reads as text. An `h` whose shoulder the
+ *  strokes used to lose carried a whole caption over the bar above; drawn right, the worst
+ *  letter of the same line misses 5.5%, and the worst mark in a row on 201 open icons 2.2%. */
+export const CAPTION_MISS = 0.04
 /** A mark at most this many of its widths of skeleton is small. */
 export const SMALL_MARK_LW = 20
 /** A glyph is this many of its widths tall, at least and at most… */
@@ -213,7 +218,7 @@ export function readComponents(
   // A row of like marks is also a row of bars, of a broadcast's arcs, of a link's pieces:
   // it is a caption only once one of its marks reads as text the strokes cannot hold.
   for (const row of rows.values())
-    if (row.length >= CAPTION_MIN && row.some((c) => routed.get(c) === 'broken'))
+    if (row.length >= CAPTION_MIN && row.some((c) => routed.get(c) === 'broken' || feats[c].miss >= CAPTION_MISS))
       for (const c of row) if (!routed.has(c)) routed.set(c, 'caption')
 
   return { comp, routed }
