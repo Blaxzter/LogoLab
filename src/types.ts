@@ -176,6 +176,12 @@ export interface VectorizeOptions {
    */
   flatPalette?: boolean
   /**
+   * Draw the lines about a pixel wide that the segmentation loses (thinInk.ts), as
+   * filled ribbons over the regions. Default on, colour mode only; false for
+   * diagnostics. Art that loses no line traces the same either way.
+   */
+  thinLines?: boolean
+  /**
    * User-locked flat palette (color mode, gradients off). Every pixel snaps to
    * the nearest of these colours, emitted as exact hex, and the automatic
    * flat-art gates are bypassed. Omitted: extracted automatically. Ignored when

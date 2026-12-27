@@ -111,6 +111,12 @@ export const AB_CORPUS: AbCorpusCase[] = [
     path: 'public/examples/edge-cases/freeform-blend.svg',
   },
   {
+    id: 'thin-grid',
+    name: '⟐ thin-grid (512 PNG): 1.4px grid lines in colour art (#67)',
+    kind: 'png',
+    path: 'public/examples/edge-cases/thin-grid.png',
+  },
+  {
     id: 'gradient-flat',
     name: '⟐ gradient-flat — render gate',
     kind: 'svg',

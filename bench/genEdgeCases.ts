@@ -15,6 +15,7 @@
 import { writeFileSync, mkdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { Resvg } from '@resvg/resvg-js'
 
 const V = 256 // viewBox side; the file is resolution-independent, this is just the unit grid
 const rgb = (r: number, g: number, b: number): string => `rgb(${r},${g},${b})`
@@ -1445,6 +1446,85 @@ const CASES: { name: string; note: string; make: () => string }[] = [
       return svg(body.join(''))
     },
   },
+  {
+    // Issue #67: a polar chart's grid, after matplotlib's icon. The lines are 1.4 px wide at
+    // the 512 the PNG twin below is written at, grey on white in art that also has black, so
+    // to a palette segmenter their pixels are the anti-aliasing of a black edge. Some are
+    // dashed, some solid, and they stop at outlined wedges of flat colour. The small blue
+    // wedge is the other half of the report: the greys of the lines crowded its colour out of
+    // the palette and it came back grey.
+    name: 'thin-grid',
+    note: '1.4px grey grid lines over flat wedges with black outlines -> lines a segmenter drops (#67)',
+    make: () => {
+      const C = 128
+      const at = (r: number, deg: number): [number, number] => {
+        const a = (deg * Math.PI) / 180
+        return [C + r * Math.cos(a), C - r * Math.sin(a)]
+      }
+      const f = (n: number): string => n.toFixed(2)
+      const GRID = rgb(129, 129, 133)
+      const W = 0.7
+      const line = (r0: number, r1: number, deg: number): string =>
+        `<polygon points="${thickLine(...at(r0, deg), ...at(r1, deg), W)}" fill="${GRID}"/>`
+      const dashedLine = (r0: number, r1: number, deg: number): string => {
+        const out: string[] = []
+        for (let r = r0; r < r1; r += 2.2) out.push(line(r, Math.min(r1, r + 1.3), deg))
+        return out.join('')
+      }
+      const dashedRing = (r: number): string => {
+        const n = Math.round((2 * Math.PI * r) / 2.2)
+        const span = (360 / n) * 0.59
+        const out: string[] = []
+        for (let i = 0; i < n; i++) {
+          const a = (360 * i) / n
+          out.push(`<polygon points="${thickLine(...at(r, a), ...at(r, a + span), W)}" fill="${GRID}"/>`)
+        }
+        return out.join('')
+      }
+      const sector = (r: number, a0: number, a1: number): string => {
+        const [x0, y0] = at(r, a0)
+        const [x1, y1] = at(r, a1)
+        return `M${C},${C} L${f(x0)},${f(y0)} A${f(r)},${f(r)} 0 0,0 ${f(x1)},${f(y1)} Z`
+      }
+      // An outlined wedge: the black sector, then the colour inset by the outline's width.
+      const wedge = (r: number, a0: number, a1: number, fill: string): string => {
+        const t = 1.3
+        const half = (((a1 - a0) / 2) * Math.PI) / 180
+        const [ox, oy] = [Math.cos((((a0 + a1) / 2) * Math.PI) / 180), -Math.sin((((a0 + a1) / 2) * Math.PI) / 180)]
+        const shift = t / Math.sin(half)
+        const [vx, vy] = [C + ox * shift, C + oy * shift]
+        // Where the inset sides meet the inset arc.
+        const reach = (deg: number): [number, number] => {
+          const a = (deg * Math.PI) / 180
+          const [dx, dy] = [Math.cos(a), -Math.sin(a)]
+          const [qx, qy] = [vx - C, vy - C]
+          const b = qx * dx + qy * dy
+          const s = -b + Math.sqrt(b * b - (qx * qx + qy * qy) + (r - t) ** 2)
+          return [vx + dx * s, vy + dy * s]
+        }
+        const [x0, y0] = reach(a0)
+        const [x1, y1] = reach(a1)
+        return (
+          `<path d="${sector(r, a0, a1)}" fill="${rgb(0, 0, 0)}"/>` +
+          `<path d="M${f(vx)},${f(vy)} L${f(x0)},${f(y0)} A${f(r - t)},${f(r - t)} 0 0,0 ${f(x1)},${f(y1)} Z" fill="${fill}"/>`
+        )
+      }
+      return svg(
+        `<rect width="${V}" height="${V}" fill="${rgb(255, 255, 255)}"/>` +
+          [0, 90, 180, 270].map((a) => dashedLine(0, 118, a)).join('') +
+          [45, 135, 225, 315].map((a) => line(0, 118, a)).join('') +
+          dashedRing(98) +
+          ring(C, C, 70, W, GRID) +
+          dashedRing(42) +
+          ring(C, C, 118, 4, rgb(17, 85, 124)) +
+          wedge(106, 102, 130, rgb(255, 170, 112)) +
+          wedge(90, 155, 190, rgb(255, 222, 112)) +
+          wedge(80, 52, 70, rgb(228, 255, 135)) +
+          wedge(66, 258, 281, rgb(182, 255, 180)) +
+          wedge(28, 0, 18, rgb(112, 155, 255)),
+      )
+    },
+  },
 ]
 
 // --- emit -------------------------------------------------------------------
@@ -1455,4 +1535,11 @@ for (const c of CASES) {
   writeFileSync(join(dir, `${c.name}.svg`), c.make())
   console.log(`  ${c.name}.svg  — ${c.note}`)
 }
+// `thin-grid` is about lines a pixel wide, and the A/B lanes rasterize an SVG at 2048, where
+// they are six. So the A/B corpus takes this 512px raster of it, the size the defect shows at.
+const thin = CASES.find((c) => c.name === 'thin-grid')!
+writeFileSync(
+  join(dir, 'thin-grid.png'),
+  new Resvg(thin.make(), { fitTo: { mode: 'width', value: 512 } }).render().asPng(),
+)
 console.log(`\n${CASES.length} edge-case SVGs written to public/examples/edge-cases/`)
