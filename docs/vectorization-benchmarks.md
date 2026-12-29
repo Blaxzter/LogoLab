@@ -8708,8 +8708,8 @@ How many traces move, both colour lanes together:
 
 Scored with the comparison's scorer, the outline half: `matplotlib-icon` with gradients off goes from
 5.48 to 0.66 px mean edge error and gets one invented corner. `swc` @256 with gradients off is the case that
-pays: its edge error falls from 0.78 to 0.24 px, but its invented corners rise from 7 to 18 (the ends and
-bends of the ribbons) and 12 of 22 inks are found where it was 15 (the colour steps of its gradient).
+pays: its edge error falls from 0.78 to 0.24 px, but its invented corners rise from 7 to 18 (9 without
+the ribbons) and 12 of 22 inks are found where it was 15.
 
 The box slack in stacking reaches art without any line, so it was counted by itself, with thin lines off: 1828
 traces, both colour lanes, from logos-cc0, gallery (@256, @512, @1024), svgemoji-v0, Fluent emoji and the edge
@@ -8733,8 +8733,9 @@ cases. It applied in 18 and moved 5:
   `matplotlib-icon` and `thin-grid` with gradients stay over ΔE 1.8. Older, larger, and not a thin line by the
   test in 50.1: its two sides differ.
 - **Lines the first version drew and this one leaves out**: `maven`, `kinto`, `debian`, `mint-lang` and the
-  `matplotlib` wordmark are byte-identical to the trace without the step again. With their lines came new
-  kinks, slivers and changed shapes; `maven` would score 0.687 with them against 0.968.
+  `matplotlib` wordmark are byte-identical to the trace without the step again. `maven`, `kinto` and `mint-lang`
+  had paid for theirs with new kinks and slivers. The price is ΔE: `maven` scored 0.687 with its lines and is
+  at 0.968, the `matplotlib` wordmark (the ring in it) 0.995 and 1.213.
 - `explainStages` shows the segmentation without this step.
 
 Gate: `test/thin-ink.test.ts`. Fixtures: `thin-grid` and `thin-table` (edge cases and the A/B corpus). They
