@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs'
 import { Resvg } from '@resvg/resvg-js'
 import sharp from 'sharp'
 import { decodePng } from '../src/lib/png/decode.ts'
-import { ribbon } from '../src/lib/trace/thinInk/ribbon.ts'
+import { ribbon, samplePath } from '../src/lib/trace/thinInk/ribbon.ts'
 import { carryLabels, keepRegions } from '../src/lib/trace/keptRegions.ts'
 import { DEFAULT_PALETTE_SEGMENT } from '../src/lib/trace/paletteSegment.ts'
 import { DEFAULT_VECTORIZE_OPTIONS, traceImage } from '../src/lib/trace/index.ts'
@@ -426,4 +426,52 @@ test('a ribbon has the width it is asked for, and a closed one a hole', () => {
   }
   const radii = ribbon(circle, 1).map((s) => Math.hypot(s.nodes[0].x, s.nodes[0].y))
   assert.ok(Math.abs(Math.max(...radii) - 10.5) < 1e-3 && Math.abs(Math.min(...radii) - 9.5) < 1e-3, radii.join(' '))
+})
+
+test('a ribbon on an S has one width all along', () => {
+  // Handles scaled with the chord let the two sides close up on one flank: 0.2 to 1.4 px of 1.1.
+  const wave: SubPath = {
+    closed: false,
+    nodes: [
+      { x: 0, y: 0, hIn: null, hOut: { x: 16, y: -26 }, kind: 'corner' },
+      { x: 60, y: 0, hIn: { x: 44, y: 26 }, hOut: { x: 76, y: -26 }, kind: 'smooth' },
+      { x: 120, y: 0, hIn: { x: 104, y: 26 }, hOut: null, kind: 'corner' },
+    ],
+  }
+  for (const width of [1, 2.4]) {
+    const [{ nodes: all }] = ribbon(wave, width)
+    const half = all.length / 2
+    const side = (from: number, step: number) =>
+      samplePath({ closed: false, nodes: all.slice(from, from + half) }, step).map((p) => p.at)
+    const back = side(half, 0.05)
+    const widths = side(0, 0.5)
+      .slice(3, -3)
+      .map((p) => Math.min(...back.map((q) => Math.hypot(p.x - q.x, p.y - q.y))))
+    const [least, most] = [Math.min(...widths), Math.max(...widths)]
+    assert.ok(least > width - 0.12 && most < width + 0.12, `${width} px: ${least.toFixed(2)} to ${most.toFixed(2)}`)
+  }
+})
+
+test('grid lines along a filled cell of their colour leave the cell whole', async () => {
+  // The lines were painted out of the cells' rims, and every cell came back smaller, with a white gap.
+  const at = [0, 1, 2, 3, 4, 5, 6].map((i) => 20.5 + i * 36)
+  const svg = page(`<rect width="256" height="256" fill="#fff"/>
+      ${at.map((v) => stroke(20, v, 237, v, '#888', 1) + stroke(v, 20, v, 237, '#888', 1)).join('')}
+      <rect x="56.5" y="92.5" width="36" height="36" fill="#888"/><rect x="128.5" y="56.5" width="36" height="36" fill="#888"/>
+      <circle cx="38" cy="38" r="9" fill="#000"/>`)
+  for (const gradients of [false, true]) {
+    const doc = await traceImage(raster(svg, 256), flat({ gradients }))
+    assert.ok(lines(doc).length > 0, `gradients ${gradients}: no line was read, the case is moot`)
+    const out = raster(serializeDoc(doc), 256)
+    for (const [left, top] of [
+      [56, 92],
+      [128, 56],
+    ])
+      for (let y = top + 1; y < top + 36; y++)
+        for (let x = left + 1; x < left + 36; x++)
+          assert.ok(
+            apart(shown(out, x, y), [136, 136, 136]) < 40,
+            `gradients ${gradients}, ${x} ${y}: ${shown(out, x, y).join(' ')}`,
+          )
+  }
 })

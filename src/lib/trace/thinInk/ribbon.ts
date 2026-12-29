@@ -45,16 +45,103 @@ const signedArea = (sp: SubPath): number => {
 const reversed = (nodes: PathNode[]): PathNode[] =>
   [...nodes].reverse().map((n) => ({ ...n, hIn: n.hOut, hOut: n.hIn }))
 
-/** One side of a stroke: its nodes moved `by` along their normals, handles scaled with the chord. */
+/** Farthest a side may lie from its true offset (px) before the piece is halved, and how often. */
+const OFFSET_TOL = 0.04
+const MAX_HALVINGS = 3
+
+const halves = (a: PathNode, b: PathNode): [PathNode, PathNode, PathNode] => {
+  const mix = (p: Vec, q: Vec): Vec => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 })
+  const [h1, h2] = [a.hOut ?? a, b.hIn ?? b]
+  const m = mix(h1, h2)
+  const [p1, p2] = [mix(a, h1), mix(h2, b)]
+  const [q1, q2] = [mix(p1, m), mix(m, p2)]
+  return [
+    { ...a, hOut: p1 },
+    { ...mix(q1, q2), hIn: q1, hOut: q2, kind: 'smooth' },
+    { ...b, hIn: p2 },
+  ]
+}
+
+/**
+ * The curve from `p` to `q` that runs `by` beside the curve a to b, and how far off that it stays:
+ * the handles keep the directions of that curve's ends, their lengths are fitted to points of the
+ * true offset. Scaling them with the chord is right on an arc only. On an S one end needs a longer
+ * handle and the other a shorter one, and the two sides closed up on one flank.
+ */
+function offsetCurve(a: PathNode, b: PathNode, p: Vec, q: Vec, by: number): { hOut: Vec; hIn: Vec; off: number } {
+  const u = bezierAt(a, b, 0.001).dir
+  const v = bezierAt(a, b, 0.999).dir
+  const want = Array.from({ length: 15 }, (_, i) => {
+    const t = (i + 1) / 16
+    const { at, dir } = bezierAt(a, b, t)
+    return { t, x: at.x - dir.y * by, y: at.y + dir.x * by }
+  })
+  const chord = Math.hypot(q.x - p.x, q.y - p.y)
+  const ends = (la: number, lb: number): [PathNode, PathNode] => [
+    { ...p, hIn: null, hOut: { x: p.x + u.x * la, y: p.y + u.y * la }, kind: 'smooth' },
+    { ...q, hIn: { x: q.x - v.x * lb, y: q.y - v.y * lb }, hOut: null, kind: 'smooth' },
+  ]
+  let fit = ends(chord / 3, chord / 3)
+  let off = Infinity
+  for (let round = 0; round < 6; round++) {
+    // Least squares in the two lengths with the points' parameters held, then the parameters again.
+    let [uu, uv, vv, ur, vr] = [0, 0, 0, 0, 0]
+    for (const { t, x, y } of want) {
+      const s = 1 - t
+      const [b1, b2] = [3 * s * s * t, 3 * s * t * t]
+      const [wp, wq] = [s * s * s + b1, b2 + t * t * t]
+      const [rx, ry] = [x - wp * p.x - wq * q.x, y - wp * p.y - wq * q.y]
+      uu += b1 * b1
+      vv += b2 * b2
+      uv -= b1 * b2 * (u.x * v.x + u.y * v.y)
+      ur += b1 * (u.x * rx + u.y * ry)
+      vr -= b2 * (v.x * rx + v.y * ry)
+    }
+    const det = uu * vv - uv * uv
+    const la = (ur * vv - vr * uv) / det
+    const lb = (vr * uu - ur * uv) / det
+    if (!(la > 0 && lb > 0 && la < 2 * chord && lb < 2 * chord)) break
+    fit = ends(la, lb)
+    off = 0
+    for (const w of want) {
+      const { at, dir } = bezierAt(...fit, w.t)
+      off = Math.max(off, Math.abs((w.x - at.x) * dir.y - (w.y - at.y) * dir.x))
+      const step = (w.x - at.x) * dir.x + (w.y - at.y) * dir.y
+      w.t = Math.min(0.999, Math.max(0.001, w.t + step / (2 * chord)))
+    }
+  }
+  return { hOut: fit[0].hOut!, hIn: fit[1].hIn!, off }
+}
+
+/** `sp` with every curve halved until both sides of a stroke `width` wide can follow it. */
+function followable(sp: SubPath, width: number): SubPath {
+  const n = sp.nodes.length
+  const nodes: PathNode[] = [{ ...sp.nodes[0] }]
+  const add = (a: PathNode, b: PathNode, deep: number): void => {
+    const [d, e] = [bezierAt(a, b, 0.001).dir, bezierAt(a, b, 0.999).dir]
+    const off = (by: number): number =>
+      offsetCurve(a, b, { x: a.x - d.y * by, y: a.y + d.x * by }, { x: b.x - e.y * by, y: b.y + e.x * by }, by).off
+    if (deep > 0 && (a.hOut || b.hIn) && Math.max(off(width / 2), off(-width / 2)) > OFFSET_TOL) {
+      const [l, m, r] = halves(a, b)
+      add(l, m, deep - 1)
+      add(m, r, deep - 1)
+      return
+    }
+    nodes[nodes.length - 1].hOut = a.hOut
+    nodes.push({ ...b })
+  }
+  for (let i = 0; i < (sp.closed ? n : n - 1); i++) add(sp.nodes[i], sp.nodes[(i + 1) % n], MAX_HALVINGS)
+  if (sp.closed) nodes[0].hIn = nodes.pop()!.hIn
+  return { closed: sp.closed, nodes }
+}
+
+/** One side of a stroke: its nodes moved `by` along their normals, its curves fitted anew. */
 function offsetSide(sp: SubPath, by: number): PathNode[] {
   const n = sp.nodes.length
   const segs = sp.closed ? n : n - 1
-  const dirs = (i: number): { into: Vec | null; out: Vec | null } => ({
-    into: i > 0 || sp.closed ? bezierAt(sp.nodes[(i - 1 + n) % n], sp.nodes[i], 0.999).dir : null,
-    out: i < segs ? bezierAt(sp.nodes[i], sp.nodes[(i + 1) % n], 0.001).dir : null,
-  })
-  const moved = sp.nodes.map((p, i): Vec => {
-    const { into, out } = dirs(i)
+  const side = sp.nodes.map((p, i): PathNode => {
+    const into = i > 0 || sp.closed ? bezierAt(sp.nodes[(i - 1 + n) % n], p, 0.999).dir : null
+    const out = i < segs ? bezierAt(p, sp.nodes[(i + 1) % n], 0.001).dir : null
     const a = into ?? out!
     const b = out ?? into!
     const m = { x: -(a.y + b.y), y: a.x + b.x }
@@ -62,24 +149,22 @@ function offsetSide(sp: SubPath, by: number): PathNode[] {
     // The mitre: the two sides' normals meet at |m| / 2 = cos of half the turn.
     const k = l < 0.7 ? by : (2 * by) / l
     const u = l < 0.7 ? { x: -b.y, y: b.x } : { x: m.x / l, y: m.y / l }
-    return { x: p.x + u.x * k, y: p.y + u.y * k }
-  })
-  return sp.nodes.map((p, i): PathNode => {
-    const at = moved[i]
-    const handle = (h: Vec | null, j: number): Vec | null => {
-      if (!h) return null
-      const q = sp.nodes[j]
-      const chord = Math.hypot(q.x - p.x, q.y - p.y) || 1
-      const k = Math.hypot(moved[j].x - at.x, moved[j].y - at.y) / chord
-      return { x: at.x + (h.x - p.x) * k, y: at.y + (h.y - p.y) * k }
-    }
     const kind = i === 0 || i === n - 1 ? (sp.closed ? p.kind : 'corner') : p.kind
-    return { x: at.x, y: at.y, hIn: handle(p.hIn, (i - 1 + n) % n), hOut: handle(p.hOut, (i + 1) % n), kind }
+    return { x: p.x + u.x * k, y: p.y + u.y * k, hIn: null, hOut: null, kind }
   })
+  for (let i = 0; i < segs; i++) {
+    const j = (i + 1) % n
+    if (!sp.nodes[i].hOut && !sp.nodes[j].hIn) continue
+    const { hOut, hIn } = offsetCurve(sp.nodes[i], sp.nodes[j], side[i], side[j], by)
+    side[i].hOut = hOut
+    side[j].hIn = hIn
+  }
+  return side
 }
 
 /** A stroke of constant width as filled outlines, wound so that crossing ribbons union (nonzero). */
-export function ribbon(sp: SubPath, width: number): SubPath[] {
+export function ribbon(path: SubPath, width: number): SubPath[] {
+  const sp = followable(path, width)
   const left = offsetSide(sp, width / 2)
   const right = offsetSide(sp, -width / 2)
   const wound = (nodes: PathNode[], positive: boolean): SubPath => {

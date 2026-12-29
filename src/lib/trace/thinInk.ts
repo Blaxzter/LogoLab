@@ -115,7 +115,7 @@ const WIDTHS: readonly [number, number] = [0.3, 3.2]
 const MIN_GAPS = 3
 /** Smallest share of a line's length, gaps aside, that is read with even ground on both sides. The
  *  rest is crossings; more of it and the "line" is the diagonal of a checkerboard, or a shape
- *  with two thin tips. A grid narrower than about 18 px falls under it too, and stays as it was. */
+ *  with two thin tips. */
 const CLEAR_MIN = 0.6
 /** Most its ink may vary along it (relative), averaged over the dashes. */
 const UNSTEADY_MAX = 0.12
@@ -548,10 +548,62 @@ function joinPaths(strokes: readonly Stroke[], corners: readonly [End, End][]): 
 
 // --- taking the lines out ------------------------------------------------------------------
 
+/** Share of a line's ink from which a pixel can be inside a shape of that ink. */
+const SOLID = 0.6
+
+/**
+ * The shapes of a line's own ink, rim included: where a block wider than the line fits, over more
+ * area than two lines make where they cross. A grid line along a filled cell is that cell's edge,
+ * and painted out it left the cell smaller, with a white gap to the line.
+ */
+function solidInk(img: Raster, { ground, peak, width }: Stroke): Uint8Array {
+  const { width: w, height: h, data } = img
+  const side = Math.floor(width) + 2
+  // Size of the largest all-ink square that ends at a pixel.
+  const square = new Uint16Array(w * h)
+  const inside = new Uint8Array(w * h)
+  for (let y = 0, p = 0; y < h; y++)
+    for (let x = 0; x < w; x++, p++) {
+      if ((shareOf(rgbOf(data, p), ground, peak) ?? 0) <= SOLID) continue
+      square[p] = x > 0 && y > 0 ? 1 + Math.min(square[p - 1], square[p - w], square[p - w - 1]) : 1
+      if (square[p] < side) continue
+      for (let Y = y - side + 1; Y <= y; Y++) inside.fill(1, Y * w + x - side + 1, Y * w + x + 1)
+    }
+  const out = new Uint8Array(w * h)
+  for (let s = 0; s < inside.length; s++) {
+    if (inside[s] !== 1) continue
+    const shape = [s]
+    inside[s] = 2
+    for (let k = 0; k < shape.length; k++) {
+      const q = shape[k]
+      const x = q % w
+      for (const [r, ok] of [
+        [q - 1, x > 0],
+        [q + 1, x < w - 1],
+        [q - w, q >= w],
+        [q + w, q < w * (h - 1)],
+      ] as const)
+        if (ok && inside[r] === 1) {
+          inside[r] = 2
+          shape.push(r)
+        }
+    }
+    if (shape.length <= (2 * side) ** 2) continue
+    for (const q of shape) {
+      const x = q % w
+      const y = (q - x) / w
+      for (let Y = Math.max(0, y - 1); Y <= Math.min(h - 1, y + 1); Y++)
+        out.fill(1, Y * w + Math.max(0, x - 1), Y * w + Math.min(w - 1, x + 1) + 1)
+    }
+  }
+  return out
+}
+
 /**
  * `img` with the drawn strokes set to the ground beside them. Only pixels on the way from the
  * ground to the ink are touched, none next to another shape (an outline's own anti-aliasing is
- * on that way too, and taking it out notches the outline), and none of a line that is kept.
+ * on that way too, and taking it out notches the outline), none of a shape of the line's own ink,
+ * and none of a line that is kept.
  */
 function paintOut(img: Raster, strokes: readonly Stroke[], kept: readonly Stroke[], o: ThinInkOptions): Raster {
   const { width: w, height: h, data: D } = img
@@ -562,7 +614,16 @@ function paintOut(img: Raster, strokes: readonly Stroke[], kept: readonly Stroke
       for (let y = Math.max(0, Math.floor(at.y - 1)); y <= Math.min(h - 1, Math.floor(at.y + 1)); y++)
         for (let x = Math.max(0, Math.floor(at.x - 1)); x <= Math.min(w - 1, Math.floor(at.x + 1)); x++)
           spared[y * w + x] = 1
-  for (const { sub, ground, peak, width, grows } of strokes) {
+  const solids: { of: Stroke; map: Uint8Array }[] = []
+  for (const s of strokes) {
+    const { sub, ground, peak, width, grows } = s
+    let solid = solids.find(
+      ({ of }) => dist(of.ground, ground) <= o.ground && dist(of.peak, peak) <= o.ground && of.width === width,
+    )?.map
+    if (!solid) {
+      solid = solidInk(img, s)
+      solids.push({ of: s, map: solid })
+    }
     const share = (x: number, y: number): number | null =>
       x < 0 || y < 0 || x >= w || y >= h ? 0 : shareOf(rgbOf(D, y * w + x), ground, peak)
     const r = width / 2 + 1
@@ -577,7 +638,7 @@ function paintOut(img: Raster, strokes: readonly Stroke[], kept: readonly Stroke
       const paint: Rgb = even ? [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2] : ground
       for (let y = Math.max(0, Math.floor(at.y - r)); y <= Math.min(h - 1, Math.floor(at.y + r)); y++)
         for (let x = Math.max(0, Math.floor(at.x - r)); x <= Math.min(w - 1, Math.floor(at.x + r)); x++) {
-          if (spared[y * w + x] || share(x, y) === null) continue
+          if (spared[y * w + x] || solid[y * w + x] || share(x, y) === null) continue
           if ([share(x - 1, y), share(x + 1, y), share(x, y - 1), share(x, y + 1)].includes(null)) continue
           for (let k = 0; k < 3; k++) data[(y * w + x) * 4 + k] = paint[k]
         }

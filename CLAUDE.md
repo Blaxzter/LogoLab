@@ -443,7 +443,7 @@ the smoothness path floods it. So lost lines are read off the raster (same groun
 which an edge's anti-aliasing never has), painted out of the picture, and drawn over the regions
 as filled ribbons (`line-<i>`, one path per ink). No lost line, no change: the trace is
 byte-identical. `before-thin-lines` ⇄ `after-thin-lines` is the pair; the fixtures are `thin-grid`
-(dashed, on outlined wedges) and `thin-table` (on the pixel grid). Eight things easy to undo:
+(dashed, on outlined wedges) and `thin-table` (on the pixel grid). Ten things easy to undo:
 
 * **A line is FOLLOWED, not skeletonised** (`track.ts`): a step a pixel, re-centred on the ink
   across it, its direction carried through crossings and dash gaps. The first version ran the
@@ -459,6 +459,11 @@ byte-identical. `before-thin-lines` ⇄ `after-thin-lines` is the pair; the fixt
   of it (a checkerboard's diagonal), a net that does not come apart into lines, and any ink whose
   farthest line reaches under 64 px: those are small letters, and two of a word are worse than
   none. Each was a visible false positive on the corpora first.
+* **A shape of the line's own ink is never painted out** (`solidInk`: where a block wider than the line
+  fits, with its rim). A grid line along a filled cell IS the cell's edge; every filled cell came
+  back smaller with a white gap round it, and ΔE still improved, so no score showed it.
+* **A ribbon's sides are fitted to the true offset** (`offsetCurve`), handle by handle. Scaled with
+  the chord, both sides of an S closed up on one flank (0.24 to 1.38 px on a 1.2 px wave).
 * **A line the segmentation KEPT stays a region** (`lost`): redrawing it moved what was already right.
 * **Everything after the segmentation reads `picture`, not `imageData`** (the source without
   the lines). A step that reads the source again sees a line where no region has one.

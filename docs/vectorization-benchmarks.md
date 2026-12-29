@@ -8644,6 +8644,13 @@ After the first segmentation and before anything is fitted:
    (an umbrella's handle followed on into the umbrella cut a channel through it). The lines
    are painted out of the picture, and drawn over the regions as filled ribbons (`line-<i>`, one path
    per ink). They are fills because a colour trace is fills everywhere else.
+   - **No shape of the line's own ink is painted out** (`solidInk`: wherever a block wider than the line
+     fits, and a pixel round it). A grid line along a filled cell is that cell's edge. Without the rule
+     every filled cell came back smaller with a white gap round it, `tsmc`'s squares and `typeform`'s "e"
+     were cut, and ΔE still improved, so only looking showed it. Grid with filled cells @256, flat:
+     1.661 before the feature, 0.384 without the rule, 0.072 with it.
+   - **A ribbon's sides are fitted to the true offset**, each handle for itself. Scaled with the chord, a
+     wavy line 1.2 px wide came out between 0.24 and 1.38 px; it is 1.32 to 1.45 now, for a few more nodes.
 
 No line found means null, and the trace is the one from before, byte for byte. `thinLines: false`
 turns the step off for diagnosis. A locked palette paints the lines in its nearest colour, and a
@@ -8676,19 +8683,19 @@ slack now; `loopInside` still decides.
 
 ### 50.4 Numbers
 
-ΔE against the source, product defaults (stacked), before the feature and now. Every trace with a line in
-it was looked at, and none got further from its source.
+ΔE against the source, product defaults (stacked), before the feature and now. In the sets below every trace
+with a line in it was looked at, and none got further from its source.
 
 | trace | gradients off | nodes | gradients on | nodes |
 |---|---|---|---|---|
-| `matplotlib-icon` @512 | 0.848 → 0.437 | 84 → 190 | 2.809 → 2.423 | 992 → 669 |
-| `matplotlib-icon` @512, JPEG 90 | 1.724 → 1.246 | 86 → 200 | 3.438 → 3.061 | 1291 → 728 |
-| `parcel` @1024 | 1.076 → 0.789 | 499 → 516 | 0.967 → 0.787 | 559 → 462 |
-| `swc` @256 | 4.301 → 2.782 | 287 → 233 | 3.207 → 1.122 | 208 → 205 |
-| `daisyui` @256 | no line | | 0.162 → 0.023 | 53 → 22 |
+| `matplotlib-icon` @512 | 0.848 → 0.439 | 84 → 190 | 2.809 → 2.424 | 992 → 669 |
+| `matplotlib-icon` @512, JPEG 90 | 1.724 → 1.248 | 86 → 200 | 3.438 → 3.063 | 1291 → 728 |
+| `parcel` @1024 | 1.076 → 0.789 | 499 → 517 | 0.967 → 0.787 | 559 → 462 |
+| `swc` @256 | 4.301 → 2.654 | 287 → 237 | 3.207 → 1.000 | 208 → 209 |
+| `daisyui` @256 | no line | | 0.162 → 0.024 | 53 → 22 |
 | `better-auth` @512 | 0.036 → 0.030 | 28 → 32 | 0.010 → 0.004 | 32 → 36 |
 | `hairlines` @512 (fixture) | 0.055 → 0.020 | 81 → 82 | 1.392 → 0.040 | 31 → 49 |
-| `thin-grid` @512 (fixture) | 0.405 → 0.286 | 161 → 270 | 2.282 → 1.819 | 723 → 326 |
+| `thin-grid` @512 (fixture) | 0.405 → 0.288 | 161 → 209 | 2.282 → 1.820 | 723 → 324 |
 | `thin-table` @512 (fixture) | 0.805 → 0.157 | 26 → 114 | 0.687 → 0.157 | 167 → 151 |
 
 How many traces move, both colour lanes together:
@@ -8706,9 +8713,27 @@ How many traces move, both colour lanes together:
 | truth corpus, tier 0 @512 | 58 | 2 (`hairlines`, which is an edge case too) |
 | strokes-oss (line icons) @2048, gradients off | 201 | 0 |
 
+The review traced 1744 more logos (the gilbarbara set without those in logos-cc0) in both lanes. Every
+trace that moved, with the final code:
+
+| | traces | moved | closer | further |
+|---|---|---|---|---|
+| @512 | 3488 | 24 | 22 | `composer`, gradients off, 0.365 → 0.414 |
+| @256 | 3488 | 19 | 18 | `oauth`, gradients off, 0.516 → 1.105 |
+
+(One @512 is a tie.) The largest gains are `oauth` with gradients @512 (3.041 → 0.388, 768 → 310 nodes),
+`tsmc` with gradients (4.149 → 1.997), `wordpress` (1.639 → 0.364) and `typeform` (0.911 → 0.168). The two
+losses:
+
+- `oauth` @256: most pixels of the thin white lattice are grey in the raster, so the lines are drawn #cfcfcf and
+  wider, where the regions had drawn them thin and white. A few short pieces are missing. The lattice is
+  straight and takes half the nodes, but it is greyer.
+- `composer` @512: a dense weave of which one direction reads as lines. Those are drawn and painted out, and
+  with them go the crossings of the other direction, which then falls into pieces under the despeckle floor.
+
 Scored with the comparison's scorer, the outline half: `matplotlib-icon` with gradients off goes from
 5.48 to 0.66 px mean edge error and gets one invented corner. `swc` @256 with gradients off is the case that
-pays: its edge error falls from 0.78 to 0.24 px, but its invented corners rise from 7 to 18 (9 without
+pays: its edge error falls from 0.78 to 0.22 px, but its invented corners rise from 7 to 18 (9 without
 the ribbons) and 12 of 22 inks are found where it was 15.
 
 The box slack in stacking reaches art without any line, so it was counted by itself, with thin lines off: 1828
@@ -8724,7 +8749,8 @@ cases. It applied in 18 and moved 5:
 
 - **A dashed line comes back solid**, at the width that carries its average ink.
 - **Small text is left as it was**, which is usually lost. So is every ink that never reaches 64 px
-  across, a grid with cells under about 18 px, and a line on transparency (alpha under 250).
+  across, short pieces of a line between two shapes (`thin-table`, between its bars), and a line on
+  transparency (alpha under 250). Regular grids are read down to 6 px cells at least.
 - **A line's colour is the strongest one the raster shows.** When every line of an ink falls between two
   pixel rows (offset 0), a one-pixel #888 line is a two-pixel #c3c3c3 one, in the raster and in the trace.
 - **Lines the smoothness segmenter keeps stay as it drew them.** A 1 px grid at 512 px with gradients on
@@ -8736,6 +8762,9 @@ cases. It applied in 18 and moved 5:
   `matplotlib` wordmark are byte-identical to the trace without the step again. `maven`, `kinto` and `mint-lang`
   had paid for theirs with new kinks and slivers. The price is ΔE: `maven` scored 0.687 with its lines and is
   at 0.968, the `matplotlib` wordmark (the ring in it) 0.995 and 1.213.
+- **Recolouring (`keepRegions`) acts on the whole picture** once a line is found, so a shape away from the line
+  can change. `jekyll` @512: one line drawn, the shadow under the word comes back, 421 → 745 nodes, ΔE
+  1.233 → 0.889.
 - `explainStages` shows the segmentation without this step.
 
 Gate: `test/thin-ink.test.ts`. Fixtures: `thin-grid` and `thin-table` (edge cases and the A/B corpus). They
