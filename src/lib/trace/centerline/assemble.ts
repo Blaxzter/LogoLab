@@ -94,12 +94,18 @@ const dtAt = (dt: Float32Array, f: CoverageField, p: Vec): number => dtBilinear(
 /** Distance of `p` from the line through `at` along unit `dir`. */
 const lineDist = (p: Vec, at: Vec, dir: Vec): number => Math.abs((p.x - at.x) * dir.y - (p.y - at.y) * dir.x)
 
-/** An arm's width reads clean within this share of its run's own width. */
+/**
+ * An arm's width reads clean within this share of its run's own width. Measured on 160 open icons
+ * @512: 0.03 makes 33 worse and 2 better (the arm is still beside the other stroke), 0.02 is even
+ * there and puts lucide-git-branch @2048 over its p95 limit.
+ */
 export const CLEAN_WIDTH = 0.025
-/** …for this many widths of arc, no further out than CLEAN_REACH_W widths past the zone. */
+/** …for this many widths of arc, no further out than CLEAN_REACH_W widths past the zone (1 and 2
+ *  trace the same 160 icons alike). */
 export const CLEAN_RUN_W = 0.1
 export const CLEAN_REACH_W = 1.5
-/** An arm that turns by more than this on the way there has gone round a corner of its own. */
+/** An arm that turns by more than this on the way there has gone round a corner of its own (20°
+ *  moves one of the 160 icons, 50° none). */
 const CLEAN_TURN_COS = Math.cos((35 * Math.PI) / 180)
 
 /**
@@ -398,12 +404,15 @@ function runsInto(A: End, B: End, W: number): boolean {
   return turnArc * turnTo > 0
 }
 
-/** The two arms a third one meets at a bend: they turn by no more than this… */
-export const BENT_DEG = 60
+/** The two arms a third one meets at a bend: they turn by no more than this. A page's fold is
+ *  45° (at 40° 33 of the 160 icons fail a limit they pass here), a rounded rect's corner with a
+ *  stroke landing in the middle of it 90° (at 60° it came back square)… */
+export const BENT_DEG = 100
 /** …and by this much less than either does with the third (a Y's three arms are alike). */
 export const BENT_CLEAR_DEG = 20
 
-/** How far the ink's depth along a bend may differ from the stroke's half-width, as a share of it. */
+/** How far the ink's depth along a bend may differ from the stroke's half-width, as a share of it
+ *  (0.2 moves none of the 160 icons by 0.01 ΔE). */
 export const BEND_DT_TOL = 0.12
 
 interface Bend {
@@ -446,24 +455,26 @@ function bentPair(ends: End[], runs: StrokeRun[], W: number, dt: Float32Array, f
   const [pA, pB] = [runs[A.run].pts[kA], runs[B.run].pts[kB]]
   const full = Math.min(dtAt(dt, f, pA), dtAt(dt, f, pB))
   const misfit = (pts: Vec[]): number => pts.reduce((m, p) => Math.max(m, Math.abs(dtAt(dt, f, p) - full)), 0)
-  const options: { pts: Vec[]; apex: Vec | null; off: number }[] = []
+  const options: { pts: Vec[]; apex: Vec | null; off: number; keep: [number, number] }[] = []
   const apex = lineMeet(A, B)
   if (apex && dist(apex, pA) + dist(apex, pB) <= 4 * W) {
     const pts = [...lineBridge(pA, apex), apex, ...lineBridge(apex, pB)]
-    options.push({ pts, apex, off: misfit(pts) })
+    options.push({ pts, apex, off: misfit(pts), keep: [kA, kB] })
     if (!curved) {
-      const arc = filletBridge(pA, A.dir, pB, B.dir, apex, Math.max(0, full - dtAt(dt, f, apex)))
-      options.push({ pts: arc, apex: null, off: misfit(arc) })
+      const off = standOff(apex, A.dir, B.dir, full, dt, f)
+      const L = filletReach(A.dir, B.dir, off)
+      const [cA, cB] = [backTo(A, kA, runs[A.run].pts, apex, L, W), backTo(B, kB, runs[B.run].pts, apex, L, W)]
+      const arc = filletBridge(runs[A.run].pts[cA], A.dir, runs[B.run].pts[cB], B.dir, apex, off)
+      options.push({ pts: arc, apex: null, off: misfit(arc), keep: [cA, cB] })
     }
   }
   if (curved) {
     const pts = hermiteBridge(pA, A.tan, pB, { x: -B.tan.x, y: -B.tan.y }, 1)
-    options.push({ pts, apex: null, off: misfit(pts) })
+    options.push({ pts, apex: null, off: misfit(pts), keep: [kA, kB] })
   }
   options.sort((p, q) => p.off - q.off)
   if (options.length === 0 || options[0].off > BEND_DT_TOL * full + 0.5) return null
-  A.keep = kA
-  B.keep = kB
+  ;[A.keep, B.keep] = options[0].keep
   return { i, j, pts: options[0].pts, apex: options[0].apex }
 }
 
@@ -499,6 +510,41 @@ function tipCorner(
   A.keep = ontoLine(A, runs[A.run].pts, W)
   B.keep = ontoLine(B, runs[B.run].pts, W)
   return apex
+}
+
+/**
+ * How far inside the two lines' apex the ink is `full` deep: the stand-off of the rounded corner.
+ * That is the depth missing at the apex, unless the radius is so large that the apex is out of the
+ * ink, where the depth is 0 however far out: then the depth still missing at the guess is added.
+ */
+function standOff(apex: Vec, dA: Vec, dB: Vec, full: number, dt: Float32Array, f: CoverageField): number {
+  const l = Math.hypot(dA.x + dB.x, dA.y + dB.y) || 1
+  const u = { x: -(dA.x + dB.x) / l, y: -(dA.y + dB.y) / l }
+  let off = Math.max(0, full - dtAt(dt, f, apex))
+  if (off < full - 2) return off
+  for (let k = 0; k < 3; k++) off += Math.max(0, full - dtAt(dt, f, { x: apex.x + u.x * off, y: apex.y + u.y * off }))
+  return off
+}
+
+/** How far down each arm a round corner that stands `off` inside the apex begins. */
+function filletReach(dA: Vec, dB: Vec, off: number): number {
+  const half = Math.acos(Math.max(-1, Math.min(1, -(dA.x * dB.x + dA.y * dB.y)))) / 2
+  return (off / (1 / Math.cos(half) - 1)) * Math.tan(half)
+}
+
+/**
+ * The arm cut back until it is `L` from the apex. A gentle arc leaves its line so slowly that the
+ * arm still reads on it well inside the corner, and cut there the corner's radius comes out small.
+ */
+function backTo(e: End, k: number, pts: Vec[], apex: Vec, L: number, W: number): number {
+  const step = e.side === 'a' ? 1 : -1
+  let arc = 0
+  let i = k
+  while (dist(pts[i], apex) < L && pts[i + 2 * step] && arc < W) {
+    arc += dist(pts[i + step], pts[i])
+    i += step
+  }
+  return i
 }
 
 /**

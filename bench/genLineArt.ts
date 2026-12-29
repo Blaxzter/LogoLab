@@ -364,6 +364,23 @@ const SYNTHETIC: Case[] = [
     },
   },
   {
+    name: 'la-mid-corner',
+    note: 'an envelope whose V ends in the MIDDLE of small rounded corners: both arms of the outline are arcs of the corner the V lands on, and it is neither sharp nor cut (#69)',
+    make: () => {
+      const r = 20
+      const d = r - r / Math.SQRT2
+      return svg(
+        strokes(
+          16,
+          'round',
+          'round',
+          path(roundedRect(40, 64, 176, 128, r)) +
+            path(`M${f(40 + d)},${f(64 + d)} L128,134 L${f(216 - d)},${f(64 + d)}`),
+        ),
+      )
+    },
+  },
+  {
     name: 'la-fold',
     note: 'a page with a sharp folded corner: the outline turns 45° where the fold meets it, so of three arms no two are in line, and it is one stroke all the same (#69)',
     make: () => svg(strokes(16, 'round', 'round', path('M150,30 H60 V226 H196 V76 Z') + path('M150,30 V76 H196'))),

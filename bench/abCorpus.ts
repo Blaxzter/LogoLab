@@ -317,6 +317,7 @@ export const AB_LINE_ART_CASES: AbCorpusCase[] = [
     'la-y-corner',
     '⌇ la-y-corner — an envelope whose V ends ON the rounded corners: Y junctions nothing runs through',
   ),
+  lineArt('la-mid-corner', '⌇ la-mid-corner — an envelope whose V lands in the middle of its rounded corners (#69)'),
   lineArt('la-fold', '⌇ la-fold — a page with a sharp fold: three arms, none in line, the outline one stroke (#69)'),
   lineArt('la-nubs', '⌇ la-nubs — a dollar bar half a width out of its S, a loop under a bar (#69)'),
   lineArt('la-hybrid', '⌇ la-hybrid — a QR-like block (fills) beside clean strokes (strokes)'),
