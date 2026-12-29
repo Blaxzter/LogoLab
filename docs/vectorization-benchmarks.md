@@ -8650,7 +8650,7 @@ least-squares meeting point. `la-y-corner` (§39.8) was the same defect. In `ass
   both ends of the fold, while the mean ΔE of the family fell.
 - Where a pair IS in line, the ink has the last word on it (`throughBridge`). A clipboard's board ends on
   the short side of its clip, which is two corner arcs and hardly any side. The board reads 18° from an
-  arc, so it was joined to one of them and the clip was torn open, in all 27 clipboard icons. The way from the
+  arc, so it was joined to one of them and the clip was torn open, in all 28 clipboard icons. The way from the
   board into the arc cuts across paper: the distance transform is 30 px off a half-width there at 2048, with
   10.6 allowed. Between the two arcs it is at most 6. Only when the ink refuses the best pair are the
   three arms read again (`secondLook`), and the straightest other pair it accepts is taken, along the side
@@ -8726,12 +8726,29 @@ Over all 840 distinct icons 793 are better and 6 worse at 2048 (the largest loss
 11 icons fail a limit that they met before and about 200 the other way round. A trace takes about 1.16
 times as long (12 icons, both versions in one process, best of three).
 
+The tables were measured before a pair in line was held against the ink (§51.2, last two points).
+That rule changes 46 of 1213 icons at 512 px and 45 at 2048. "Others" are the lists above and the ones
+drawn for the second review, without the clipboards; kinks and ΔE are main → without the rule → with it:
+
+| | icons | kinks | nodes | ΔE mean | better / worse by 0.01 |
+|---|---|---|---|---|---|
+| `*clipboard*` @2048 | 28 | 93 → 275 → 56 | 1279 → 1238 → 873 | 1.025 → 0.299 → 0.135 | 28 / 0 |
+| `*clipboard*` @512 | 28 | 129 → 60 → 23 | 689 → 727 → 676 | 1.112 → 0.483 → 0.375 | 28 / 0 |
+| others @2048 | 1185 | 3119 → 968 → 895 | 43664 → 31825 → 31646 | 0.715 → 0.140 → 0.138 | 17 / 0 |
+| others @512 | 1185 | 1853 → 930 → 882 | 24578 → 23237 → 23166 | 0.750 → 0.317 → 0.315 | 15 / 2 |
+
+The two are Phosphor's hard-hat (0.385 → 0.539, but its 6 kinks are gone and the brim is one stroke again)
+and Lucide's image-plus (0.335 → 0.388: the bump at its lower left went, its right side bows by a pixel).
+
 The line-art gate: `la-y-corner` and `la-caps` leave KNOWN_DEFECTS at both sizes, `la-score` at 512; `lucide-star`
 is what remains. New cases: `lucide-mail-open`, `lucide-file-text`, `la-fold`, `la-nubs`,
-`la-mid-corner`.
+`la-mid-corner`, `lucide-clipboard`.
 
 ### 51.5 What is left
 
+- A clip's side meets its corner arcs at about 10° in Lucide's and Feather's clipboards at 2048 px (4 or 5
+  kinks an icon, a pixel and a half of nick), because the arcs' first points beside the node read that far
+  inside. Tabler's rounder clip has none.
 - mail-open's left corner at 512 px is two short chords (3 kinks where the old trace had none), and its
   sides still lean out a little below the flap.
 - At 2048 px the flared foot of a bell is a stroke with a small fill beside it: the picture is right and the
@@ -8746,6 +8763,6 @@ is what remains. New cases: `lucide-mail-open`, `lucide-file-text`, `la-fold`, `
 - Petals that share their ink (flower-off) are still not read as strokes.
 - `lucide-star` stays listed (§39.4).
 
-Gate: `test/centerline-gate.test.ts` and ten tests in `test/centerline-engine.test.ts`, each of
+Gate: `test/centerline-gate.test.ts` and twelve tests in `test/centerline-engine.test.ts`, each of
 which fails on the code it was written against. Pair: `before-stroke-junctions` ⇄ `after-stroke-junctions`; only
 the `line` and `cline` lanes can move.
