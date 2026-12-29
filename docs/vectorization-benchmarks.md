@@ -8721,7 +8721,8 @@ are every icon of that name. The second half of §51.3 was written with these li
 | `*dollar*` | 59 | 0.578 → 0.375 | 0.801 → 0.382 | 45 / 11 | 1655 → 1456 | 67 → 26 | 52 → 16 |
 | `bell*` | 35 | 0.759 → 0.330 | 1.470 → 0.390 | 34 / 0 | 848 → 810 | 64 → 15 | 20 → 11 |
 
-Over all 840 distinct icons 793 are better and 6 worse at 2048 (the largest loss is 0.043), 696 and 58 at 512
+The families overlap and hold 18 synthetic envelopes. Over the 822 distinct real icons 775 are better and 6 worse at
+2048 (the largest loss is 0.043), 678 and 58 at 512
 (lucide traffic-cone 0.536 → 0.770, file-type 0.397 → 0.603, sigma-square 0.127 → 0.306). At each size
 11 icons fail a limit that they met before and about 200 the other way round. A trace takes about 1.16
 times as long (12 icons, both versions in one process, best of three).
@@ -8740,6 +8741,16 @@ drawn for the second review, without the clipboards; kinks and ΔE are main → 
 The two are Phosphor's hard-hat (0.385 → 0.539, but its 6 kinks are gone and the brim is one stroke again)
 and Lucide's image-plus (0.335 → 0.388: the bump at its lower left went, its right side bows by a pixel).
 
+The final code against main, on the 822 and on 290 icons that were in no list while the engine was written (they were
+drawn for the second review; the ink check on a pair in line is the one change made after they were measured):
+
+| | icons | ΔE median | ΔE mean | better / worse by 0.01 | nodes | kinks | over a gate limit |
+|---|---|---|---|---|---|---|---|
+| in view @2048 | 822 | 0.529 → 0.097 | 0.738 → 0.139 | 775 / 6 | 31999 → 23210 | 2393 → 660 | 514 → 327 |
+| in view @512 | 822 | 0.576 → 0.294 | 0.767 → 0.317 | 679 / 58 | 18086 → 16840 | 1305 → 638 | 523 → 339 |
+| unused @2048 | 290 | 0.452 → 0.085 | 0.732 → 0.153 | 265 / 4 | 9916 → 7451 | 650 → 230 | 171 → 121 |
+| unused @512 | 290 | 0.527 → 0.296 | 0.800 → 0.341 | 228 / 29 | 5580 → 5501 | 488 → 209 | 179 → 128 |
+
 The line-art gate: `la-y-corner` and `la-caps` leave KNOWN_DEFECTS at both sizes, `la-score` at 512; `lucide-star`
 is what remains. New cases: `lucide-mail-open`, `lucide-file-text`, `la-fold`, `la-nubs`,
 `la-mid-corner`, `lucide-clipboard`.
@@ -8753,13 +8764,19 @@ is what remains. New cases: `lucide-mail-open`, `lucide-file-text`, `la-fold`, `
   sides still lean out a little below the flap.
 - At 2048 px the flared foot of a bell is a stroke with a small fill beside it: the picture is right and the
   drawing is not the one stroke it was.
-- The bar of a small serif T (lucide `file-type` at 512) comes back wavy, where the old trace had sent the
-  letter to the fills. Its strokes miss 5% of its ink, a good dollar sign's 3.8%: no threshold tells them
+- Ink that no stroke explains goes to the fills, so some marks that were strokes are fills now: 40 of the 822 icons at
+  2048 px and 23 at 512 have fewer strokes and more fills than before. A few have no stroke left (tabler
+  `currency-taka` and `radar`, lucide `radical`, tabler `bell-star` at 2048 and
+  `currency-kip` at 512).
+- Small marks at 512 px: lucide `sliders-vertical` (0.028 → 0.207), tabler `input-ai` (0.186 → 0.321), lucide
+  `square-sigma` (0.127 → 0.306).
+- The bar of a small serif T (lucide `file-type` at 512) comes back wavy and without its serif ends, where the old trace
+  had sent the letter to the fills. Its strokes miss 5% of its ink, a good dollar sign's 3.8%: no threshold tells them
   apart without the picture.
 - `cl-loops` (rings over a ring) is the open junction case of §39: the middle ring is still dented, and a
   piece of a pink ring is now painted orange (0.121 → 0.134 ΔE).
-- Junctions of three curves that touch: the poles of Feather's globe get a dent at 512, and tabler's
-  small B loses its left corners (0.204 → 0.290).
+- Junctions of three curves that touch: the poles of Feather's globe get a dent at both sizes (9 more kinks at 2048),
+  and tabler's   small B loses its left corners (0.204 → 0.290).
 - Petals that share their ink (flower-off) are still not read as strokes.
 - `lucide-star` stays listed (§39.4).
 
