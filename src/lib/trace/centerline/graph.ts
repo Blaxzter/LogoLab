@@ -487,6 +487,11 @@ export function weldCrossings(g: SkeletonGraph, dt: Float32Array, maxK = 12, tur
       if (!A.alive || !B.alive || nodeDegree(g, A) !== 3 || nodeDegree(g, B) !== 3) continue
       const r = Math.max(A.r, B.r)
       if (mid.len > maxK * r) continue
+      // Of two ways from A to B only the short one can be the link of a split crossing. A bell's
+      // clapper leaves the bar at A and comes back at B: taken for the link, with the bar
+      // between them as an arm of both, the pair read as a crossing and the clapper was dropped.
+      const joins = (c: SkelChain): boolean => (c.a === A.id && c.b === B.id) || (c.a === B.id && c.b === A.id)
+      if (A.chains.some((id) => g.chains[id].alive && joins(g.chains[id]) && g.chains[id].len < mid.len)) continue
       const span = Math.max(4, 3 * r)
       // Every arm END at the node, not every chain: a lobe of a figure-8 is one chain
       // with BOTH ends on the same node, and read by chain id it gave one direction

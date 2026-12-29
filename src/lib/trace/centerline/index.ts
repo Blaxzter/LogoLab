@@ -23,6 +23,8 @@
 //                 a mangled mark) goes to the fills;
 //   stubInk.ts    the ink of a micro-stub assemble.ts dropped goes to the fills — not a
 //                 stroke, but still in the picture;
+//   lostInk.ts    full-width ink the strokes left unpainted comes back: a nub as a short
+//                 stroke, anything else as a fill;
 //   blobStrokes.ts `strokesOnly`: no fills at all — every fill region is read as strokes
 //                 of its own skeleton, a dot as a round-capped point.
 //
@@ -38,6 +40,7 @@ import type { FitContext } from './fit.ts'
 import { splitBlobs, strokeRuns, type BlobSplit, type StrokeRun } from './blobs.ts'
 import { pathComponents, readComponents, type ComponentReading } from './confidence.ts'
 import { distanceTransform } from './distance.ts'
+import { growInto, lostInk } from './lostInk.ts'
 import { roundHoles } from './holes.ts'
 import { stubInk } from './stubInk.ts'
 import { contractClusterLinks, pruneSpurs, skeletonGraph, weldCrossings, type SkeletonGraph } from './graph.ts'
@@ -130,9 +133,13 @@ export function traceCenterline(input: CenterlineInput): { doc: EditableDoc; rep
   onProgress?.(0.75, 'Fitting the strokes')
   const holes = roundHoles(ink, width, height)
   const asm = assembleStrokes(g, runs, split.W, f, split.blobMask, dt, holes, fitOpts, fidelity, onCorner, onJunction)
+  // Full-width ink no stroke paints: a branch taken for one of thinning's spurs (lostInk.ts).
+  const lost = lostInk(ink, dt, asm.paths, split.blobMask, split.W, width, height)
   // Strokes where the reading is confident, fills for the rest (confidence.ts): a QR
-  // block, a caption, a mark the strokes mangle goes to the fills whole.
-  const reading = readComponents(ink, width, height, g, lines, asm.paths, split.blobMask)
+  // block, a caption, a mark the strokes mangle goes to the fills whole. Read before the nubs
+  // join, or a mangled letter passes for a good one with its missing pieces put back.
+  const reading = readComponents(ink, width, height, g, lines, asm.paths, split.blobMask, lost.torn)
+  asm.paths.push(...lost.nubs)
   // Strokes only: a component the strokes read badly keeps its strokes — there is no
   // fill to send it to.
   if (strokesOnly) reading.routed.clear()
@@ -159,6 +166,14 @@ export function traceCenterline(input: CenterlineInput): { doc: EditableDoc; rep
         blobMask[i] = 1
         blobPixels++
       }
+  }
+  // The lost pieces that are no nub, with a little of the ink beside them, so the fill and the
+  // stroke it touches overlap. A component routed to the fills has them already.
+  for (const piece of lost.pieces) {
+    if (reading.routed.has(reading.comp[piece[0]])) continue
+    const own = !blobMask || blobMask === split.blobMask
+    if (own) blobMask = blobMask ? blobMask.slice() : new Uint8Array(n)
+    blobPixels += growInto(blobMask!, piece, ink, Math.max(1, Math.round(split.W / 8)), width, height)
   }
   // Strokes only: every fill region becomes strokes of its own (blobStrokes.ts).
   if (strokesOnly && blobMask) {

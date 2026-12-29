@@ -364,6 +364,28 @@ const SYNTHETIC: Case[] = [
     },
   },
   {
+    name: 'la-fold',
+    note: 'a page with a sharp folded corner: the outline turns 45° where the fold meets it, so of three arms no two are in line, and it is one stroke all the same (#69)',
+    make: () => svg(strokes(16, 'round', 'round', path('M150,30 H60 V226 H196 V76 Z') + path('M150,30 V76 H196'))),
+  },
+  {
+    name: 'la-nubs',
+    note: 'a dollar sign whose bar stands half a width out of the S at both ends, and a bar with a loop hanging from it: ink that thinning and the crossing weld used to drop (#69)',
+    make: () =>
+      svg(
+        strokes(
+          16,
+          'round',
+          'round',
+          path('M100,60 H72 a18,18 0 0 0 0,36 H88 a18,18 0 0 1 0,36 H60') +
+            path('M80,48 V60') +
+            path('M80,132 V144') +
+            path('M130,96 H240') +
+            path('M160,96 a25,25 0 0 0 50,0'),
+        ),
+      ),
+  },
+  {
     name: 'la-hybrid',
     note: 'a QR-like block of filled modules and a bold caption ("Pro Shop", Inter Bold outlines) beside clean strokes: block and caption come back as fills, the strokes — and the finder squares, clean square rings — as strokes',
     make: () => {
@@ -427,6 +449,7 @@ const LUCIDE: { name: string; why: string }[] = [
   { name: 'search', why: 'a circle with a handle: a stroke leaving a ring tangentially' },
   { name: 'mail', why: 'a rounded rect crossed by a V — three junctions on one edge' },
   { name: 'mail-open', why: 'an envelope whose flap meets its sides where the rounded corners begin (#69)' },
+  { name: 'file-text', why: 'a page whose outline turns 45° through a small arc where its fold ends (#69)' },
   { name: 'heart', why: 'a single closed curve with one sharp cusp' },
   { name: 'git-branch', why: 'three small rings joined by short straight and curved runs' },
   { name: 'shopping-cart', why: 'two solid dots (stroked r=1 at width 2) under an open polyline' },

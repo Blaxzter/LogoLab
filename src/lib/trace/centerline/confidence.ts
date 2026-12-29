@@ -12,7 +12,8 @@
 //             (spread ≥ 2.2, junction density ≥ 0.2). Line art that mixes widths — a
 //             width ladder, a thin line hanging off a bar — is junction-sparse (≤ 0.11).
 //   broken    a small mark (a skeleton of at most 20 widths) whose strokes, drawn at
-//             their widths, leave 8% of its ink uncovered: a mangled letter, a keyhole
+//             their widths, leave 8% of its ink uncovered, or lose a piece of it as wide
+//             as a stroke (lostInk.ts): a mangled letter, a keyhole
 //             read as a bar. A long stroke that misses a miter tip, or an icon that lost
 //             a handle, is not small, and stays.
 //   caption   three or more glyph-sized marks in a row, one of them broken or nearly
@@ -23,6 +24,7 @@
 // Each component's ink then joins the fill mask and its strokes are dropped.
 
 import type { StrokePath } from './assemble.ts'
+import { drawnLine } from './lostInk.ts'
 import { distanceTransform } from './distance.ts'
 import type { SkeletonGraph } from './graph.ts'
 import type { Centreline } from './profile.ts'
@@ -67,7 +69,8 @@ interface Feature {
 
 /**
  * Read every ink component and decide which go to the fills. `paths` are the assembled
- * strokes (their polylines and widths), `blobMask` the fills already decided.
+ * strokes (their polylines and widths), `blobMask` the fills already decided, `torn` one pixel
+ * of every piece of full-width ink the strokes lost (lostInk.ts).
  */
 export function readComponents(
   ink: Uint8Array,
@@ -77,6 +80,7 @@ export function readComponents(
   lines: Centreline[],
   paths: StrokePath[],
   blobMask: Uint8Array | null,
+  torn: number[] = [],
 ): ComponentReading {
   const n = width * height
   const comp = new Int32Array(n).fill(-1)
@@ -148,7 +152,7 @@ export function readComponents(
   paths.forEach((p, k) => {
     if (owner[k] >= 0) feats[owner[k]].strokes++
     const r = p.width / 2
-    const pts = p.polyline
+    const pts = drawnLine(p)
     for (let k = 0; k < pts.length; k++) {
       const a = pts[k]
       const b = pts[Math.min(pts.length - 1, k + 1)]
@@ -173,6 +177,8 @@ export function readComponents(
     if (toDrawn[i] > Math.max(1.5, 0.2 * wc[c])) missed[c]++
   }
 
+  const lostOf = new Set(torn.map((i) => comp[i]))
+
   const routed: ComponentReading['routed'] = new Map()
   const small: number[] = []
   feats.forEach((f, c) => {
@@ -183,7 +189,7 @@ export function readComponents(
     const spread = f.ws.length >= 5 ? q(0.9) / Math.max(0.1, q(0.1)) : 1
     const jd = (f.nodes.size + f.ends) / Math.max(1, lw)
     if (spread >= TEXTURE_SPREAD && jd >= TEXTURE_JUNCTIONS) routed.set(c, 'texture')
-    else if (lw <= SMALL_MARK_LW && f.miss >= BROKEN_MISS) routed.set(c, 'broken')
+    else if (lw <= SMALL_MARK_LW && (f.miss >= BROKEN_MISS || lostOf.has(c))) routed.set(c, 'broken')
     const h = (f.y1 - f.y0 + 1) / wc[c]
     if (lw <= SMALL_MARK_LW && h >= GLYPH_MIN_H && h <= GLYPH_MAX_H && f.x1 - f.x0 <= 2 * (f.y1 - f.y0 + 1))
       small.push(c)

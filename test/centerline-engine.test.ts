@@ -8,6 +8,9 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { Resvg } from '@resvg/resvg-js'
+import { scoreCenterline, centerlineTol } from '../bench/centerlineScore.ts'
+import { decodePng } from '../src/lib/png/decode.ts'
 import { distanceTransform } from '../src/lib/trace/centerline/distance.ts'
 import { thinZhangSuen, connectivity8 } from '../src/lib/trace/centerline/thin.ts'
 import {
@@ -295,7 +298,7 @@ test('traceCenterline: an L of two bars comes back as one three-node stroke of t
 })
 
 // Issue #69: at the app's 2048 px an icon's stroke is 170 px wide and thinning leaves the
-// centre of a tight arc by a twentieth of that. 512 px hides all of it (the drift is 2 px).
+// centre of a tight arc by a twentieth of that (2 px at 512, 9 px here).
 
 /** A bar, a quarter turn of centreline radius R, a bar: centre of the turn at (400, 400). */
 const bend = (R: number, w: number) => (x: number, y: number) => {
@@ -398,4 +401,67 @@ test('a run cut back at a fill keeps the node beyond it only where the lost stre
     y: 100.5 + 60 * Math.sin((k * Math.PI) / 100),
   }))
   assert.equal(cut(ring, (k) => k > 90).b, -1)
+})
+
+// Issue #69, second round. Small pieces of real icons at 512 px, on their 24-unit grid with a
+// stroke of 2; every one of them came back damaged from the first round's engine.
+function traceIcon(...ds: string[]) {
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="rgb(0,0,0)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+    ds.map((d) => `<path d="${d}"/>`).join('') +
+    '</g></svg>'
+  const img = decodePng(new Resvg(svg, { fitTo: { mode: 'width', value: 512 }, background: 'white' }).render().asPng())
+  const { doc, report } = traceCenterline({
+    seg: monoLabels(img, 128, false, 8),
+    width: 512,
+    height: 512,
+    fitOpts: DEFAULT_PLANAR_FIT,
+    fidelity: 1.5,
+    traceFills: () => ({ items: [] }),
+  })
+  const nodes = doc.items.flatMap((p) => (p.kind === 'path' ? p.subPaths.flatMap((q) => q.nodes) : []))
+  /** The nearest node to a point of the 24-unit grid, in px. */
+  const off = (x: number, y: number): number =>
+    Math.min(...nodes.map((n) => Math.hypot(n.x - (x * 512) / 24, n.y - (y * 512) / 24)))
+  return { report, nodes, off, score: scoreCenterline(svg, doc, img, centerlineTol(512)) }
+}
+
+test('a small arrowhead keeps its point, and both arms their full length', () => {
+  const { report, off, score } = traceIcon('M19 16v6', 'M22 19l-3 3-3-3')
+  assert.equal(report.strokes, 2)
+  for (const [x, y] of [
+    [19, 22],
+    [22, 19],
+    [16, 19],
+  ])
+    assert.ok(off(x, y) <= 2, `nearest node to ${x},${y} is ${off(x, y).toFixed(1)} px away`)
+  assert.ok(score.missedMean < 1 && score.deltaE < 0.1, `missed ${score.missedMean}, dE ${score.deltaE}`)
+})
+
+test("an arc's corner with a side is a corner: a slice of a pie", () => {
+  const { nodes, off } = traceIcon('M22 12A10 10 0 0 0 12 2v10z')
+  assert.ok(nodes.length <= 5, `${nodes.length} nodes`)
+  for (const [x, y] of [
+    [12, 2],
+    [22, 12],
+    [12, 12],
+  ])
+    assert.ok(off(x, y) <= 2, `nearest node to ${x},${y} is ${off(x, y).toFixed(1)} px away`)
+})
+
+test('a bell keeps its flared foot, and the clapper that leaves its bar and comes back', () => {
+  const { score } = traceIcon(
+    'M4 17h16',
+    'M4 17a4 4 0 0 0 2 -3v-3a6 6 0 0 1 12 0v3a4 4 0 0 0 2 3',
+    'M9 17v1a3 3 0 0 0 6 0v-1',
+  )
+  assert.ok(score.missedMean < 1, `missed ${score.missedMean.toFixed(1)} px`)
+  assert.ok(score.deltaE < 0.5, `dE ${score.deltaE.toFixed(2)}`)
+})
+
+test('a letter whose strokes lose a piece as wide as they are goes to the fills', () => {
+  // An M 5 units wide: its V came back as a crossbar, 7% of its ink short.
+  const { report } = traceIcon('M10 21v-6l2.5 3l2.5 -3v6')
+  assert.equal(report.routed, 1)
+  assert.equal(report.strokes, 0)
 })

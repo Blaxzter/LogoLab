@@ -32,10 +32,18 @@ import type { PathItem, SubPath, Vec } from '../../path/types'
 import type { PlanarFitOptions } from '../planarFit/options.ts'
 import type { StrokeRun } from './blobs.ts'
 import { applyEnd, dropEndHook, outwardTangent, readEnd, type CapKind, type EndRead } from './ends.ts'
-import { armLineOf, fitClosedCentreline, fitOpenCentreline, tightArcArm, type FitContext } from './fit.ts'
+import {
+  armLineOf,
+  fitClosedCentreline,
+  fitOpenCentreline,
+  lineMeet,
+  settledArm,
+  tightArcArm,
+  type FitContext,
+} from './fit.ts'
 import type { SkeletonGraph } from './graph.ts'
 import type { Hole } from './holes.ts'
-import { gaussSmooth, type CoverageField } from './profile.ts'
+import { dtBilinear, gaussSmooth, type CoverageField } from './profile.ts'
 import type { DroppedStub } from './stubInk.ts'
 
 /** A run end continues into another when the stroke turns no more than this through the node. */
@@ -82,11 +90,12 @@ interface End {
 
 const nodePos = (g: SkeletonGraph, id: number): Vec => ({ x: g.nodes[id].x + 0.5, y: g.nodes[id].y + 0.5 })
 const dist = (a: Vec, b: Vec): number => Math.hypot(a.x - b.x, a.y - b.y)
+const dtAt = (dt: Float32Array, f: CoverageField, p: Vec): number => dtBilinear(dt, f.width, f.height, p)
 /** Distance of `p` from the line through `at` along unit `dir`. */
 const lineDist = (p: Vec, at: Vec, dir: Vec): number => Math.abs((p.x - at.x) * dir.y - (p.y - at.y) * dir.x)
 
 /** An arm's width reads clean within this share of its run's own width. */
-export const CLEAN_WIDTH = 0.03
+export const CLEAN_WIDTH = 0.025
 /** …for this many widths of arc, no further out than CLEAN_REACH_W widths past the zone. */
 export const CLEAN_RUN_W = 0.1
 export const CLEAN_REACH_W = 1.5
@@ -121,7 +130,9 @@ function cleanStart(run: StrokeRun, side: 'a' | 'b', start: number, W: number, f
     return { x: (q.x - p.x) / l, y: (q.y - p.y) / l }
   }
   const from = chord(start)
-  for (let k = start; k < last; k++) {
+  // Only the clean stretch's START has to lie before `last`: an arrowhead's arm two widths long
+  // has just a few points between the stem's ink and there.
+  for (let k = start; k < n && k - good < last; k++) {
     if (k > start) arc += dist(run.pts[at(k)], run.pts[at(k - 1)])
     if (arc > CLEAN_REACH_W * own) break
     good = Math.abs(run.w[at(k)] - own) <= tol ? good + 1 : 0
@@ -170,7 +181,7 @@ function readArm(g: SkeletonGraph, runs: StrokeRun[], r: number, side: 'a' | 'b'
   }
   const base = { run: r, side, node: nodeId, keep, len, freeOther: otherNode < 0 && !otherFill, ringPts }
   const tol = Math.max(0.5, 0.06 * W)
-  const line = armLineOf(seq.slice(start), W, tol, J)
+  const line = settledArm(seq.slice(start), W, tol) ?? armLineOf(seq.slice(start), W, tol, J)
   if (line)
     return {
       ...base,
@@ -385,6 +396,141 @@ function runsInto(A: End, B: End, W: number): boolean {
   const turnArc = A.dir.x * (c.cy - A.at.y) - A.dir.y * (c.cx - A.at.x)
   const turnTo = A.dir.x * -B.dir.y - A.dir.y * -B.dir.x
   return turnArc * turnTo > 0
+}
+
+/** The two arms a third one meets at a bend: they turn by no more than this… */
+export const BENT_DEG = 60
+/** …and by this much less than either does with the third (a Y's three arms are alike). */
+export const BENT_CLEAR_DEG = 20
+
+/** How far the ink's depth along a bend may differ from the stroke's half-width, as a share of it. */
+export const BEND_DT_TOL = 0.12
+
+interface Bend {
+  i: number
+  j: number
+  /** The bend's points between the two arms' cuts. */
+  pts: Vec[]
+  /** Set when it is a corner. */
+  apex: Vec | null
+}
+
+/**
+ * Three arms, none in line: the two that are nearly so, when they are clearly nearer than the
+ * third is to either. A page's outline turns 45° where the fold starts, and it is one stroke
+ * whether the artist rounded that bend or not. Which it is, the raster says: along the stroke's
+ * own centre the ink is one half-width deep on the side the third stroke is not on. A corner, the
+ * arc that stands off it by the depth missing at the apex, and, where an arm curves, one curve
+ * along both tangents are held against that; null when none of them fits, or no pair stands out.
+ */
+function bentPair(ends: End[], runs: StrokeRun[], W: number, dt: Float32Array, f: CoverageField): Bend | null {
+  if (ends.length !== 3 || !ends.every((e) => e.ok)) return null
+  const turn = (i: number, j: number): number =>
+    (Math.acos(Math.max(-1, Math.min(1, -(ends[i].dir.x * ends[j].dir.x + ends[i].dir.y * ends[j].dir.y)))) * 180) /
+    Math.PI
+  const t = (
+    [
+      [0, 1],
+      [0, 2],
+      [1, 2],
+    ] as [number, number][]
+  )
+    .map(([i, j]) => ({ i, j, turn: turn(i, j) }))
+    .sort((p, q) => p.turn - q.turn)
+  const { i, j } = t[0]
+  if (t[0].turn > BENT_DEG || t[1].turn < t[0].turn + BENT_CLEAR_DEG) return null
+  const [A, B] = [ends[i], ends[j]]
+  const curved = A.dir !== A.tan || B.dir !== B.tan
+  const kA = A.dir === A.tan ? ontoLine(A, runs[A.run].pts, W) : A.keep
+  const kB = B.dir === B.tan ? ontoLine(B, runs[B.run].pts, W) : B.keep
+  const [pA, pB] = [runs[A.run].pts[kA], runs[B.run].pts[kB]]
+  const full = Math.min(dtAt(dt, f, pA), dtAt(dt, f, pB))
+  const misfit = (pts: Vec[]): number => pts.reduce((m, p) => Math.max(m, Math.abs(dtAt(dt, f, p) - full)), 0)
+  const options: { pts: Vec[]; apex: Vec | null; off: number }[] = []
+  const apex = lineMeet(A, B)
+  if (apex && dist(apex, pA) + dist(apex, pB) <= 4 * W) {
+    const pts = [...lineBridge(pA, apex), apex, ...lineBridge(apex, pB)]
+    options.push({ pts, apex, off: misfit(pts) })
+    if (!curved) {
+      const arc = filletBridge(pA, A.dir, pB, B.dir, apex, Math.max(0, full - dtAt(dt, f, apex)))
+      options.push({ pts: arc, apex: null, off: misfit(arc) })
+    }
+  }
+  if (curved) {
+    const pts = hermiteBridge(pA, A.tan, pB, { x: -B.tan.x, y: -B.tan.y }, 1)
+    options.push({ pts, apex: null, off: misfit(pts) })
+  }
+  options.sort((p, q) => p.off - q.off)
+  if (options.length === 0 || options[0].off > BEND_DT_TOL * full + 0.5) return null
+  A.keep = kA
+  B.keep = kB
+  return { i, j, pts: options[0].pts, apex: options[0].apex }
+}
+
+/**
+ * The apex of a corner whose tip spur was dropped, when the ink bears it out: no further past the
+ * spur's end than a stroke is wide, and a stroke's half-width deep all the way there but the last
+ * half-width (a tip past the miter limit is cut off square at the apex). Cuts both arms back to
+ * their own lines. Null leaves the corner to the fit's rebuild.
+ */
+function tipCorner(
+  ends: End[],
+  runs: StrokeRun[],
+  tip: End,
+  W: number,
+  dt: Float32Array,
+  f: CoverageField,
+): Vec | null {
+  const [A, B] = ends
+  if (!A.ok || !B.ok || A.dir !== A.tan || B.dir !== B.tan) return null
+  const apex = lineMeet(A, B)
+  const own = Math.min(widthOfRun(runs[A.run], W), widthOfRun(runs[B.run], W))
+  if (!apex) return null
+  const pts = runs[tip.run].pts
+  const [from, to] = tip.side === 'a' ? [pts[0], pts[pts.length - 1]] : [pts[pts.length - 1], pts[0]]
+  const len = dist(from, apex)
+  if (
+    len < own / 2 ||
+    len > dist(from, to) + own ||
+    (apex.x - from.x) * (to.x - from.x) + (apex.y - from.y) * (to.y - from.y) <= 0
+  )
+    return null
+  for (const q of lineBridge(from, apex)) if (dist(q, apex) > own / 2 && dtAt(dt, f, q) < 0.9 * (own / 2)) return null
+  A.keep = ontoLine(A, runs[A.run].pts, W)
+  B.keep = ontoLine(B, runs[B.run].pts, W)
+  return apex
+}
+
+/**
+ * The bend between two arms cut back at `p` (heading `dA` into the node) and `q` (heading `dB`):
+ * straight on along both lines, rounded where they meet by the arc that stands `off` px
+ * inside their apex. The raster gives `off`: on the apex of a sharp corner the ink is a full
+ * half-width deep, on that of a rounded one shallower by just the stand-off.
+ */
+function filletBridge(p: Vec, dA: Vec, q: Vec, dB: Vec, apex: Vec, off: number): Vec[] {
+  const half = Math.acos(Math.max(-1, Math.min(1, -(dA.x * dB.x + dA.y * dB.y)))) / 2
+  const room = Math.min(dist(p, apex), dist(q, apex))
+  const R = Math.min(off / (1 / Math.cos(half) - 1), room / Math.tan(half))
+  const L = R * Math.tan(half)
+  const t1 = { x: apex.x - dA.x * L, y: apex.y - dA.y * L }
+  const t2 = { x: apex.x - dB.x * L, y: apex.y - dB.y * L }
+  if (L < 1) return [...lineBridge(p, apex), apex, ...lineBridge(apex, q)]
+  const s = dA.x * -dB.y - dA.y * -dB.x > 0 ? 1 : -1
+  const c = { cx: t1.x - s * dA.y * R, cy: t1.y + s * dA.x * R, r: R }
+  return [...lineBridge(p, t1), t1, ...arcBridge(c, t1, t2, 1), t2, ...lineBridge(t2, q)]
+}
+
+/** The first point of a straight arm, from its trim point on, that lies on the arm's own line. */
+function ontoLine(e: End, pts: Vec[], W: number): number {
+  const step = e.side === 'a' ? 1 : -1
+  const tol = Math.max(0.35, 0.01 * W)
+  let k = e.keep
+  let arc = 0
+  while (lineDist(pts[k], e.at, e.dir) > tol && pts[k + 2 * step] && arc < W) {
+    arc += dist(pts[k + step], pts[k])
+    k += step
+  }
+  return lineDist(pts[k], e.at, e.dir) <= tol ? k : e.keep
 }
 
 /** Every point near the ring a hole's edge implies: within the ring pairing's tolerance
@@ -631,6 +777,10 @@ export function assembleStrokes(
   /** Run ends paired THROUGH a junction where other arms end: re-joined by a bridge along
    *  the two arms' own tangents, not by the skeleton between them. */
   const bridged = new Set<string>()
+  /** Run ends paired as one stroke that BENDS at the node: the points between their cuts. */
+  const bends = new Map<string, Vec[]>()
+  /** …and the bends that are corners, however shallow. */
+  const sharp: Vec[] = []
   /** Run ends paired as a CORNER (not a through continuation). */
   const cornerJoin = new Set<string>()
   /** Run ends paired across a fill, bridged by a straight chord under it. */
@@ -817,6 +967,7 @@ export function assembleStrokes(
     const node = g.nodes[nodeId]
     const centroid = nodePos(g, nodeId)
     let ends = endsAll
+    let tip: End | null = null
     // Tip spur: three arms, one a free-ending run lying along the bisector of the
     // other two (outward, toward a miter tip; or inward, toward the concave corner —
     // the medial axis has a branch to every reflex vertex), no longer than the way
@@ -861,6 +1012,7 @@ export function assembleStrokes(
         }
         dead.add(S.run)
         ends = [A, B]
+        tip = S
         break
       }
     }
@@ -902,6 +1054,9 @@ export function assembleStrokes(
         }
       if (cands.length > 0) read.forEach((e, i) => Object.assign(ends[i], e))
     }
+    // Still nothing: a stroke that bends at the node, and a third that ends on the bend.
+    const bend = cands.length === 0 && !node.welded ? bentPair(ends, runs, W, dt, f) : null
+    if (bend) cands.push({ i: bend.i, j: bend.j, cos: 1 })
     cands.sort((p, q) => q.cos - p.cos)
     const used = new Set<number>()
     const pairUp = (i: number, j: number): void => {
@@ -1015,6 +1170,27 @@ export function assembleStrokes(
     if (ring) {
       const d = Math.hypot(J.x - ring.cx, J.y - ring.cy) || 1
       J = { x: ring.cx + ((J.x - ring.cx) / d) * ring.r, y: ring.cy + ((J.y - ring.cy) / d) * ring.r }
+    }
+    // A corner sharper than the zone is long: its spur ran on into the point, and the point is
+    // where the arms' own lines meet, as far out as the ink the spur stands in.
+    const point = tip && cornerPair && ends.length === 2 ? tipCorner(ends, runs, tip, W, dt, f) : null
+    if (point) {
+      const [pA, pB] = ends.map((e) => runs[e.run].pts[e.keep])
+      bends.set(`${ends[0].run}${ends[0].side}`, [...lineBridge(pA, point), point, ...lineBridge(point, pB)])
+      bends.set(`${ends[1].run}${ends[1].side}`, [...lineBridge(pB, point), point, ...lineBridge(point, pA)])
+      sharp.push(point)
+      J = point
+    }
+    if (bend) {
+      for (const [k, pts] of [
+        [bend.i, bend.pts],
+        [bend.j, bend.pts.slice().reverse()],
+      ] as [number, Vec[]][])
+        bends.set(`${ends[k].run}${ends[k].side}`, pts)
+      if (bend.apex) sharp.push(bend.apex)
+      // The third stroke ends on the bend, where its own line crosses it.
+      const S = ends[3 - bend.i - bend.j]
+      J = bend.pts.reduce((b, p) => (lineDist(p, S.at, S.dir) < lineDist(b, S.at, S.dir) ? p : b), bend.pts[0] ?? J)
     }
     junctionAt.set(nodeId, J)
     onJunction?.({
@@ -1169,7 +1345,7 @@ export function assembleStrokes(
     const sigma = Math.max(0.6, Math.min(2, 0.15 * width))
     const sm = gaussSmooth(pts, sigma, closed)
     const cap: CapKind = capA === capB ? capA : 'round'
-    const ctx: FitContext = { width, dt, rasterWidth: f.width, rasterHeight: f.height, sigma, onCorner }
+    const ctx: FitContext = { width, dt, rasterWidth: f.width, rasterHeight: f.height, sigma, sharp, onCorner }
     if (closed) {
       const sp = fitClosedCentreline(sm, width, opts, ctx, fidelity)
       if (sp) paths.push({ subPath: sp, width, cap, polyline: sm })
@@ -1247,7 +1423,12 @@ export function assembleStrokes(
           // Two arcs of one circle: bridged along it, end to end.
           const t = trimmed(nr)
           const q = ns === 'a' ? t.pts[0] : t.pts[t.pts.length - 1]
-          for (const p of arcBridge(ringC, pts[pts.length - 1], q, Math.max(1, W / 4))) {
+          for (const p of arcBridge(ringC, pts[pts.length - 1], q, 1)) {
+            pts.push(p)
+            ws.push(NaN)
+          }
+        } else if (bends.has(`${r}${leaveSide}`) && pts.length) {
+          for (const p of bends.get(`${r}${leaveSide}`)!) {
             pts.push(p)
             ws.push(NaN)
           }
@@ -1256,13 +1437,7 @@ export function assembleStrokes(
           const q = ns === 'a' ? t.pts[0] : t.pts[t.pts.length - 1]
           const eA = endOf.get(`${r}${leaveSide}`)!
           const eB = endOf.get(next)!
-          for (const p of hermiteBridge(
-            pts[pts.length - 1],
-            eA.tan,
-            q,
-            { x: -eB.tan.x, y: -eB.tan.y },
-            Math.max(1, W / 4),
-          )) {
+          for (const p of hermiteBridge(pts[pts.length - 1], eA.tan, q, { x: -eB.tan.x, y: -eB.tan.y }, 1)) {
             pts.push(p)
             ws.push(NaN)
           }
@@ -1306,6 +1481,12 @@ export function assembleStrokes(
       break
     }
     if (closed) {
+      // A loop came back through the junction it was started from: what joins its last run to its
+      // first is already there, and the junction point in front of them would be a step back.
+      if (startAtJunction) {
+        pts.shift()
+        ws.shift()
+      }
       if (pts.length > 1 && dist(pts[0], pts[pts.length - 1]) < 1e-6) {
         pts.pop()
         ws.pop()

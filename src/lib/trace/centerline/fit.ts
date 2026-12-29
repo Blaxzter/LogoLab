@@ -33,6 +33,8 @@ export interface FitContext {
   rasterHeight: number
   /** σ of the smoothing the polyline had (points ≈ px); the apex zone clears 3σ of it. */
   sigma?: number
+  /** Corners known before the fit (a shallow one at a junction, assemble.ts): kept as they are. */
+  sharp?: Vec[]
   /** Diagnostic sink, called once per corner candidate with what was decided and why. */
   onCorner?: (r: CornerDiag) => void
 }
@@ -55,6 +57,9 @@ export interface CornerDiag {
 
 /** Share of the half-width the distance transform must read at an apex for it to be a corner. */
 export const APEX_MIN_RADIUS = 0.85
+/** …and the depth, in half-widths, a corner's second reading needs. At APEX_MIN_RADIUS the second
+ *  readings made as many icons worse as better (840 open icons @512, 10 / 13). */
+export const SECOND_APEX_R = 0.95
 // Not smoothed further before fitting. Smoothing each piece at σ = 0.2 W was tried
 // for the rect-corner kink (lucide-mail, 4.7 px off where a side meets a corner arc of
 // radius W) and measured: every curve shrinks by σ²/2R, and the corpus went from
@@ -234,6 +239,31 @@ export function tightArcArm(seq: Vec[], W: number, tol: number, toward?: Vec): L
   return tangentOf(arc, bar, toward)
 }
 
+/** Points at an arm's start that may still lean off its line: how far along it, and how far off, in widths. */
+export const SETTLE_SKIP_W = 0.25
+export const SETTLE_OFF_W = 0.03
+
+/**
+ * A straight arm whose first few points have not settled on its line yet: where another
+ * stroke's ink ends beside it the width is the arm's own a few pixels before its centre is.
+ * Read from the first point there with those in front, the arm is no line at all. The skipped
+ * points must lie beside the line that is found, so the start of a real bend is not skipped.
+ */
+export function settledArm(seq: Vec[], W: number, tol: number): Line | null {
+  if (straightArm(seq, W, tol)) return null
+  let acc = 0
+  for (let s = 1; s + 2 < seq.length; s++) {
+    acc += dist(seq[s], seq[s - 1])
+    if (acc > SETTLE_SKIP_W * W) return null
+    const l = straightArm(seq.slice(s), W, tol)
+    if (!l) continue
+    const off = Math.max(1, SETTLE_OFF_W * W)
+    const on = (p: Vec): boolean => Math.abs((p.x - l.at.x) * l.dir.y - (p.y - l.at.y) * l.dir.x) <= off
+    return seq.slice(0, s).every(on) ? l : null
+  }
+  return null
+}
+
 /** How far past the corner's zone, in widths, an arm's straight part may begin. */
 export const BEND_SKIP_W = 1
 
@@ -261,6 +291,14 @@ function cornerArm(
     if (acc > BEND_SKIP_W * W) break
   }
   return { line: armLineOf(seq, W, tol, toward), skip: 0 }
+}
+
+/** An arm that is one arc over its first 2 W, to the straight test's bar, by its tangent. */
+function arcArm(seq: Vec[], W: number, tol: number, toward: Vec): Line | null {
+  let acc = 0
+  let k = 1
+  for (; k < seq.length && acc < 2 * W; k++) acc += dist(seq[k], seq[k - 1])
+  return acc < 2 * W ? null : tangentOf(seq.slice(0, k), straightTolOf(W, tol), toward)
 }
 
 /** The skipped points all lie within half a half-width of the side they are replaced by. */
@@ -350,19 +388,38 @@ export function rebuildCorners(raw: Vec[], W: number, opts: PlanarFitOptions, ct
     // Half way to the next corner on either side, no further.
     const before = C[C.indexOf(c) + 1] ?? 0
     const after = corners.length ? Math.min(...corners) : n - 1
-    let ra = cornerArm(armA, W, tol, pts[c], ia - (c + before) / 2)
-    let rb = cornerArm(armB, W, tol, pts[c], (c + after) / 2 - ib)
-    let la = ra.line
-    let lb = rb.line
-    let apex = la && lb ? lineMeet(la, lb) : null
-    if (ra.skip + rb.skip > 0 && !(apex && beside(armA, ra.skip, apex, r) && beside(armB, rb.skip, apex, r))) {
-      // What was skipped is not the bend of this corner: read the arms at the zone.
-      ra = { line: armLineOf(armA, W, tol, pts[c]), skip: 0 }
-      rb = { line: armLineOf(armB, W, tol, pts[c]), skip: 0 }
-      la = ra.line
-      lb = rb.line
-      apex = la && lb ? lineMeet(la, lb) : null
+    type ArmRead = { line: Line | null; skip: number }
+    const read = (at: (arm: Vec[], maxSkip: number) => ArmRead) => {
+      const ra = at(armA, ia - (c + before) / 2)
+      const rb = at(armB, (c + after) / 2 - ib)
+      const apex = ra.line && rb.line ? lineMeet(ra.line, rb.line) : null
+      return { la: ra.line, lb: rb.line, apex, skipA: ra.skip, skipB: rb.skip }
     }
+    const depth = (apex: Vec | null): number =>
+      !apex || dist(apex, pts[c]) > zone + W ? -1 : ctx ? dtAt(ctx, apex) : Infinity
+    let got = read((arm, maxSkip) => cornerArm(arm, W, tol, pts[c], maxSkip))
+    const atZone = (): typeof got => read((arm) => ({ line: armLineOf(arm, W, tol, pts[c]), skip: 0 }))
+    // What was skipped is not the bend of this corner: read the arms at the zone.
+    if (
+      got.skipA + got.skipB > 0 &&
+      !(got.apex && beside(armA, got.skipA, got.apex, r) && beside(armB, got.skipB, got.apex, r))
+    )
+      got = atZone()
+    const seen = depth(got.apex)
+    if (seen >= 0 && seen < needDt) {
+      // No corner where these lines meet. Two readings can miss one that is there: the skip on an
+      // arm that curves, and a gentle arc whose first stretch passes for straight (a pie's
+      // slice), read by its chord. Either second reading has to land on the full depth.
+      const arc = (): typeof got =>
+        read((arm) => ({ line: arcArm(arm, W, tol, pts[c]) ?? armLineOf(arm, W, tol, pts[c]), skip: 0 }))
+      for (const again of [atZone, arc]) {
+        const g = again()
+        if (depth(g.apex) < SECOND_APEX_R * r) continue
+        got = g
+        break
+      }
+    }
+    const { la, lb, apex, skipA, skipB } = got
     if (!apex || dist(apex, pts[c]) > zone + W) {
       corners.push(c)
       diag({ armA: la, armB: lb, apex, dtAtApex: null, outcome: 'kept-turn' })
@@ -375,8 +432,8 @@ export function rebuildCorners(raw: Vec[], W: number, opts: PlanarFitOptions, ct
       continue // a smooth bend (or a bevel): leave it
     }
     diag({ armA: la, armB: lb, apex, dtAtApex: have, outcome: 'rebuilt' })
-    ia -= ra.skip
-    ib += rb.skip
+    ia -= skipA
+    ib += skipB
     pts = [...pts.slice(0, ia + 1), apex, ...pts.slice(ib)]
     // The zone's ib − ia − 1 points became one: every corner recorded so far sits past
     // ib and moves back by that much. (Left uncorrected, each earlier corner's node
@@ -385,7 +442,37 @@ export function rebuildCorners(raw: Vec[], W: number, opts: PlanarFitOptions, ct
     for (let k = 0; k < corners.length; k++) corners[k] += shift
     corners.push(ia + 1)
   }
-  return { pts, corners: corners.sort((a, b) => a - b) }
+  return pinSharp(pts, corners, W, ctx)
+}
+
+/** The index of each known corner `pts` passes through, clear of its ends. */
+function sharpOn(pts: Vec[], ctx: FitContext | null): { at: Vec; k: number }[] {
+  const reach = 3 * (ctx?.sigma ?? 0) + 1
+  const out: { at: Vec; k: number }[] = []
+  for (const at of ctx?.sharp ?? []) {
+    let k = 0
+    for (let i = 1; i < pts.length; i++) if (dist(pts[i], at) < dist(pts[k], at)) k = i
+    if (k > 1 && k < pts.length - 2 && dist(pts[k], at) <= reach) out.push({ at, k })
+  }
+  return out
+}
+
+/** Put every known corner back: the smoothing before the fit rounded it over 3σ. */
+function pinSharp(pts: Vec[], corners: number[], W: number, ctx: FitContext | null): Rebuilt {
+  let out = pts
+  let at = corners.slice()
+  const reach = 3 * (ctx?.sigma ?? 0) + 1
+  for (const s of sharpOn(pts, ctx).sort((p, q) => q.k - p.k)) {
+    if (at.some((c) => Math.abs(c - s.k) < W / 2)) continue
+    let ia = s.k - 1
+    while (ia > 0 && dist(out[ia], s.at) < reach) ia--
+    let ib = s.k + 1
+    while (ib < out.length - 1 && dist(out[ib], s.at) < reach) ib++
+    out = [...out.slice(0, ia + 1), s.at, ...out.slice(ib)]
+    at = at.map((c) => (c > s.k ? c - (ib - ia - 2) : c))
+    at.push(ia + 1)
+  }
+  return { pts: out, corners: at.sort((a, b) => a - b) }
 }
 
 /** Concatenate piecewise fits: the seam node keeps the incoming handle of one piece and
@@ -410,6 +497,75 @@ function joinPieces(pieces: PathNode[][], closed: boolean): PathNode[] {
     out[0].kind = 'corner'
   }
   return out
+}
+
+/**
+ * A loop with no corner but with a straight side is cut in the middle of its straightest
+ * stretch and fitted as an open piece, whose joins between a line and an arc are G¹
+ * (`lineTangents`; the closed-loop fitter has no such join). The seam lies inside a line, so its
+ * node goes again. Null when no stretch is straight or the seam did not land in a line.
+ */
+function seamOnLine(pts: Vec[], W: number, opts: PlanarFitOptions): PathNode[] | null {
+  const n = pts.length
+  const span = Math.round(1.5 * W)
+  if (n < 3 * span || span < 4) return null
+  let best = -1
+  let dev = straightTolOf(W, opts.epsilon)
+  for (let k = 0; k < n; k += Math.max(1, span >> 2)) {
+    const lf = lineFit(Array.from({ length: span }, (_, i) => pts[(k + i) % n]))
+    if (lf && lf.maxDev < dev) {
+      dev = lf.maxDev
+      best = (k + (span >> 1)) % n
+    }
+  }
+  if (best < 0) return null
+  const nodes = fitOpenArc(
+    Array.from({ length: n + 1 }, (_, i) => pts[(best + i) % n]),
+    opts,
+  )
+  const m = nodes.length
+  if (m < 4 || nodes[1].hIn || nodes[m - 1].hIn) return null
+  return withoutSeam(nodes.slice(0, m - 1), opts.epsilon)
+}
+
+/** Joints of a closed path that turn by more than this are breaks in what has no corner. */
+const BREAK_DEG = 5
+
+function breaks(nodes: PathNode[]): number {
+  const n = nodes.length
+  const far = (a: Vec, ...c: (Vec | null)[]): Vec => c.find((q) => q && dist(q, a) > 1e-3) ?? a
+  let count = 0
+  for (let i = 0; i < n; i++) {
+    const [p, a, q] = [nodes[(i - 1 + n) % n], nodes[i], nodes[(i + 1) % n]]
+    const u = far(a, a.hIn, p.hOut, p)
+    const v = far(a, a.hOut, q.hIn, q)
+    const turn = Math.atan2(
+      (a.x - u.x) * (v.y - a.y) - (a.y - u.y) * (v.x - a.x),
+      (a.x - u.x) * (v.x - a.x) + (a.y - u.y) * (v.y - a.y),
+    )
+    if (Math.abs(turn) > (BREAK_DEG * Math.PI) / 180) count++
+  }
+  return count
+}
+
+/** Fit a loop that has no corner: the closed-loop fitter, unless it breaks where a line meets an
+ *  arc and the fit cut open in a line (`seamOnLine`) breaks less for no more nodes. */
+function fitSmoothLoop(pts: Vec[], W: number, opts: PlanarFitOptions): PathNode[] | null {
+  const loop = fitClosedLoop(pts, { epsilon: opts.epsilon, lineCost: opts.lineCost, cubicCost: opts.cubicCost })
+  const broken = loop ? breaks(loop) : Infinity
+  if (broken === 0) return loop
+  const cut = seamOnLine(pts, W, opts)
+  return cut && breaks(cut) < broken && cut.length <= (loop?.length ?? Infinity) ? cut : loop
+}
+
+/** A closed path without its first node, where that one lies inside a line; null where it does not. */
+function withoutSeam(nodes: PathNode[], eps: number): PathNode[] | null {
+  const m = nodes.length
+  if (m < 4) return null
+  const [a, s, b] = [nodes[m - 1], nodes[0], nodes[1]]
+  if (a.hOut || s.hIn || s.hOut || b.hIn) return null
+  const off = Math.abs((s.x - a.x) * (b.y - a.y) - (s.y - a.y) * (b.x - a.x)) / (dist(a, b) || 1)
+  return off <= eps ? nodes.slice(1) : null
 }
 
 /** Fit an open polyline. */
@@ -454,8 +610,9 @@ export function fitClosedCentreline(
   const win = Math.max(opts.cornerWindow ?? CORNER_WINDOW, Math.round(W))
   const merge = Math.max(opts.cornerMerge ?? CORNER_MERGE, W)
   const C = detectLoopCorners(pts0, opts.cornerTurnDeg, win, merge)
+  for (const s of sharpOn(pts0, ctx)) if (C.every((c) => Math.abs(c - s.k) > W)) C.push(s.k)
   if (C.length === 0) {
-    const nodes = fitClosedLoop(pts0, { epsilon: opts.epsilon, lineCost: opts.lineCost, cubicCost: opts.cubicCost })
+    const nodes = fitSmoothLoop(pts0, W, opts)
     if (nodes && nodes.length >= 2) return { nodes, closed: true }
     return { nodes: pts0.map(corner), closed: true }
   }
@@ -471,7 +628,7 @@ export function fitClosedCentreline(
   for (let k = 0; k <= n; k++) rot.push(pts0[(seam + k) % n]) // closes on itself
   const { pts, corners } = rebuildCorners(rot, W, opts, ctx)
   if (corners.length === 0) {
-    const nodes = fitClosedLoop(pts0, { epsilon: opts.epsilon, lineCost: opts.lineCost, cubicCost: opts.cubicCost })
+    const nodes = fitSmoothLoop(pts0, W, opts)
     if (nodes && nodes.length >= 2) return { nodes, closed: true }
   }
   const bounds = [0, ...corners, pts.length - 1]
@@ -481,7 +638,10 @@ export function fitClosedCentreline(
     if (piece.length >= 2) pieces.push(fitOpenArc(piece, opts))
   }
   const nodes = joinPieces(pieces, true)
-  // The seam node (pts[0] = pts[last]) is on a smooth run: make it smooth, not a corner.
+  // The seam node (pts[0] = pts[last]) is on a smooth run: gone where that run is a line, and
+  // smooth, not a corner, where it is a curve.
+  const seamless = corners.length > 0 && corners[0] !== 0 ? withoutSeam(nodes, opts.epsilon) : null
+  if (seamless) return { nodes: seamless, closed: true }
   if (nodes.length >= 2 && corners.length > 0 && corners[0] !== 0) nodes[0].kind = 'smooth'
   return nodes.length >= 2 ? { nodes, closed: true } : null
 }

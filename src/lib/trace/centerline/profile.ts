@@ -197,11 +197,15 @@ const RIDGE_PASSES = 3
 /** How far off the centre thinning is followed, as a share of the local radius. */
 export const RIDGE_REACH = 0.35
 
-/** Half-width (px) up to which `readProfile`'s own 2.5 px slack covers thinning's drift. */
+/**
+ * Half-width (px) up to which `readProfile`'s own 2.5 px slack is left to cover thinning's drift.
+ * An icon's stroke at 512 px (21 px) is over it, and gains there too: 260 open icons @512, median
+ * 0.358 ΔE with the step and 0.435 without. At every width it put la-score @2048 over `missed`.
+ */
 export const RIDGE_MIN_R = 12
 
 /** Bilinear distance transform at a point (pixel centres at +0.5). */
-function dtBilinear(dt: Float32Array, w: number, h: number, p: Vec): number {
+export function dtBilinear(dt: Float32Array, w: number, h: number, p: Vec): number {
   const fx = p.x - 0.5
   const fy = p.y - 0.5
   const x0 = Math.floor(fx)
