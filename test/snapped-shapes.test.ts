@@ -332,6 +332,33 @@ test('a disc touching the frame leaves no strip of page along it', async () => {
   }
 })
 
+test('a line that ends where a disc touches the frame keeps its end', () => {
+  // Chrome at 256 px: the line between green and yellow ends at the lowest point of the disc, which
+  // the snap had taken off the frame. Only the frame's own stretch may give way there.
+  const at = (deg: number): [number, number] => {
+    const a = (deg * Math.PI) / 180
+    return [200 + 100 * Math.cos(a), 299.8 + 100 * Math.sin(a)]
+  }
+  const between = (from: number, to: number) => Array.from({ length: 61 }, (_, i) => at(from + ((to - from) * i) / 60))
+  const ends = { a: at(89.9), b: at(-30) }
+  const edges = [polyline(1, between(-30, 89.9)), polyline(2, between(89.9, 330)), polyline(3, [ends.a, ends.b])]
+  Object.assign(edges[0], { startVertex: 1, endVertex: 0 })
+  Object.assign(edges[1], { startVertex: 0, endVertex: 1 })
+  Object.assign(edges[2], { startVertex: 0, endVertex: 1 })
+  const vertices = [ends.a, ends.b].map(([x, y], id) => ({ id, x, y }))
+  const kept = keepShapes({
+    vertices,
+    edges,
+    shapes: { circles: [], ellipses: [], rings: [[1, 2]], lines: [], offFrame: [{ vertex: 0, x: null, y: 400 }] },
+    fidelity: 1.5,
+    width: 400,
+    height: 400,
+  })
+  assert.equal(kept, 1)
+  assert.equal(vertices[0].y, 400)
+  assert.ok(Math.abs(vertices[0].x - ends.a[0]) < 0.01, `the line ends at ${vertices[0].x}, drawn ${ends.a[0]}`)
+})
+
 test('a junction on the frame goes to where the ring touches it, not off the ring', () => {
   // CircleCI: the snap had taken the junction of a disc of 150 that touches the frame 1.5 px inside.
   const arc: SharedEdge = polyline(

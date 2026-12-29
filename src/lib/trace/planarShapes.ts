@@ -410,8 +410,13 @@ function place(
     const others = arms.filter((a) => owner.get(a.e.id)?.kind !== 'circle')
     let at: Vec | null = null
     if (frameX || frameY) {
-      at = frameX && frameY ? on : onFrame(rings[0], { id: v.id, ...on }, frameX, maxMove, vertices)
-      for (const a of others) if (alongFrame(a, on, frameX, frameY)) straighten(a)
+      const alongIt = others.filter((a) => alongFrame(a, on, frameX, frameY))
+      for (const a of alongIt) straighten(a)
+      // Only the frame's own stretch gives way: an outline that ends here (the line between two
+      // colours of a disc) was drawn to this place.
+      if (alongIt.length === others.length && !(frameX && frameY))
+        at = onFrame(rings[0], { id: v.id, ...on }, frameX, maxMove, vertices)
+      else if ((frameX && frameY) || offCircle(rings[0], on) <= MAX_OFF) at = on
     } else if (rings.length > 1) {
       at = crossing(rings, v)
     } else {
@@ -523,6 +528,8 @@ const breakOf = (a: Vec, b: Vec): number => {
   return l > 0 ? (Math.acos(Math.max(-1, Math.min(1, -(a.x * b.x + a.y * b.y) / l))) * 180) / Math.PI : 180
 }
 
+const offCircle = (c: Circle, v: Vec): number => Math.abs(Math.hypot(v.x - c.cx, v.y - c.cy) - c.r)
+
 function radially(c: Circle, v: Vec): Vec {
   const d = Math.hypot(v.x - c.cx, v.y - c.cy) || 1
   return { x: c.cx + ((v.x - c.cx) * c.r) / d, y: c.cy + ((v.y - c.cy) * c.r) / d }
@@ -545,7 +552,7 @@ function onFrame(c: Circle, v: Vertex, vertical: boolean, maxMove: number, verti
   const [was, mid] = vertical ? [v.y, c.cy] : [v.x, c.cx]
   const h = Math.max(MIN_TOUCH, Math.sqrt(Math.max(0, c.r * c.r - off * off)))
   const is = was >= mid ? mid + h : mid - h
-  const from = Math.abs(Math.hypot(v.x - c.cx, v.y - c.cy) - c.r)
+  const from = offCircle(c, v)
   const passed = vertices.some((o) => {
     if (o.id === v.id || Math.abs(vertical ? o.x - v.x : o.y - v.y) > FRAME) return false
     const at = vertical ? o.y : o.x
