@@ -406,15 +406,18 @@ test('a run cut back at a fill keeps the node beyond it only where the lost stre
 // Issue #69, second round. Small pieces of real icons at 512 px, on their 24-unit grid with a
 // stroke of 2; every one of them came back damaged from the first round's engine.
 function traceIcon(...ds: string[]) {
+  return traceIconAt(512, ...ds)
+}
+function traceIconAt(px: number, ...ds: string[]) {
   const svg =
     '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="rgb(0,0,0)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
     ds.map((d) => `<path d="${d}"/>`).join('') +
     '</g></svg>'
-  const img = decodePng(new Resvg(svg, { fitTo: { mode: 'width', value: 512 }, background: 'white' }).render().asPng())
+  const img = decodePng(new Resvg(svg, { fitTo: { mode: 'width', value: px }, background: 'white' }).render().asPng())
   const { doc, report } = traceCenterline({
     seg: monoLabels(img, 128, false, 8),
-    width: 512,
-    height: 512,
+    width: px,
+    height: px,
     fitOpts: DEFAULT_PLANAR_FIT,
     fidelity: 1.5,
     traceFills: () => ({ items: [] }),
@@ -422,8 +425,8 @@ function traceIcon(...ds: string[]) {
   const nodes = doc.items.flatMap((p) => (p.kind === 'path' ? p.subPaths.flatMap((q) => q.nodes) : []))
   /** The nearest node to a point of the 24-unit grid, in px. */
   const off = (x: number, y: number): number =>
-    Math.min(...nodes.map((n) => Math.hypot(n.x - (x * 512) / 24, n.y - (y * 512) / 24)))
-  return { report, nodes, off, score: scoreCenterline(svg, doc, img, centerlineTol(512)) }
+    Math.min(...nodes.map((n) => Math.hypot(n.x - (x * px) / 24, n.y - (y * px) / 24)))
+  return { report, nodes, off, score: scoreCenterline(svg, doc, img, centerlineTol(px)) }
 }
 
 test('a small arrowhead keeps its point, and both arms their full length', () => {
@@ -465,3 +468,16 @@ test('a letter whose strokes lose a piece as wide as they are goes to the fills'
   assert.equal(report.routed, 1)
   assert.equal(report.strokes, 0)
 })
+
+for (const px of [512, 2048])
+  test(`a stroke that ends on the short side of a small rounded rect leaves it whole, at ${px} px`, () => {
+    // A clipboard's clip: the side the board ends on is two corner arcs and nothing between them.
+    const { report, score } = traceIconAt(
+      px,
+      'M9 2h6a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-6a1 1 0 0 1 -1 -1v-2a1 1 0 0 1 1 -1z',
+      'M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2H6a2 2 0 0 1 -2 -2V6a2 2 0 0 1 2 -2h2',
+    )
+    assert.equal(report.strokes, 2)
+    assert.equal(score.turns, 0, 'no stroke leaves the board for the clip')
+    assert.ok(score.deltaE < 0.3, `dE ${score.deltaE.toFixed(2)}`)
+  })

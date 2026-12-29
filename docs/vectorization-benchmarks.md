@@ -8648,6 +8648,18 @@ least-squares meeting point. `la-y-corner` (§39.8) was the same defect. In `ass
   the arms are cut back to where a corner of its radius begins (`backTo`).
   The first version of this fix cut that outline in 60 of Lucide's 82 `file` icons, with a bump at
   both ends of the fold, while the mean ΔE of the family fell.
+- Where a pair IS in line, the ink has the last word on it (`throughBridge`). A clipboard's board ends on
+  the short side of its clip, which is two corner arcs and hardly any side. The board reads 18° from an
+  arc, so it was joined to one of them and the clip was torn open, in all 27 clipboard icons. The way from the
+  board into the arc cuts across paper: the distance transform is 30 px off a half-width there at 2048, with
+  10.6 allowed. Between the two arcs it is at most 6. Only when the ink refuses the best pair are the
+  three arms read again (`secondLook`), and the straightest other pair it accepts is taken, along the side
+  that touches both arcs' circles (`sideBridge`). If it accepts none, the first pair stays.
+- That second reading also goes right up to the nodes (`refineChain`'s `close`). A corner arc that starts
+  beside a node had some points moved to the ridge and their neighbours not: a staircase. Near a node the
+  flanks may belong to another stroke, so they count only where they add up to this stroke's own width.
+  Reading EVERY chain that way was measured and is worse: at 512 px on 576 icons, 142 lost 0.01 ΔE and 55
+  gained, because beside a page's fold the neighbouring stroke is just as wide.
 
 ### 51.3 What came up on the way
 

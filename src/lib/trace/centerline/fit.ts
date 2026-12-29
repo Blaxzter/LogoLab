@@ -35,6 +35,9 @@ export interface FitContext {
   sigma?: number
   /** Corners known before the fit (a shallow one at a junction, assemble.ts): kept as they are. */
   sharp?: Vec[]
+  /** Points the path runs through without a corner (assemble.ts read the ink there): a turn the
+   *  detector finds within half a width of one is the tight arc itself. */
+  smooth?: Vec[]
   /** Diagnostic sink, called once per corner candidate with what was decided and why. */
   onCorner?: (r: CornerDiag) => void
 }
@@ -348,7 +351,7 @@ export function rebuildCorners(raw: Vec[], W: number, opts: PlanarFitOptions, ct
   // indices BEFORE it are untouched — and the ones already recorded after it move by the
   // same amount, which `shift` carries onto them below.
   const C = detectOpenCorners(pts, opts.cornerTurnDeg, win, merge)
-    .filter((i) => i > 0 && i < n0 - 1)
+    .filter((i) => i > 0 && i < n0 - 1 && !ctx?.smooth?.some((q) => dist(q, pts[i]) < W / 2))
     .sort((a, b) => b - a)
   const r = W / 2
   const tol = Math.max(0.5, 0.06 * W)

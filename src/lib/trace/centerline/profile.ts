@@ -323,6 +323,12 @@ function settle(sm: Vec[], pts: Vec[], moved: Uint8Array, dt: Float32Array, pixe
  * thinning left off the centre: it is read again from the ridge of the distance transform
  * (`climbRidge`). The skeleton's tangent is wrong there too, so those points are read
  * `RIDGE_PASSES` more times along the line they make.
+ *
+ * `close` reads the chain right up to its nodes (assemble.ts asks for it where the ink refuses the
+ * pairing the first reading gave). A tight arc that starts beside a node has no reading that
+ * holds there otherwise: its chords run past the inner point, some points move, their neighbours
+ * do not, and the arc is a staircase. Near a node the flanks may be another stroke's, so there
+ * they count only where they add up to this stroke's own width.
  */
 export function refineChain(
   g: SkeletonGraph,
@@ -330,6 +336,7 @@ export function refineChain(
   f: CoverageField,
   dt: Float32Array,
   nodeRadius: (nodeId: number) => number,
+  close = false,
 ): Centreline {
   const w = g.width
   const n = c.pixels.length
@@ -356,12 +363,16 @@ export function refineChain(
     const l = Math.hypot(q.x - p.x, q.y - p.y)
     return l < 1e-6 ? null : { x: -(q.y - p.y) / l, y: (q.x - p.x) / l }
   }
+  // The stroke's own width, where it is read close to a node.
+  let own = NaN
+  const agree = (a: number, b: number, r: number): boolean => Math.abs(a - b) <= Math.max(1, 0.02 * r)
   const readOffCentre = (k: number, p: Vec, nrm: Vec, rGuess: number): { offset: number; width: number } | null => {
     const at = climbRidge(dt, w, g.height, p, nrm, rGuess)
     const q = { x: p.x + at * nrm.x, y: p.y + at * nrm.y }
     const r = Math.max(rGuess, dtBilinear(dt, w, g.height, q) - 0.5)
     const prof = readProfile(f, q, nrm, r, Math.max(2.5, 0.1 * r))
-    const flanks = nearNode(k, 1 + r) ? null : readFlanks(dt, w, g.height, q, nrm, r)
+    let flanks = nearNode(k, 1 + r) && !close ? null : readFlanks(dt, w, g.height, q, nrm, r)
+    if (flanks && nearNode(k, 1 + r) && !agree(flanks.width, own, r)) flanks = null
     // Two reads of one stroke agree on its width; where the chord is the longer one it ran past
     // the inner point of a bend.
     if (prof.crossed && !prof.lopsided && !(flanks && prof.width > flanks.width + Math.max(1, 0.02 * r)))
@@ -406,6 +417,21 @@ export function refineChain(
     const off = Math.abs(prof.offset) <= rGuess + 1 ? prof.offset : 0
     pts[k] = { x: sm[k].x + off * nrm.x, y: sm[k].y + off * nrm.y }
     width[k] = prof.width
+  }
+  if (retry > 0 && close) {
+    // A chord can only read too wide, so where the whole chain lies near nodes the stroke's width
+    // is among the narrow ones.
+    const read = (all: boolean): number[] =>
+      Array.from(width)
+        .filter((v, k) => Number.isFinite(v) && moved[k] !== 2 && (all || !nearNode(k, 1 + dt[c.pixels[k]])))
+        .sort((p, q) => p - q)
+    const clean = read(false)
+    const any = read(true)
+    own = clean[clean.length >> 1] ?? any[any.length >> 2] ?? NaN
+    for (let k = 0; k < n; k++) {
+      const r = dt[c.pixels[k]]
+      if (!moved[k] && width[k] > own && !agree(width[k], own, r) && nearNode(k, 1 + r)) moved[k] = 1
+    }
   }
   if (retry > 0) {
     for (let pass = 0; pass < RIDGE_PASSES; pass++) {

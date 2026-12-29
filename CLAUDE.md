@@ -579,6 +579,10 @@ fail only the gates its prefix names.
   turns 45° where its fold starts, an envelope's 90° where its V lands inside a rounded corner. Only
   the pair clearly nearer than the third is to either, and the distance transform picks corner, arc
   or curve; without that check a Y becomes a bend.
+* **A pair in line still has to have ink between it** (`throughBridge`, `secondLook`): a clipboard's board
+  reads in line with one corner arc of its clip and tore the clip open. Only a pair the ink refuses is
+  given up, and only there are the chains read right up to the node (`refineChain`'s `close`). Read all
+  chains that way and pages lose the corner beside their fold.
 * **Ink as wide as a stroke that no stroke paints comes back** (`lostInk.ts`): a round nub as a short
   stroke (a dollar sign's bar ends), anything else as a fill. Components are read BEFORE the nubs
   join, and a small mark that lost a piece goes to the fills whole: with its pieces put back, an M

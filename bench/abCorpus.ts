@@ -331,6 +331,10 @@ export const AB_LINE_ART_CASES: AbCorpusCase[] = [
     '◎ Lucide mail-open — an envelope whose flap meets its sides where the rounded corners begin (#69)',
   ),
   lineArt('lucide-file-text', '◎ Lucide file-text — a page whose outline bends through a small arc at its fold (#69)'),
+  lineArt(
+    'lucide-clipboard',
+    '◎ Lucide clipboard — a board whose outline ends on the short sides of its clip, all corner arc (#69)',
+  ),
   lineArt('lucide-heart', '◎ Lucide heart — one closed curve with one sharp cusp'),
   lineArt('lucide-git-branch', '◎ Lucide git-branch — three small rings joined by short runs'),
   lineArt('lucide-shopping-cart', '◎ Lucide shopping-cart — two solid dots under an open polyline'),
