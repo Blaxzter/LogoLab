@@ -8680,6 +8680,10 @@ disc ends at the frame, the junction stays at that line's end (Chrome's green an
 beside the drawn place at 256 px, ΔE 0.234 → 0.321; 0.222 with the rule). A ring that is not kept is
 left as it was, strip and all; putting only its junctions back measured worse.
 
+Open: where the fitted circle ends a fraction of a pixel short of the frame, the piece of ring
+between the two frame junctions dips into the picture, a notch about 4 px wide and up to 0.3 px deep
+(asana and blossom at 200 px, fastapi at 512). About 1 file in 50 at 200 px and 1 in 100 at 512.
+
 A piece of ring a few pixels long at such a place once went the wrong way round and wiped out its
 disc (deepinfra-icon, with gradients). The way round comes from the sweep the piece had, and an arc
 whose sweep would change by a quarter turn is left out.
@@ -8698,7 +8702,7 @@ were traced only once the keep rules were set.
 | other logos, 150 | flat | 61 | 7 | 8 | 0.2905 → 0.2905 |
 | the same | gradients, stacked | 45 | 6 | 9 | 0.2044 → 0.2047 |
 | other logos, 120, at 160 px | stacked | 51 | 8 | 22 | 1.4132 → 1.4117 |
-| other logos, 60, at 1024 px | stacked | 27 | 4 | 1 | 0.5512 → 0.5509 |
+| other logos, 60, at 1024 px | stacked | 28 | 4 | 1 | 0.5512 → 0.5509 |
 | other emoji, 100 | stacked | 51 | 2 | 0 | 0.1895 → 0.1892 |
 | gallery, 152, at 1024 px | gradients, stacked | 51 | 0 | 8 | 0.2171 → 0.2177 |
 | gallery, 152, at 256 px | stacked | 69 | 10 | 14 | 0.7509 → 0.7521 |
@@ -8714,7 +8718,15 @@ What got further is mostly the point of the control: a dot that spans eleven pix
 a circle and its pixels do not. Some were looked at and are wrong. The counter of khan_academy's
 "d" and of codebase's "a" are drawn with a flat side and come out as a circle and an ellipse
 (0.27 → 0.33, 0.34 → 0.37), one of netbeans' rounded blobs becomes a disc (0.25 → 0.27), and
-airbrake's oval i-dot, cut by the frame, a circle (0.18 → 0.20).
+airbrake's oval i-dot, cut by the frame, a circle (0.18 → 0.20). It is a class, counters with one
+flat side and squarish dots, and turns up in other art too: amplitude's "p" (0.33 → 0.37) and a dot
+of pixijs (0.56 → 0.60).
+
+**High (6 px) acts much more strongly too.** 110 logos used for nothing else, 512 px, closer /
+further: flat 4 / 17 (0.644 → 0.664 over the 54 changed), stacked 2 / 21 (0.612 → 0.634). The
+snaps the solve used to undo now stay: nightwatch's kite-shaped beak becomes a circle (0.20 → 0.33),
+both counters of pocket-base's "B" too (0.26 → 0.44). The control says that High can make a shape too
+regular, and now it does.
 
 A shape drawn with three or five soft corners within Fidelity of round (a trefoil, a soft
 Reuleaux triangle, drawn for this) looks like an unsteady circle to every rule above and becomes one
