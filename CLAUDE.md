@@ -568,12 +568,28 @@ fail only the gates its prefix names.
   the curvature.
 * **On a tight bend the POINT moves, not the reach** (`climbRidge`, `settle` in `profile.ts`,
   §51). Thinning drifts by a twentieth of the width, 9 px at 2048, past the profile's 2.5 px of slack.
-  The displacement is smoothed, never the position, and only above 12 px of half-width.
+  The displacement is smoothed, never the position, and only above 12 px of half-width (which an
+  icon's stroke at 512 px is).
 * **The tight-arc reading of an arm is a SECOND look** (`runsInto`), taken only where three arms
   meet and nothing pairs. As the first reading it broke `la-junctions` and `la-cup`.
 * **A short stub at a corner is a stroke only if its end sits in a full stroke of ink**
   (`endsInInk`), and on the corner's bisector only if it also has the stroke's width along it: a
   spur into a round corner passes the first test alone.
+* **Three arms, none in line, can still be one stroke that BENDS** (`bentPair`): a page's outline
+  turns 45° where its fold starts, an envelope's 90° where its V lands inside a rounded corner. Only
+  the pair clearly nearer than the third is to either, and the distance transform picks corner, arc
+  or curve; without that check a Y becomes a bend.
+* **Ink as wide as a stroke that no stroke paints comes back** (`lostInk.ts`): a round nub as a short
+  stroke (a dollar sign's bar ends), anything else as a fill. Components are read BEFORE the nubs
+  join, and a small mark that lost a piece goes to the fills whole: with its pieces put back, an M
+  drawn as an H passes for a good reading.
+* **A corner's second reading must reach the full depth of the ink** (`SECOND_APEX_R`). At the first
+  reading's 0.85 it made as many icons worse as better.
+* **Of two ways between two junctions only the SHORT one can be a split crossing's link**
+  (`weldCrossings`): a bell's clapper leaves the bar and comes back, and was welded away.
+* **Judge a change here on icons at 512 AND 2048, and on whole families** (all `file-*`, `*dollar*`,
+  `bell*`). The first round's sample hid a cut fold in 60 of 82 Lucide file icons behind a falling
+  mean ΔE.
 
 ## Path data is written COMPACT, and the A/B lab reads the old form
 

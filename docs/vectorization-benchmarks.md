@@ -38,7 +38,6 @@ guardrails):
 | 19 | **The junction re-seat moves a junction AWAY from its authored crossing** — the residue of §29 after the through-pair veto: 16 of 62 gallery re-seats on scorable crossings (128 marks, 512/1024/2048) still land further from the crossing than the lattice corner they left. Three mechanisms, none of them the certification constant issue #39 was filed on: a cap-skip that drops a REAL short terminal (an authored r=6 curve, 11.6 px at 1024) and extrapolates the line beyond it to the junction — audit recipe 10, `CAP_MAX`'s zero-margin populations; two huge-radius circle arms (r≈535 × r≈1104) whose intersection is ill-conditioned; and stub arms of 8 native px paired at a 14° angle. Visible on the mark at 1×: the junction sits 1.8–3.1 px off a crossing the lattice had within 0.3 | `logo-brave-browser` @512 (258,474) and @1024 (259,474) artwork px (gallery, ungated — the §29 gate covers the witness junction only); the answer sheet is `authoredCrossings` | 3.12 px off vs 0.29 lattice (C+C @512); 1.78 vs 0.18 (cap-skip @1024); gallery-wide 16 / 62 | **§29.4**; instruments `reseatDiag --lanes` (census, `--json`) and `reseatSelect --worse` (offline, per pair) |
 | 9c | **The border band residue, re-measured and mostly RETRACTED** (§35, 2026-09-07). §34.4 named `letter-joins` as a live residue and §30's fit-ε as the next lever; the corpus says otherwise. Over 35 gallery marks the displaced fit is BETTER at the border on 18 and worse on 7 (mean band-missed 0.333 lattice vs 0.331 displaced — a dead heat), so the residue is one case, not a family. Five hypotheses measured and refuted: the pinned terminal (the penalty grows AWAY from the frame), the knot budget (band node counts identical, 8→8 / 38→38 / 316→316), the segment span (grows on 2 of 33 marks, shrinks on 10), chain bias (both chains unbiased: −0.06 against |·| 0.28), and §30's ε (tightening 1.0 → 0.35 takes the interior 0.09 → 0.04 and the band 0.21 → 0.19). What `letter-joins` really has is art TANGENT to the canvas edge, rendered by both engines as a 20px flat run on x=0 where the authored arc stands off by ≤ 0.84px — a shared, pre-existing approximation no distance gate can call. Methodological residue worth keeping: the traced frame contaminates a NODE lane exactly as it contaminates a distance lane, so the transversal cut belongs to both | `letter-joins` (tier 0, gated, PASSES); `boeing-wm` 2.13× on 29 samples (gallery, ungated) is the only mark still unexplained, and is small-sample | gallery 18 better / 7 worse / 10 wash; means 0.333 vs 0.331 | **§35**; instrument `borderDiag --stages` (chain vs fit on both inputs, interior as control), `--profile`, `geomScore.signedNearestTo` |
 | 9b | **The border band is worse than the case's own interior, and the §15 sub-pixel pass is part of why** — GATING HOLE CLOSED 2026-09-07 (§34): `scoreBorderBand` scores the TRANSVERSAL part of the band against authored truth and `evaluateTruthGates` gates it at `band ≤ 2.0 · max(interior, 0.15)`, flat art @512, with `border-cross` authored for the lane. Two of the issue's own claims fell on the way: its nominated fixture witness was mostly INSTRUMENT (`wedge-counter` 4.70× → 1.23× once the lens stopped dropping segments on the far canvas edge and stopped scoring authored art outside it), and its stated cause — "the border stays on the lattice while everything adjacent went sub-pixel" — is REFUTED by the one-flag counterfactual: the pass is active there and makes the border WORSE on 4 of 9 cases while improving the interior on nearly all. The measured mechanism is that `bilin` clamps out-of-raster samples instead of declaring them missing, which triples `contrast` refusals and drops anchor-flatness refusals to a third of the interior rate — the guard that should be strictest where the window is worst is the one the clamp disarms. `subpixelWindowGuard` closes that half. WHAT REMAINS: `letter-joins` reads 0.21 band-missed against a 0.08 lattice with its own band points no longer displaced, so the residue is downstream of the estimator — §30's "the loss is in the FIT" is the next reading | `border-cross` (tier 0, **gated**, authored for this — passes at 83% of its limit), `letter-joins` 2.37× and `aa-seam` 1.71× (gated, pass); `langchain` 0.41 vs 0.34 and `boeing-wm` 0.54 vs 0.50 (gallery, ungated, FAIL the bar) | band ÷ own interior: fixture median 0.78×, max 2.37×; gallery max 2.36× over 42 border-touching marks | **§34**; instrument `borderDiag` (`--worst`, `--outcomes`, `--keepoff`), scorer `geomScore.scoreBorderBand` |
-| 21 | **CENTRELINE: an over-limit miter's apex is declined** — the apex rebuild keeps a corner only where the distance transform at the apex reads a full half-width, and a bevelled tip (SVG's miter limit at 14°) reads 0.9 px there, so the corner stays at the skeleton's own turn ~12 px inside. The check is load-bearing (it is what keeps a tight smooth bend from being drawn as a spike); what is missing is a test that tells a bevel's straight cut from a bend's arc | `la-caps` (line-art lane, **gated**, in `test/centerline-gate.test.ts` KNOWN_DEFECTS) | missed 28 px over the tip; the other nine strokes of the case at centre 0.36 / 0.66 | **§39.4** |
 | 22 | **CENTRELINE: an authored corner radius below the half-width rounds wider** — a centreline arc tighter than r has no inner boundary, so the medial axis (any skeleton) rounds it at a larger radius and the fit follows; Lucide draws every star vertex at 0.53 u on a 2 u stroke. The evidence that would recover it is the OUTER boundary (an arc of ρ + r), which is the outline tracer's | `lucide-star` (line-art lane, **gated**, KNOWN_DEFECTS) | centre 0.88 / p95 4.08 px; ΔE 2.07 | **§39.4** |
 | 20 | **The flat lane's ENGINE is chosen per raster** — `dominantColors` (paletteSegment.ts) counts the palette entries with share ≥ `minShare` OR `real[i]`, and `real[i]` is a 3×3 flat-interior count against the absolute 50px² floor, so the SAME art clears the `FLAT_PALETTE_MAX_COLORS` (14) gate at one raster and falls to the Mumford–Shah segmenter at another. The audit had named the consequence ("counting into `dominantColors`, which selects the engine"); §33's census is the first time it was witnessed. No lane traces one case through the engine gate at two rasters, so nothing gates it. | gallery, production, no override: `auth-js`, `bing`, `kotlin`, `proton-vpn`, `ups-wm` trace on the palette path @256 and on Mumford–Shah @512; `swc` the reverse — 6 of 152 marks, all many-colour art sitting at dominant 12–14. No fixture (ungated). | dominant 14→22, 14→16, 12→15, 14→23, 14→19, 16→12 across 256→512 | **§33.5**; instrument `floorDiag --lane gallery --res 256,512` (the `ENGINE` column) |
 
@@ -7176,7 +7175,7 @@ at 512 — and the fills are whole (la-widths and the cart 1.00, the score 0.94 
 
 ### 39.4 The two that fail, and why they stay listed
 
-* **`la-caps`, the 14° chevron.** Its miter exceeds SVG's default limit of 4, so the ink is
+* **`la-caps`, the 14° chevron** (passes since §51.3: `tipCorner`). Its miter exceeds SVG's default limit of 4, so the ink is
   bevelled — 0.7 px short of the authored apex, but that is enough: the apex rebuild's
   raster check wants a full half-width at the apex and reads 0.9 px, calls it a smooth
   bend, and the corner stays at the skeleton's own turn, ~12 px inside the tip (`missed`
@@ -7344,7 +7343,7 @@ past every junction zone. That reading was wrong — the two turns were a bogus 
 "A split crossing welded five widths apart"), and the cup passes every gate at both
 resolutions since.
 
-**la-score@512 is listed against "only shrinks", knowingly.** Its 3 px miss at the last
+**la-score@512 was listed against "only shrinks", knowingly** (it passes since §51.3). Its 3 px miss at the last
 stem's top (the flag's corner apex stops short of the ink's tip — the §39.4 apex rule) was
 always there. `missed` is a mean over the MISSED samples, and 39 sub-pixel misses along the
 top staff line at the barline's T averaged it to 0.81; the tangent bridge covers them and
@@ -8604,7 +8603,7 @@ mechanisms.
 
 Thinning drifts off the centreline on a tight bend by about a twentieth of the stroke's width: 2 px at
 512, 9 px at 2048 (up to 14.7 px on the corner next to the junction). `readProfile` looks across the
-stroke for one half-width plus 2.5 px. At 512 that covers the drift. At 2048 the walk stops before the
+stroke for one half-width plus 2.5 px. At 512 that covers most of the drift. At 2048 the walk stops before the
 far edge, the point is treated as a hairline, and the hairline's centroid moves it by one pixel
 (8.9 → 7.75 px off) and reads the stroke 155 px wide instead of 171. The fit then follows the skeleton.
 
@@ -8620,8 +8619,9 @@ Widening the reach is the version §39.2 measured worse, so the reach stays and 
 - The skeleton's tangent is wrong at those points too, so they are read three more times along the
   line they make. `settle` smooths the DISPLACEMENT along the chain, never the position: smoothing a
   position shrinks every arc.
-- Only above 12 px of half-width. Below, the 2.5 px of slack covers the drift, and the extra step put
-  `la-score` @2048 over its `missed` limit.
+- Only above 12 px of half-width: on thinner strokes the extra step put `la-score` @2048 over its
+  `missed` limit. An icon's stroke at 512 px (half-width 21) is above that, and gains too: on 260
+  open icons @512 the median was 0.358 ΔE with the step and 0.435 without it.
 
 ### 51.2 The bumps: three arms at a node and no two of them in line
 
@@ -8636,6 +8636,18 @@ least-squares meeting point. `la-y-corner` (§39.8) was the same defect. In `ass
   arc it starts on (`tightArcArm`), and an arc whose circle the side touches pairs with that side
   (`runsInto`). As the FIRST reading the arc rule broke `la-junctions` and `la-cup`.
 - The bridge leaves each arm on its tangent at the trim point.
+- Where still nothing pairs, two arms can be one stroke that bends (`bentPair`): a page's outline
+  turns 45° where its fold starts, sharp in Feather and Tabler, on a small arc in Lucide. It is the pair
+  that turns by at most 100° and by 20° less than either does with the third. Along a stroke's own
+  centre the ink is one half-width deep, so a corner, a fillet and (where an arm curves) one curve are
+  held against the distance transform and the best one is taken; if none fits, nothing pairs. A corner
+  found this way is handed to the fit (`FitContext.sharp`), whose own detector starts at 60°.
+  90° is the envelope whose V lands in the middle of a small rounded corner: both arms of the
+  outline are arcs of it, and with the limit at 60° the corner came back square. A gentle arc
+  leaves its line so slowly that the arm still reads on it inside the corner, so for the fillet
+  the arms are cut back to where a corner of its radius begins (`backTo`).
+  The first version of this fix cut that outline in 60 of Lucide's 82 `file` icons, with a bump at
+  both ends of the fold, while the mean ΔE of the family fell.
 
 ### 51.3 What came up on the way
 
@@ -8655,48 +8667,73 @@ least-squares meeting point. `la-y-corner` (§39.8) was the same defect. In `ass
 - **`la-hybrid`'s caption came back as strokes** once its "h" was drawn right, because the routing
   needs one broken letter. A row is now also a caption when a member misses 4% of its ink
   (`CAPTION_MISS`): the letters of that line miss 5.5%, and the worst mark in a row on 201 open icons 2.2%.
+- **Ink that no stroke paints was lost.** Thinning grows a short branch toward every corner, so short
+  branches are dropped, and the two ends of a dollar sign's bar are as short as that. `lostInk.ts` asks
+  the ink instead: opened by a disc of 0.9 half-widths, what is left has had a full-width stroke in it,
+  and the part of it that stands half a half-width out of the paint was lost. A round nub comes back as a short stroke, anything else
+  as a fill. A small mark that lost a piece (0.35 half-widths is enough) goes to the fills whole, read
+  before the nubs join: tabler's M in "BMP" had come back as an H.
+- **A small arrowhead came back blunt.** Its arms are two widths long and for the first of them lie in
+  the stem's ink. They are read from where they have settled on their line (`settledArm`), and the
+  point goes where the lines meet if the ink is a stroke deep all the way there (`tipCorner`). That
+  also draws `la-caps`' 14° miter tip, open since §39.4.
+- **A bell lost its foot and its clapper.** The clapper leaves the bar and comes back to it, and the
+  weld took the long way round for the link of a split crossing. Only the short way between two
+  junctions can be that link.
+- **A corner refused by the raster gets a second reading**: the arms at the zone, then a gentle arc by
+  its own circle (a pie's slice, whose arc passes for straight over 0.75 widths). It has to land on
+  0.95 of the full depth; at the first reading's 0.85 it made 13 of 840 icons worse and 10 better.
+- **A loop is cut open inside a straight side** when the closed-loop fit breaks where a line meets an arc
+  (`seamOnLine`), so those joins are tangent.
 
 ### 51.4 Numbers
 
-201 icons of the open strokes sample (67 each of Feather, Lucide, Tabler), traced as strokes at
-2048 px, the same list before and after, scored against the authored paths:
+Open stroke icons (Feather, Lucide, Tabler; Phosphor's stroke sources), traced as strokes at both of
+the gate's resolutions, scored against the authored paths. "Sample" is the strokes-oss list (67 icons of
+each of the first three sets), "unseen" 260 icons drawn for the review of the first version, the families
+are every icon of that name. The second half of §51.3 was written with these lists in view.
 
-| | before | after |
-|---|---|---|
-| ΔE median / mean | 0.433 / 0.683 | 0.101 / 0.363 |
-| ΔE better / worse by more than 0.01 | | 180 / 5 |
-| nodes (authored: 2920) | 8240 | 6061 |
-| icons with fewer / more nodes | | 171 / 8 |
-| kinks (count, degrees) | 434, 11037 | 171, 5097 |
-| centre error, mean of means / of p95 | 2.11 / 10.11 px | 0.99 / 4.63 px |
-| icons failing a gate limit | 100 | 69 |
+| @2048 | icons | ΔE median | ΔE mean | better / worse by 0.01 | nodes | kinks | over a gate limit |
+|---|---|---|---|---|---|---|---|
+| sample | 201 | 0.433 → 0.090 | 0.683 → 0.139 | 183 / 2 | 7436 → 5605 | 434 → 126 | 100 → 64 |
+| unseen | 260 | 0.464 → 0.093 | 0.711 → 0.141 | 239 / 2 | 9084 → 6790 | 644 → 230 | 120 → 84 |
+| `file*` | 183 | 0.635 → 0.096 | 0.765 → 0.146 | 183 / 0 | 8479 → 5332 | 830 → 126 | 134 → 62 |
+| `*dollar*` | 59 | 0.532 → 0.150 | 0.738 → 0.179 | 58 / 1 | 2820 → 2019 | 95 → 41 | 50 → 16 |
+| `bell*` | 35 | 0.845 → 0.156 | 1.562 → 0.162 | 35 / 0 | 1450 → 1340 | 84 → 38 | 27 → 27 |
 
-The two worst movers are drawings the engine did not read before either. tabler html (0.552 → 1.397):
-the letters touch, and the M's fused middle comes back as a crossbar where the old trace left it as a
-fill. tabler flower-off (1.452 → 1.718, 801 → 647 nodes): most petals are now strokes, the bottom one is half a
-fill with a rough edge. The other three are lucide heading-1 (0.042 → 0.069), feather pie-chart
-(0.163 → 0.187) and tabler math-x-minus-y (0.027 → 0.050). Two icons that passed every limit now
-fail one: feather file-text (`ends`, ΔE 0.448 → 0.080) and lucide wallpaper (`turns`, 0.721 → 0.136).
+| @512 | icons | ΔE median | ΔE mean | better / worse by 0.01 | nodes | kinks | over a gate limit |
+|---|---|---|---|---|---|---|---|
+| sample | 201 | 0.446 → 0.269 | 0.702 → 0.314 | 149 / 13 | 3796 → 3625 | 305 → 140 | 104 → 70 |
+| unseen | 260 | 0.510 → 0.308 | 0.735 → 0.322 | 210 / 20 | 5050 → 5036 | 387 → 167 | 135 → 96 |
+| `file*` | 183 | 0.695 → 0.228 | 0.805 → 0.290 | 180 / 2 | 5243 → 4374 | 254 → 159 | 130 → 67 |
+| `*dollar*` | 59 | 0.578 → 0.375 | 0.801 → 0.382 | 45 / 11 | 1655 → 1456 | 67 → 26 | 52 → 16 |
+| `bell*` | 35 | 0.759 → 0.330 | 1.470 → 0.390 | 34 / 0 | 848 → 810 | 64 → 15 | 20 → 11 |
 
-The line-art gate, 26 cases at 512 and 2048 without the new one: 45 → 47 of 52 pass, 2196 → 2028 nodes.
-`la-y-corner` leaves KNOWN_DEFECTS at both sizes. `lucide-mail-open` is a new case; the old code fails it at both sizes
-(`ends`), and at 2048 its p95 goes from 7.87 to 2.06 px and its nodes from 36 to 20.
-What got worse inside the limits: `la-loops` @2048 p95 0.51 → 0.69 px, `la-y-corner` @512 p95 0.70 → 1.01 px,
-`lucide-git-branch` @2048 p95 6.92 → 11.01 px, `la-hub` @2048 ΔE 1.278 → 1.309,
-`lucide-map-pin` @512 ΔE 1.726 → 1.774.
+Over all 840 distinct icons 793 are better and 6 worse at 2048 (the largest loss is 0.043), 696 and 58 at 512
+(lucide traffic-cone 0.536 → 0.770, file-type 0.397 → 0.603, sigma-square 0.127 → 0.306). At each size
+11 icons fail a limit that they met before and about 200 the other way round. A trace takes about 1.16
+times as long (12 icons, both versions in one process, best of three).
+
+The line-art gate: `la-y-corner` and `la-caps` leave KNOWN_DEFECTS at both sizes, `la-score` at 512; `lucide-star`
+is what remains. New cases: `lucide-mail-open`, `lucide-file-text`, `la-fold`, `la-nubs`,
+`la-mid-corner`.
 
 ### 51.5 What is left
 
-- The envelope's sides still lean out by 6 px at 2048 (15 before) where the flap meets them: the
-  junction point is the arms' meeting point, and the arc is read a width away from it.
-  In `la-y-corner` the same thing shows more: the arc below the V comes back flattened.
-- `cl-loops` (rings over a ring) carries a short stub at one crossing it did not have before
-  (ΔE 0.121 → 0.127). Dense loops are the open junction case of §39.
-- A stroke that ends on a slash close to the slash's own end can still take that end with it (tabler
-  toilet-paper-off, 2.568 → 1.150): under the width rule above the slash's stub is a spur.
-- Letters that touch, and petals that share their ink, are not read as strokes (html, flower-off).
-- `la-caps`, `lucide-star` and `la-score` @512 stay listed (§39.4, §39.8).
+- mail-open's left corner at 512 px is two short chords (3 kinks where the old trace had none), and its
+  sides still lean out a little below the flap.
+- At 2048 px the flared foot of a bell is a stroke with a small fill beside it: the picture is right and the
+  drawing is not the one stroke it was.
+- The bar of a small serif T (lucide `file-type` at 512) comes back wavy, where the old trace had sent the
+  letter to the fills. Its strokes miss 5% of its ink, a good dollar sign's 3.8%: no threshold tells them
+  apart without the picture.
+- `cl-loops` (rings over a ring) is the open junction case of §39: the middle ring is still dented, and a
+  piece of a pink ring is now painted orange (0.121 → 0.134 ΔE).
+- Junctions of three curves that touch: the poles of Feather's globe get a dent at 512, and tabler's
+  small B loses its left corners (0.204 → 0.290).
+- Petals that share their ink (flower-off) are still not read as strokes.
+- `lucide-star` stays listed (§39.4).
 
-Gate: `test/centerline-gate.test.ts` and the six new tests in `test/centerline-engine.test.ts`, each of
-which fails on the code before. Pair: `before-stroke-junctions` ⇄ `after-stroke-junctions`; only
+Gate: `test/centerline-gate.test.ts` and ten tests in `test/centerline-engine.test.ts`, each of
+which fails on the code it was written against. Pair: `before-stroke-junctions` ⇄ `after-stroke-junctions`; only
 the `line` and `cline` lanes can move.
