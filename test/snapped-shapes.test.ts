@@ -188,7 +188,7 @@ test('a hole drawn off centre in a small icon stays there', async () => {
       (
         await trace(
           w,
-          `<circle cx="${at(8)}" cy="${at(8)}" r="${at(6.3)}" fill="#d22"/><circle cx="${at(8.3)}" cy="${at(8)}" r="${at(3)}" fill="#fff"/>`,
+          `<circle cx="${at(8)}" cy="${at(8)}" r="${at(6.3)}" fill="#d22"/><circle cx="${at(8.3)}" cy="${at(8)}" r="${at(3.3)}" fill="#fff"/>`,
         )
       ).edges,
       w,

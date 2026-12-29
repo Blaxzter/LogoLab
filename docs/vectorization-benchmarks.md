@@ -8595,137 +8595,158 @@ veto, and the fixture end to end: one shape, layered, under 3 ΔE and closer tha
 Census: `bench/freeformDiag.ts` (`--ladder key=value` measures a threshold off and on);
 `bench/abVsSource.ts` scores two stamps against their inputs in a terminal.
 
-## 49. A snapped shape is solved as that shape (#79, 2026-12-27)
+## 49. A snapped shape is put back after the solve (#79, 2026-12-28)
 
 `planarBeautify` snaps near-circles, near-lines and shared centres to exact shapes, within
 Fidelity (1.5 px by default). The boundary solve (§46) then moved every node of the result by
 itself, back onto the pixels the snap had moved it away from. At the default the two cancelled:
 switching Fidelity from Off to 1.5 px changed nothing anyone could see.
 
-A disc with a drawn wobble, radius max minus min as a share of the picture (wobble is the
-amplitude it was drawn with, radius 0.36 of the picture), and mean ΔE against the input:
+A disc drawn by an unsteady hand (radius 0.36 of the picture, straying by the wobble). Spread is
+the largest minus the smallest radius of the traced outline, ΔE the mean against the input:
 
-| picture | wobble | Fidelity | solve off | before | snap held still | now |
+| picture | wobble | Fidelity 0 | 1.5, before | 1.5, now | 6, before | 6, now |
 |---|---|---|---|---|---|---|
-| 64 px | 0.8 px | 0 | 3.07 % | 2.43 % | 2.43 % | 2.43 % |
-| 64 px | 0.8 px | 1.5 | 0.01 % | 2.30 %, ΔE 0.41 | 0.01 %, ΔE 1.00 | 0.01 %, ΔE 0.97 |
-| 128 px | 1 px | 1.5 | 0.01 % | 1.36 %, ΔE 0.14 | 0.01 %, ΔE 0.60 | 0.01 %, ΔE 0.60 |
-| 256 px | 1.3 px | 1.5 | 0.01 % | 0.86 %, ΔE 0.11 | 0.01 %, ΔE 0.41 | 0.01 %, ΔE 0.39 |
-| 256 px | 4 px | 6 | 0.01 % | 1.27 %, ΔE 0.69 | 0.01 %, ΔE 1.26 | 0.01 %, ΔE 1.15 |
+| 64 px | 0.6 px | 0.96 px | 1.10 px, ΔE 0.14 | 0.01 px, ΔE 0.73 | | |
+| 128 px | 1 px | 1.67 px | 1.78 px, ΔE 0.13 | 0.01 px, ΔE 0.62 | | |
+| 256 px | 1.3 px | 2.29 px | 2.19 px, ΔE 0.10 | 0.03 px, ΔE 0.40 | | |
+| 256 px | 4 px | 7.41 px | 7.41 px, ΔE 0.09 | 7.41 px, ΔE 0.09 | 3.19 px, ΔE 0.69 | 0.03 px, ΔE 1.21 |
 
-(0.01 % is the four-node Bézier circle's own error.) The ΔE goes up on such a disc and has to:
-the source is not round and the output is.
+(0.01 to 0.03 px is the four-node Bézier circle's own error.) The ΔE goes up on such a disc and
+has to: the source is not round and the output is. 4 px is more than the default allows.
 
-### 49.1 The two ways to keep a snap
+### 49.1 After the solve, not in it
 
-The issue named two: leave the snapped edges out of the solve, or let them move only as their
-shape. Both were built (`SolveTune.shapes`: `'hold'`, `'shape'`, and `'free'` for the old
-behaviour) and run at 512 px, flat, on 300 logos-cc0 marks and 100 of svgemoji-v0:
+Three ways to keep a snap were built.
 
-| | mean ΔE, logos | median | chamfer | tangent breaks | mean ΔE, emoji | circle roundness, emoji |
-|---|---|---|---|---|---|---|
-| before | 0.5102 | 0.2032 | 0.5889 | 1621 | 0.1459 | 0.197 |
-| solved freely, frame fix only (§49.2) | 0.5070 | 0.1967 | 0.5873 | 1625 | 0.1454 | 0.184 |
-| held still | 0.5246 | 0.2176 | 0.5995 | 1722 | 0.1474 | 0.114 |
-| as their shape | 0.5098 | 0.2022 | 0.5889 | 1618 | 0.1459 | 0.127 |
+- **Hold the snapped edges still.** The snap is a fit to the fitted outline and nothing corrects
+  it afterwards: mean ΔE over 300 logos-cc0 marks 0.510 → 0.525.
+- **Solve a snapped shape by its own unknowns** (centre, radii, a junction's place along the
+  ring). The mean came out even (0.5102 → 0.5098), but the solve has one accept/reject and one
+  damping for the whole picture. With other unknowns in it every edge takes another path, and
+  letters nowhere near a circle ended elsewhere: model-context-protocol 0.39 → 0.76, Instagram's
+  camera got a ripple, 52 of the 300 marks closer and 63 further.
+- **Put the shapes back afterwards** (`keepShapes`, `planarShapes.ts`), which is what ships. The
+  solve is the one of §46 and knows nothing of shapes. Then each snapped shape is fitted, by least
+  distance, to the outline the solve found, and drawn there. An edge that shares no junction with a
+  kept shape is byte for byte what the solve made of it.
 
-(Roundness is a traced circle's max minus min radius in px, lower is rounder.) So the mean does not
-move, but two things cancel in it: the frame fix gains 0.003 ΔE on the logos and keeping the shapes
-costs 0.003. That cost is what Fidelity is for: a picture closer to the shape and further from
-the pixels.
+A ring its crossings cut into arcs is one circle through all of them. An edge that ends on it is cut
+back along its own curve (de Casteljau), or lengthened the way it ends, to where it meets the
+circle. Where two rings cross, the junction is their crossing. A shape that moves a junction by more
+than 1.5 × Fidelity, breaks an outline that ran smoothly through one by 3° more than before, or
+crosses an edge the solve had not crossed is left out, and the others are tried again from the
+solved graph.
 
-Held still loses to as-their-shape on every accuracy column: the snap is a fit to the fitted
-outline, and nothing corrects it afterwards. It is not worse on every single disc. A crisp 64 px
-disc of r 23.04 is snapped to 23.09; as a shape it goes to 23.04, held it stays at 23.09, and by
-`rasterizeDoc` the held one still scores the lower ΔE (0.125 against 0.218, and 0.217 before).
+### 49.2 A snap the art contradicts
 
-Against before, 52 logos end closer and 60 further (by more than 0.005 ΔE); of the emoji 16
-closer and 12 further. Furthest: mint-lang 1.18 → 1.28, pandacss 0.23 → 0.29, customerio
-0.22 → 0.28, togetherai 0.15 → 0.20 (the end of its "r" is ragged before and worse after).
-Closest: spotify 0.35 → 0.17, codefactor 0.89 → 0.75, chromatic 0.27 → 0.16. Nodes 59639 → 59875.
-Invented corners go from 417 to 442 over the 300 marks, 12 of them with the frame fix alone; they
-were not all tracked down. In zulip-icon and singlestore-icon some are the cusp where a disc touches
-the frame, which is in the art.
+Within 1.5 px of a circle is not the same as a circle. The solved outline is the evidence: on a
+crisp shape it lies about 0.1 px from the art. `bearsOut` keeps a shape when the outline lies on it
+to 0.1 px (rms), or strays from it the way an unsteady hand does, and each other rule was a wrong
+circle first:
 
-Earlier versions, same logos: with the first keep rules 0.5128, with those of §49.3 0.5120, and
-0.5098 with the solver stops below. Without line snaps the first version read 0.5116, without lines
-and ellipses 0.5104.
+- **The same way on opposite sides**: a letter's o, a rounded square. (Correlation of the
+  deviations across the centre above 0.7.)
+- **Further than 2.5 × the rms in one place**: a disc with a flat cut, the one in Slack's mark.
+- **No far side to compare**, fewer than half the directions: only lying on the circle counts.
+  supertokens' rounded rectangle, half behind a cape, came out as two stacked circles.
+- **A side that bows to one side, or strays to each side once** is a curve or an S, not a line.
+- **An ellipse** has to come within a third of Fidelity: most it comes within the whole of are
+  the counters of letters.
+- **A shared centre or radius** only within 0.1 px or the circles' own unsteadiness. A hole half a
+  pixel off centre in a 24 px icon was drawn there.
 
-**Two stops of the solver.** A step that needed extra damping ended its round when it gained
-little, and a round that gained nothing ended all later ones with node budget left. Around tied
-shapes both happen more: hugo stopped after one round, 0.42 → 0.55. With a shape tied, a damped step
-no longer ends the round, and a round that gains nothing moves nothing but still names the curves
-that need a node. hugo ends at 0.40. Without tied shapes both stops are as
-they were, so Fidelity 0 does not move; whether the free solve would gain from it too was not
-measured.
+Of the shapes beautify snapped, flat at 512 px:
 
-### 49.2 How (`planarShapes.ts`)
+| | 300 logos-cc0 marks | 200 unseen marks |
+|---|---|---|
+| circles | 199 of 294 kept | 101 of 204 |
+| rings cut into arcs | 67 of 130 | 30 of 45 |
+| ellipses | 8 of 56 | 7 of 43 |
+| lines that are not lines any more | 225 of 3250 | 136 of 1901 |
 
-The solve's unknowns are point coordinates. A point of a snapped shape is not one of them any
-more: its coordinates are a function of a few shape unknowns appended behind the points (centre,
-radii, a junction's place along its ring). The function's derivatives are tabulated once per
-iteration, so the Jacobian passes run on points as they did and `push` / `pull` carry a step out
-and a gradient back.
+Most of the lines need nothing: the solve left them straight.
 
-- Circles the relation solver put on one centre or one radius name the same unknown.
-- A ring cut into arcs is one circle. A junction on it slides along it; where two rings cross it
-  is their crossing; where a ring cuts the raster's frame it is that point.
-- A line stays a line and its two ends are solved as ever.
-- The crossing guard puts a shape back whole: its parameters, its arcs and their junctions.
-- With Fidelity 0 nothing is snapped and nothing is tied. 120 traces (40 marks and emoji,
-  flat, gradients and mono) are byte-identical to before.
+**Rounded polygons (§42) are not put back.** There is no Fidelity in that fit, and the solve moves
+them closer to the art (measured on 67 loops: 44 closer, 4 further).
 
-The frame needed a fix of its own in beautify. A junction on the frame was moved radially onto
-its circle, which left it up to 0.4 px inside: a strip of page along the edge, and a ring tied to
-that junction solved to a radius 0.4 px too large. It now slides along the frame to where the
-circle meets it.
+### 49.3 The frame
 
-### 49.3 A snap the art contradicts
+Beautify moves a ring's junctions onto its circle radially. For one on the raster's frame that is up
+to 1.5 px inside, and the page shows through beside it: a disc that fills its icon had a bite on
+each side. A kept ring's junction goes back onto the frame, to where the circle meets it or comes
+nearest. Only the frame's own stretch gives way for that: where the line between two colours of a
+disc ends at the frame, the junction stays at that line's end (Chrome's green and yellow parted 1.9 px
+beside the drawn place at 256 px, ΔE 0.234 → 0.321; 0.222 with the rule). A ring that is not kept is
+left as it was, strip and all; putting only its junctions back measured worse.
 
-Within 1.5 px of a circle is not the same as a circle. The free solve used to repair those, so
-they still go to it. Each rule was a measured error first:
+A piece of ring a few pixels long at such a place once went the wrong way round and wiped out its
+disc (deepinfra-icon, with gradients). The way round comes from the sweep the piece had, and an arc
+whose sweep would change by a quarter turn is left out.
 
-- **An outline that misses its circle the same way on opposite sides was drawn that way**
-  (`drawnOffEllipse`): a letter's o, a rounded square. An unsteady hand does not repeat itself
-  across the middle. Of 266 circle snaps in the two corpora 94 ended more than 0.1 px further
-  from the authored outline when kept; the rule releases 64 of them and 31 of the 172 right ones.
-- **Two circles share a centre or radius only within their own unsteadiness.** acute-counter's
-  discs of 80.9, 80.1 and 79 px (at 1024) were given one radius: ΔE 0.034 → 0.081 there, and
-  0.034 again with the rule.
-- **A side that bows to one side is a curve** (`drawnBowed`). Ring pieces of Mercedes' star kept
-  as chords met at a visible kink.
-- **An ellipse has to come within a third of Fidelity.** 67 of 89 ellipse snaps were letters'
-  counters and the like (FedEx's e and d).
+### 49.4 Numbers
 
-**Rounded polygons (§42) are left to the free solve.** Measured on the 67 loops of logos-cc0 the
-fillet fit emits: 44 end closer to the authored outline, 4 further, mean distance 0.054 → 0.041 px.
-It bends 36 sides by under 1.2 px and adds one kink over 5° (3 → 4). There is no Fidelity in
-that fit to undo, so there was nothing to restore.
+512 px unless noted, closer / further by more than 0.005 mean ΔE against the input. The rules were
+set on the first two rows. The third group was drawn for the review of an earlier version and looked
+at while this one was built (the first two frame bugs above were found on it). The 200 "unseen" marks
+were traced only once the keep rules were set.
 
-### 49.4 The A/B pair
+| sample | lanes | changed | closer | further | mean ΔE, before → now |
+|---|---|---|---|---|---|
+| logos-cc0, 300 | flat | 154 | 21 | 20 | 0.5102 → 0.5097 |
+| svgemoji-v0, 100 | flat | 58 | 5 | 0 | 0.1460 → 0.1454 |
+| other logos, 150 | flat | 61 | 7 | 8 | 0.2905 → 0.2905 |
+| the same | gradients, stacked | 45 | 6 | 9 | 0.2044 → 0.2047 |
+| other logos, 120, at 160 px | stacked | 51 | 8 | 22 | 1.4132 → 1.4117 |
+| other logos, 60, at 1024 px | stacked | 27 | 4 | 1 | 0.5512 → 0.5509 |
+| other emoji, 100 | stacked | 51 | 2 | 0 | 0.1895 → 0.1892 |
+| gallery, 152, at 1024 px | gradients, stacked | 51 | 0 | 8 | 0.2171 → 0.2177 |
+| gallery, 152, at 256 px | stacked | 69 | 10 | 14 | 0.7509 → 0.7521 |
+| **unseen logos, 200** | flat | 100 | 13 | 12 | 0.4098 → 0.4096 |
+| **the same** | gradients, stacked | 70 | 4 | 12 | 0.2476 → 0.2485 |
+
+Solved as shapes (the second way above), the unseen marks read 0.4143 flat (27 closer, 45 further) and
+0.2533 with gradients. Corners invented stay as they were (logos-cc0 421, unseen 300; as shapes 445
+and 307), tangent breaks go from 1622 to 1603 and from 1238 to 1227, and there are fewer curves.
+Fidelity 0 is byte-identical to before: 60 pictures, in flat, gradients, mono and stacked.
+
+What got further is mostly the point of the control: a dot that spans eleven pixels becomes
+a circle and its pixels do not. Some were looked at and are wrong. The counter of khan_academy's
+"d" and of codebase's "a" are drawn with a flat side and come out as a circle and an ellipse
+(0.27 → 0.33, 0.34 → 0.37), one of netbeans' rounded blobs becomes a disc (0.25 → 0.27), and
+airbrake's oval i-dot, cut by the frame, a circle (0.18 → 0.20).
+
+A shape drawn with three or five soft corners within Fidelity of round (a trefoil, a soft
+Reuleaux triangle, drawn for this) looks like an unsteady circle to every rule above and becomes one
+(0.05 → 0.58 at 96 px). Only an even number of corners repeats across the centre.
+
+At 20 px an icon is too small for it: eight discs with a hole, traced at that size, all end further
+(1.10 → 1.16 on average). From 24 px on that is over (24 px: 0.42 → 0.39).
+
+On a big crisp disc the four-node circle itself is the limit: it strays by up to 0.03 % of its
+radius, 0.27 px at 1000 px, and the solve's own nodes strayed less. That is most of `concentric` and
+`annulus` below, and nothing one can see.
+
+### 49.5 The A/B pair
 
 `before-fidelity-hold` ⇄ `after-fidelity-hold`, 84 cases, mean ΔE against the input:
 
 | lane | changed | identical | closer | further | mean ΔE over the changed |
 |---|---|---|---|---|---|
-| flat | 42 | 16 | 0 | 0 | 0.618 → 0.618 |
-| grad | 27 | 19 | 1 | 1 | 0.370 → 0.369 |
-| mono | 27 | 45 | 0 | 1 | 12.979 → 12.979 |
-| stack | 31 | 15 | 0 | 2 | 0.810 → 0.811 |
+| flat | 34 | 24 | 1 | 1 | 0.591 → 0.590 |
+| grad | 26 | 20 | 3 | 0 | 0.327 → 0.327 |
+| mono | 29 | 43 | 0 | 2 | 14.752 → 14.753 |
+| stack | 27 | 19 | 1 | 2 | 0.717 → 0.717 |
 | line, cline | 0 | 38 | | | |
 
-Closer: the Olympic rings with gradients, 0.194 → 0.144. Further: Instagram with gradients, 0.319 →
-0.338, where the bottom inner edge of the camera has a ripple of about a pixel (that edge is not
-snapped; it settles differently beside the ones that are); Mastercard stacked, 0.034 → 0.043, whose
-circles are now circles and meet the frame without a step but miss the crossing point by a fraction
-of a pixel; nebula stacked and Chrome mono by 0.005 and 0.008.
+Closer: `ring-cross`, `concentric` and `shaded-ink` with gradients, the Olympic rings flat and stacked.
+Further: `concentric` stacked (0.020 → 0.040), `annulus` flat, stacked and mono (+0.005 to 0.007) and
+Chrome mono (+0.010 on 67), none of which can be seen in a crop. Instagram with gradients, which the
+second way gave a ripple (0.338), is at 0.320 against 0.319.
 
-`petals` leaves the scale gate's KNOWN_DEFECTS, and only half of that is a gain: its arcs now
-stay arcs of three circles, 0.41 → 0.269 ref-px at 256 but 0.120 → 0.258 at 1024. The authored
-outlines are Béziers up to 0.9 px off round at 1024, which the solve used to follow.
-
-The golden baseline was blessed again. petals, aurora-flat and headphones-grad moved here;
-nebula, bloom-flat and schild-flat were already different on main.
+The golden baseline was blessed again, on Linux. petals loses four nodes here, and nebula, headphones-grad
+and aurora-flat move by a hash; the larger differences in the file (nebula 3.08 → 1.18, headphones-grad
+880 → 1212 nodes, bloom-flat, schild-flat) are main's own, which the old baseline had not followed.
 
 Gate: `test/snapped-shapes.test.ts`. The Fidelity dialog shows Off, Default and High again, on a
 smaller scene in which the default makes two of three rings round.

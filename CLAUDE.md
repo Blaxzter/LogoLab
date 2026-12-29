@@ -380,24 +380,31 @@ comment says what each bought). Six things that are easy to undo:
 * **A cubic stays a graph over its chord** (`chordHandles`): a 4 px handle on a 1 px side
   draws a flap (dot-ladder @2048, the test that fails without it).
 
-**A snapped shape moves as that shape** (`planarShapes.ts`, issue #79, benchmarks §49). Solved
-point by point, a circle Fidelity had made went back onto the wobble it was snapped away from,
-and the default had no visible effect. A snapped circle, ellipse or ring arc is now solved by its
-centre and radii, a snapped line by its ends. Five things that are easy to undo:
+**A shape Fidelity snapped is put back AFTER the solve** (`planarShapes.ts`, issue #79,
+benchmarks §49). Solved point by point, a circle Fidelity had made went back onto the wobble it
+was snapped away from, and the default had no visible effect. `keepShapes` fits every snapped
+circle, ellipse, ring and line to the outline the solve found and draws it there; edges that end
+on a ring are cut or lengthened to where they meet it. Seven things that are easy to undo:
 
-* **A snap the art contradicts solves freely** (`drawnOffEllipse`): an outline that misses its
-  circle the same way on opposite sides was drawn that way (a letter's o). A side that bows to
-  one side is a curve (`drawnBowed`): kept straight, Mercedes' ring met its neighbours at a kink.
-  A centre or radius two circles were given in common is shared only within their own
-  unsteadiness (`shareWithin`): acute-counter's discs of 80.9 and 79 px became one size.
-* **Don't hold the snapped edge where it is**: that is the obvious version and measured worse on
-  both corpora (logos-cc0 mean ΔE 0.510 → 0.525, as a shape 0.510).
-* **A junction on the raster's frame stays on it** when beautify puts it on its circle
-  (`circleOnFrame`). Moved radially it left a strip of page along the frame.
-* **Rounded polygons (`fillet.ts`) are solved freely**: the solve moves them closer to the art
-  (44 of 67 loops, 4 further) and adds one kink.
-* **Around tied shapes a round that gains nothing is not the last one**: it still names the curves
-  that need a node. Without that hugo stopped after one round (ΔE 0.42 → 0.55, 0.40 with it).
+* **The solve knows nothing of shapes.** Tied inside it they shared one accept/reject and one
+  damping with every other edge, and letters elsewhere in the picture came out worse
+  (model-context-protocol 0.39 → 0.76 ΔE). Now an edge that shares no junction with a kept shape
+  is byte for byte what the solve made of it.
+* **The solved outline is the evidence** (`bearsOut`): it lies on the art to about 0.1 px. A
+  shape it strays from the same way on opposite sides (a letter's o), in one place only (Slack's
+  cut disc) or in a direction with no far side to compare (a rounded rectangle half behind
+  something: supertokens came out as two circles) is left as solved.
+* **A centre or radius is shared only within 0.1 px or the circles' own unsteadiness**
+  (`shareWithin`): a hole half a pixel off centre in a 24 px icon was drawn there.
+* **A shape that would kink a smooth junction or cross an edge is dropped**, and the graph goes
+  back to the solved one before the rest are tried again. At the frame no kink is counted.
+* **A kept ring's junctions go back onto the raster's frame** (`offFrame`, `onFrame`): beautify
+  moves them radially, up to 1.5 px inside, and the page shows through. They slide along it only
+  where nothing but the frame ends there (the line between Chrome's green and yellow was taken
+  along). A ring that is NOT kept keeps its strip; moving the junction alone measured worse.
+* **The way round an arc comes from its sweep, not from a point on it.** A piece of a few pixels at
+  the frame turned into the rest of the ring, and the disc was gone (deepinfra-icon).
+* **Rounded polygons (`fillet.ts`) are not put back**: the solve moves them closer to the art.
 
 Stacked completions (`planarStack.ts`) are built after the solve, so neither the guard nor the
 trim sees them. The pairs: `-boundary-solve`, `-crossing-guard`, `-solve-reach`, `-loop-guard`,
