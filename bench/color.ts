@@ -10,13 +10,10 @@
 // pipeline's *fitting* color space (Oklab) is a separate concern handled inside
 // src/lib/trace during V1.
 
+import { levelToLinear } from '../src/lib/srgb.ts'
+
 /** A CIELAB color as [L (0–100), a, b]. */
 export type Lab = [number, number, number]
-
-// sRGB → linear-light. Input/output in [0, 1].
-function srgbToLinear(c: number): number {
-  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
-}
 
 // D65 reference white in the same XYZ scale the matrix below produces (Y = 1).
 const Xn = 0.95047
@@ -33,9 +30,9 @@ const labF = (t: number): number => (t > DELTA3 ? Math.cbrt(t) : t / (3 * DELTA 
  * White → ~[100, 0, 0], black → [0, 0, 0].
  */
 export function srgbToLab(r: number, g: number, b: number): Lab {
-  const rl = srgbToLinear(r / 255)
-  const gl = srgbToLinear(g / 255)
-  const bl = srgbToLinear(b / 255)
+  const rl = levelToLinear(r)
+  const gl = levelToLinear(g)
+  const bl = levelToLinear(b)
 
   // sRGB (D65) → CIE XYZ.
   const X = 0.4124 * rl + 0.3576 * gl + 0.1805 * bl

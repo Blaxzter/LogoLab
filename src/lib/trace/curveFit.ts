@@ -723,10 +723,12 @@ function generateBezier(d: Vec[], u: number[], tHat1: Vec, tHat2: Vec): Bezier {
     c01 += dot(A[i][0], A[i][1])
     c11 += dot(A[i][1], A[i][1])
     const ui = u[i]
-    const b0 = (1 - ui) ** 3
-    const b1 = 3 * ui * (1 - ui) ** 2
-    const b2 = 3 * ui * ui * (1 - ui)
-    const b3 = ui ** 3
+    const vi = 1 - ui
+    // Products, not ** 3: the last bits of a power depend on the platform (srgb.ts).
+    const b0 = vi * vi * vi
+    const b1 = 3 * ui * (vi * vi)
+    const b2 = 3 * ui * ui * vi
+    const b3 = ui * ui * ui
     const tmp = sub(d[i], add(scale(d[0], b0 + b1), scale(d[n - 1], b2 + b3)))
     x0 += dot(A[i][0], tmp)
     x1 += dot(A[i][1], tmp)

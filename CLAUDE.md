@@ -384,6 +384,16 @@ Stacked completions (`planarStack.ts`) are built after the solve, so neither the
 trim sees them. The pairs: `-boundary-solve`, `-crossing-guard`, `-solve-reach`, `-loop-guard`,
 `-local-guard`, `-ear-trim`.
 
+## No `Math.pow` and no `**` but a square on the trace path
+
+Their last bits come from the platform's C library, and the solve grows a last bit into pixels
+(benchmarks §48, issue #73): `u ** 3` in the cubic fit gave Windows and Linux different SVGs.
+Write products out; the sRGB curve has ONE copy, `src/lib/srgb.ts`, in + − × ÷ only (`exp` and
+`log` differ on arm64). `test/deterministic-math.test.ts` walks the import graph for powers and
+hashes one solved trace: after a tracer change put the new hash in, on Windows or Linux, and if
+CI then disagrees, something platform-dependent came in. The control previews can be regenerated
+on either x64 platform.
+
 ## A blend in several directions is a LAYERED paint, and every layer has a price
 
 `src/lib/trace/paintLayers.ts` (benchmarks §47, issue #65). SVG has no mesh gradient, so a
@@ -1136,6 +1146,21 @@ the real `sw.js` against a fetch that redirects the way production does.
 
 Neither `vite dev` nor `vite preview` redirects `/index.html`, so this reproduces **only**
 against the deployed host — which is why a local check is not evidence here.
+
+### A missing file comes back as HTML with status 200
+
+The SPA fallback answers any path the deploy does not have with the app's HTML. `response.ok` is
+true for it, so `install` and `serveAsset` both ask `isStandIn` before storing or serving a file:
+cached under the trace worker's URL, that page failed every trace until the next build (#77,
+benchmarks §52). In the app a worker whose script does not load is an `error` event with NO
+message, whatever the reason; `src/lib/worker/workerJob.ts` is the one place that tells the
+reasons apart and retries. Two things there are easy to undo:
+
+* **`create: (Worker) => new Worker(new URL('./x.worker.ts', import.meta.url), …)`**: the
+  parameter shadows the global on purpose (it is how the built URL is learned), and the text has
+  to stay literal or the bundler does not emit the worker.
+* **An `outdated` script reloads through `reloadToNewest`, not `location.reload()`**: the service
+  worker answers a plain reload from the old shell, with the same file missing.
 
 ### “A new version is ready” must end in a reload
 
