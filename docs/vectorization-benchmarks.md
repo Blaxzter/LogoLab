@@ -8812,56 +8812,41 @@ slack now; `loopInside` still decides.
 
 ### 50.4 Numbers
 
-ΔE against the source, product defaults (stacked), before the feature and now. In the sets below every trace
-with a line in it was looked at, and none got further from its source.
+ΔE against the source, product defaults (stacked), before the feature and now:
 
 | trace | gradients off | nodes | gradients on | nodes |
 |---|---|---|---|---|
-| `matplotlib-icon` @512 | 0.848 → 0.439 | 84 → 190 | 2.809 → 2.424 | 992 → 669 |
-| `matplotlib-icon` @512, JPEG 90 | 1.724 → 1.248 | 86 → 200 | 3.438 → 3.063 | 1291 → 728 |
-| `parcel` @1024 | 1.076 → 0.789 | 499 → 517 | 0.967 → 0.787 | 559 → 462 |
-| `swc` @256 | 4.301 → 2.654 | 287 → 237 | 3.207 → 1.000 | 208 → 209 |
-| `daisyui` @256 | no line | | 0.162 → 0.024 | 53 → 22 |
-| `better-auth` @512 | 0.036 → 0.030 | 28 → 32 | 0.010 → 0.004 | 32 → 36 |
-| `hairlines` @512 (fixture) | 0.055 → 0.020 | 81 → 82 | 1.392 → 0.040 | 31 → 49 |
-| `thin-grid` @512 (fixture) | 0.405 → 0.288 | 161 → 209 | 2.282 → 1.820 | 723 → 324 |
-| `thin-table` @512 (fixture) | 0.805 → 0.157 | 26 → 114 | 0.687 → 0.157 | 167 → 151 |
+| `matplotlib-icon` @512 | 0.848 → 0.299 | 84 → 188 | 2.809 → 2.291 | 992 → 666 |
+| `parcel` @1024 | 1.076 → 0.791 | 499 → 518 | 0.967 → 0.787 | 559 → 462 |
+| `swc` @256 | 4.301 → 2.668 | 287 → 241 | 3.207 → 0.999 | 208 → 201 |
+| `github-octocat` @512 | 0.303 → 0.119 | | | |
+| `tsmc` | 6.415 → 2.364 (@256) | | 4.149 → 1.775 (@512) | |
+| `pypi` @256 | 0.299 → 0.113 | | | |
+| `typeform` @512 | | | 0.911 → 0.165 | |
+| `wordpress` @512 | | | 1.639 → 0.364 | |
+| `oauth` @512 | | | 3.041 → 0.402 | 768 → 310 |
 
-How many traces move, both colour lanes together:
+`parcel` with gradients was measured before the last round of changes.
 
-| set the rules were tuned on | traces | with a line |
-|---|---|---|
-| logos-cc0 @512, PNG and JPEG 90 | 1200 | 4 |
-| gallery @512 PNG and JPEG 75, @256, @1024 | 1216 | 11 |
-| svgemoji-v0 @512, PNG and JPEG 75 | 400 | 0 |
-| edge cases @512 and @256 | 124 | 10 |
+**Everything traced with the final code**: 5162 images in both colour lanes (the gilbarbara logos at 512 and
+256 px, the gallery at 512, 256 and 1024, 616 images of logos-cc0, Twemoji and the review's own list). Tiled;
+stacking only orders the paint (§41). 54 traces change: 51 get closer to their source, 3 stay within 0.005 ΔE,
+none gets further away. Everything else is the trace from before, because no line was found.
 
-| set it was not tuned on | traces | with a line |
-|---|---|---|
-| Fluent emoji @512 | 54 | 0 |
-| truth corpus, tier 0 @512 | 58 | 2 (`hairlines`, which is an edge case too) |
-| strokes-oss (line icons) @2048, gradients off | 201 | 0 |
+What the review of the first version turned up, and what became of it (first version → now):
 
-The review traced 1744 more logos (the gilbarbara set without those in logos-cc0) in both lanes. Every
-trace that moved, with the final code:
-
-| | traces | moved | closer | further |
-|---|---|---|---|---|
-| @512 | 3488 | 24 | 22 | `composer`, gradients off, 0.365 → 0.414 |
-| @256 | 3488 | 19 | 18 | `oauth`, gradients off, 0.516 → 1.105 |
-
-(One @512 is a tie.) The largest gains are `oauth` with gradients @512 (3.041 → 0.388, 768 → 310 nodes),
-`tsmc` with gradients (4.149 → 1.997), `wordpress` (1.639 → 0.364) and `typeform` (0.911 → 0.168). The two
-losses:
-
-- `oauth` @256: most pixels of the thin white lattice are grey in the raster, so the lines are drawn #cfcfcf and
-  wider, where the regions had drawn them thin and white. A few short pieces are missing. The lattice is
-  straight and takes half the nodes, but it is greyer.
-- `composer` @512: a dense weave of which one direction reads as lines. Those are drawn and painted out, and
-  with them go the crossings of the other direction, which then falls into pieces under the despeckle floor.
+- `matplotlib-icon`'s dashed grid was drawn solid. Dashed now, 0.439 → 0.299.
+- `swc` had a kink and a notch in its white line, where two pieces of it lay on each other. `joinRuns`.
+- `oauth` @256, gradients off, had its white lattice drawn grey and with gaps (0.516 → 1.105). The regions hold
+  it, and it is left to them.
+- `composer` @512, gradients off: one direction of a dense weave was drawn and the other one fell apart (0.365 →
+  0.414). Left to the regions as well.
+- `tsmc` @512, gradients off, gains nothing any more (0.568 with the first version, 0.799 without the step,
+  tiled): the regions hold 97% of its lines.
 
 Scored with the comparison's scorer, the outline half: `matplotlib-icon` with gradients off goes from
-5.48 to 0.66 px mean edge error and gets one invented corner. `swc` @256 with gradients off is the case that
+5.48 to 0.66 px mean edge error and gets one invented corner (both measured with the first version, as is the rest
+of this paragraph). `swc` @256 with gradients off is the case that
 pays: its edge error falls from 0.78 to 0.22 px, but its invented corners rise from 7 to 18 (9 without
 the ribbons) and 12 of 22 inks are found where it was 15.
 
@@ -8877,6 +8862,8 @@ cases. It applied in 18 and moved 5:
 ### 50.5 What is left
 
 - **A dash pattern of two lengths** (dash, dot) is read as its one strongest period or drawn solid.
+- **The faint grid inside a coloured wedge** of `matplotlib-icon` is missing where its lines are too short or too
+  faint, and a line's round end comes back square.
 - **Small text is left as it was**, which is usually lost. So is every ink that never reaches 64 px
   across, short pieces of a line between two shapes (`thin-table`, between its bars), and a line on
   transparency (alpha under 250). Regular grids are read down to 6 px cells at least.
