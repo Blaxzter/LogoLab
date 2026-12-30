@@ -5,18 +5,18 @@
     "height": 512,
     "gradients": true,
     "paths": 3,
-    "nodes": 56,
+    "nodes": 62,
     "gradientCount": 2,
-    "meanDeltaE": 3.084,
-    "p95DeltaE": 8.08,
-    "ssim": 0.9801,
-    "seamMax": 13.48,
+    "meanDeltaE": 1.182,
+    "p95DeltaE": 2.99,
+    "ssim": 0.9863,
+    "seamMax": 5.22,
     "junctions": 0,
     "junctionClusters": 0,
     "clusterSpanMax": 0,
-    "jaggedness": 0.408,
-    "hash": "293ed9aa",
-    "geomSig": "166fa0f6"
+    "jaggedness": 0.417,
+    "hash": "9b23c6ef",
+    "geomSig": "dc19c46c"
   },
   "petals": {
     "name": "petals",
@@ -24,7 +24,7 @@
     "height": 512,
     "gradients": true,
     "paths": 4,
-    "nodes": 32,
+    "nodes": 28,
     "gradientCount": 3,
     "meanDeltaE": 1.371,
     "p95DeltaE": 3.89,
@@ -33,9 +33,9 @@
     "junctions": 4,
     "junctionClusters": 0,
     "clusterSpanMax": 0,
-    "jaggedness": 0.348,
-    "hash": "810b7a79",
-    "geomSig": "8c90679e"
+    "jaggedness": 0.345,
+    "hash": "e4e2d161",
+    "geomSig": "bef224e6"
   },
   "schild-flat": {
     "name": "schild-flat",
@@ -53,7 +53,7 @@
     "junctionClusters": 0,
     "clusterSpanMax": 0,
     "jaggedness": 0.693,
-    "hash": "67f3d50e",
+    "hash": "46de5aa1",
     "geomSig": "6f3459b4"
   },
   "headphones-grad": {
@@ -61,19 +61,19 @@
     "width": 291,
     "height": 512,
     "gradients": true,
-    "paths": 58,
-    "nodes": 880,
-    "gradientCount": 34,
-    "meanDeltaE": 3.481,
-    "p95DeltaE": 13.56,
-    "ssim": 0.7989,
-    "seamMax": 67.25,
+    "paths": 60,
+    "nodes": 1212,
+    "gradientCount": 37,
+    "meanDeltaE": 2.949,
+    "p95DeltaE": 12.49,
+    "ssim": 0.8181,
+    "seamMax": 60.47,
     "junctions": 108,
     "junctionClusters": 10,
     "clusterSpanMax": 2.99,
-    "jaggedness": 3.464,
-    "hash": "31277c44",
-    "geomSig": "94a7ad30"
+    "jaggedness": 3.507,
+    "hash": "5f511eb8",
+    "geomSig": "75491e84"
   },
   "bloom-flat": {
     "name": "bloom-flat",
@@ -91,7 +91,7 @@
     "junctionClusters": 4,
     "clusterSpanMax": 2.76,
     "jaggedness": 0.512,
-    "hash": "18596de5",
+    "hash": "66c20a38",
     "geomSig": "0d4b4085"
   },
   "aurora-flat": {
@@ -104,13 +104,13 @@
     "gradientCount": 0,
     "meanDeltaE": 1.751,
     "p95DeltaE": 4.56,
-    "ssim": 0.9476,
+    "ssim": 0.9477,
     "seamMax": 51.74,
     "junctions": 32,
     "junctionClusters": 0,
     "clusterSpanMax": 0,
-    "jaggedness": 0.414,
-    "hash": "07cec9db",
-    "geomSig": "bcfbfe6e"
+    "jaggedness": 0.413,
+    "hash": "3a7d9701",
+    "geomSig": "6eefb41e"
   }
 }

@@ -177,6 +177,11 @@ export interface PlanarFitOptions {
    */
   boundarySolve: boolean
   /**
+   * Put the shapes beautify snapped back after the solve, fitted to the outline it found
+   * (planarShapes.ts). Off, the solve's word is final and a snap within its reach is undone.
+   */
+  keepShapes: boolean
+  /**
    * Underlap (planarUnderlap.ts): in a stacked output, the shape behind a shared edge draws a
    * hidden copy of it reaching under the shape in front, so the page or the layer beneath does
    * not show through the anti-aliased seam. Stacked colour traces only; adds no node.
@@ -249,6 +254,7 @@ export const DEFAULT_PLANAR_FIT: PlanarFitOptions = {
   fillets: true,
   arcArms: true,
   boundarySolve: true,
+  keepShapes: true,
   underlap: true,
 }
 

@@ -14,6 +14,7 @@
 import type { EdgeRef, PathNode, SharedEdge, Topology, Vec, Vertex } from '../path/types'
 import type { BeautifyOptions } from './beautify.ts'
 import { reverseEdgeNodes } from '../path/topology.ts'
+import type { SnappedShapes } from './planarShapes.ts'
 import { reseatJunctions, type ChordObserver, type ReseatObserver, type ReseatTune } from './planarReseat.ts'
 import {
   anchorSignedArea,
@@ -147,6 +148,9 @@ export interface SnapOptions {
    *  them, so they are not a disc; "within fidelity of an ellipse" is still true of a
    *  thin bar with round caps, and that snap turned SoundCloud's into spindles. */
   rounded?: ReadonlySet<number>
+  /** Receives what the pass snapped, so the shapes can be put back once the boundary solve has
+   *  moved their points (planarShapes.ts). */
+  onShapes?: (shapes: SnappedShapes) => void
 }
 
 /**
@@ -344,7 +348,8 @@ export function planarBeautify(
   // circle, snap the junctions onto it and re-emit each arc as a circular slice, so the
   // arcs share the circle's tangent at every junction instead of meeting at a kink.
   // Edges it snaps skip the per-edge 1a/1b passes below.
-  const arcSnapped = arcSnap
+  const offFrame: SnappedShapes['offFrame'] = []
+  const rings = arcSnap
     ? snapCoCircularLoops(
         edges,
         vertices,
@@ -357,10 +362,14 @@ export function planarBeautify(
         snap.chainArcs ?? true,
         snap.width,
         snap.height,
+        offFrame,
       )
-    : new Set<number>()
+    : []
+  const arcSnapped = new Set(rings.flat())
 
   const discCircles: DiscCircle[] = []
+  const ellipses: number[] = []
+  const lines: number[] = []
 
   for (let i = 0; i < edges.length; i++) {
     const e = edges[i]
@@ -398,6 +407,7 @@ export function planarBeautify(
         maxEllipseToPolyDev(raw, ell) <= ellFid
       ) {
         e.nodes = makeEllipseSubPath(ell.cx, ell.cy, ell.rx, ell.ry, positive).nodes
+        ellipses.push(e.id)
       }
       continue
     }
@@ -415,6 +425,7 @@ export function planarBeautify(
       if (d > maxDev) maxDev = d
     }
     if (maxDev <= fid && !breaksThrough(e, snap.keep)) {
+      if (e.nodes.length > 2 || a.hOut || b.hIn) lines.push(e.id)
       e.nodes = [
         { x: a.x, y: a.y, hIn: null, hOut: null, kind: 'corner' },
         { x: b.x, y: b.y, hIn: null, hOut: null, kind: 'corner' },
@@ -430,6 +441,29 @@ export function planarBeautify(
       const c = discCircles[i]
       edges[c.edgeIdx].nodes = makeCircleSubPath(c.cx, c.cy, c.r, c.positive).nodes
     }
+  }
+
+  if (snap.onShapes) {
+    // The relation solver writes one number into every circle it reconciled, so circles it gave
+    // one centre or one radius now hold the same value.
+    const ids = new Map<string, number>()
+    const id = (key: string): number => {
+      const known = ids.get(key)
+      if (known !== undefined) return known
+      ids.set(key, ids.size)
+      return ids.size - 1
+    }
+    snap.onShapes({
+      circles: discCircles.map((c) => ({
+        edge: edges[c.edgeIdx].id,
+        centre: id(`c${c.cx},${c.cy}`),
+        radius: id(`r${c.r}`),
+      })),
+      ellipses,
+      rings,
+      lines,
+      offFrame,
+    })
   }
 
   // `vertices` carries any moves from the re-seat and 1d; the rest are independent
@@ -691,7 +725,7 @@ function throughChains(
  * are spread over several faces). Junction vertices are moved onto their circle — or onto
  * the crossing of two claiming circles — carrying every incident edge endpoint so the
  * graph stays welded, then each claimed edge is re-emitted as a circular slice. Returns
- * the ids of the re-emitted edges. Mutates `edges` / `vertices` in place.
+ * the ids of the re-emitted edges, one list per circle. Mutates `edges` / `vertices` in place.
  */
 function snapCoCircularLoops(
   edges: SharedEdge[],
@@ -705,8 +739,10 @@ function snapCoCircularLoops(
   chainArcs = true,
   width?: number,
   height?: number,
-): Set<number> {
-  const snapped = new Set<number>()
+  /** Receives the junctions moved off the raster's frame, with the side(s) they were on. */
+  offFrame: SnappedShapes['offFrame'] = [],
+): number[][] {
+  const rings = new Map<Circle, number[]>()
   const byId = new Map<number, SharedEdge>()
   for (const e of edges) byId.set(e.id, e)
   const vById = new Map<number, Vertex>()
@@ -935,7 +971,7 @@ function snapCoCircularLoops(
     })
   }
 
-  if (edgeCircle.size === 0) return snapped
+  if (edgeCircle.size === 0) return []
 
   // Place each claimed vertex on its circle, moving every incident edge endpoint with it
   // (ring arcs are re-emitted below; spokes keep the moved endpoint, so no seam). One
@@ -971,6 +1007,11 @@ function snapCoCircularLoops(
       nx = c.cx + (c.r * dx) / d
       ny = c.cy + (c.r * dy) / d
     }
+    if (width != null && height != null) {
+      const x = v.x === 0 || v.x === width ? v.x : null
+      const y = v.y === 0 || v.y === height ? v.y : null
+      if ((x !== null && x !== nx) || (y !== null && y !== ny)) offFrame.push({ vertex: vid, x, y })
+    }
     v.x = nx
     v.y = ny
     for (const e of edges) {
@@ -987,9 +1028,11 @@ function snapCoCircularLoops(
     const fl = flatten({ nodes: e.nodes, closed: false })
     const mid = fl[Math.floor(fl.length / 2)] ?? { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }
     e.nodes = arcSlice(c.cx, c.cy, c.r, from, to, mid)
-    snapped.add(eid)
+    const ring = rings.get(c)
+    if (ring) ring.push(eid)
+    else rings.set(c, [eid])
   }
-  return snapped
+  return [...rings.values()]
 }
 
 /** Long side of the bbox over every edge node anchor (the relation-solver scale). */
