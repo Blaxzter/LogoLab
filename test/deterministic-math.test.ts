@@ -62,7 +62,7 @@ test('nebula with gradients off, boundary solve on, hashes the same on Windows a
   })
   assert.equal(
     sha(JSON.stringify(doc)),
-    'b08eb99a4c7de000',
+    'f97d44362fe5d94c',
     'The trace of nebula moved, or its document has a new field. If you changed the tracer, put the new hash here: CI then checks it on Linux. ' +
       'If it passes on one platform and fails on the other, something on the trace path is platform-dependent.',
   )

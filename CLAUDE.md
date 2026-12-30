@@ -380,9 +380,39 @@ comment says what each bought). Six things that are easy to undo:
 * **A cubic stays a graph over its chord** (`chordHandles`): a 4 px handle on a 1 px side
   draws a flap (dot-ladder @2048, the test that fails without it).
 
+**A shape Fidelity snapped is put back AFTER the solve** (`planarShapes.ts`, issue #79,
+benchmarks §49). Solved point by point, a circle Fidelity had made went back onto the wobble it
+was snapped away from, and the default had no visible effect. `keepShapes` fits every snapped
+circle, ellipse, ring and line to the outline the solve found and draws it there; edges that end
+on a ring are cut or lengthened to where they meet it. Eight things that are easy to undo:
+
+* **The solve knows nothing of shapes.** Tied inside it they shared one accept/reject and one
+  damping with every other edge, and letters elsewhere in the picture came out worse
+  (model-context-protocol 0.39 → 0.76 ΔE). Now an edge that shares no junction with a kept shape
+  is byte for byte what the solve made of it.
+* **The solved outline is the evidence** (`bearsOut`): it lies on the art to about 0.1 px. A
+  shape it strays from the same way on opposite sides (a letter's o), in one place only (Slack's
+  cut disc) or in a direction with no far side to compare (a rounded rectangle half behind
+  something: supertokens came out as two circles) is left as solved.
+* **How far a snap may reach goes by the shape's SIZE too** (`CIRCLE_REACH` 3 % of the radius,
+  `ELLIPSE_REACH` 1 %), at any Fidelity. A small letter's counter is within 1.5 px of a circle and 16 % off
+  it (khan_academy's "d" came out with a round hole); an unsteady disc is 1 to 2.5 % off. A lower default
+  is not the same thing: at 0.5 px more logos got worse than better.
+* **A centre or radius is shared only within 0.1 px or the circles' own unsteadiness**
+  (`shareWithin`): a hole half a pixel off centre in a 24 px icon was drawn there.
+* **A shape that would kink a smooth junction or cross an edge is dropped**, and the graph goes
+  back to the solved one before the rest are tried again. At the frame no kink is counted.
+* **A kept ring's junctions go back onto the raster's frame** (`offFrame`, `onFrame`): beautify
+  moves them radially, up to 1.5 px inside, and the page shows through. They slide along it only
+  where nothing but the frame ends there (the line between Chrome's green and yellow was taken
+  along). A ring that is NOT kept keeps its strip; moving the junction alone measured worse.
+* **The way round an arc comes from its sweep, not from a point on it.** A piece of a few pixels at
+  the frame turned into the rest of the ring, and the disc was gone (deepinfra-icon).
+* **Rounded polygons (`fillet.ts`) are not put back**: the solve moves them closer to the art.
+
 Stacked completions (`planarStack.ts`) are built after the solve, so neither the guard nor the
 trim sees them. The pairs: `-boundary-solve`, `-crossing-guard`, `-solve-reach`, `-loop-guard`,
-`-local-guard`, `-ear-trim`.
+`-local-guard`, `-ear-trim`, `-fidelity-hold`.
 
 ## No `Math.pow` and no `**` but a square on the trace path
 

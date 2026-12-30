@@ -132,28 +132,25 @@ function despeckleScene(): Scene {
   return { width: W, height: H, doc: { viewBox: [0, 0, W, H], items } }
 }
 
-/** Fidelity: three rings drawn by an unsteady hand. High may move an outline far
- *  enough to make them true circles. */
+/** Fidelity: three rings drawn by an unsteady hand, small enough that a pixel shows. The
+ *  default makes the outer two round, which strayed by about a pixel; High also the inner one,
+ *  which strayed further, and puts all three on one centre. */
 function fidelityScene(): Scene {
-  const W = 256,
-    H = 256
-  const rand = rng(3)
-  const phase = [rand() * 6, rand() * 6, rand() * 6]
-  const ring = (id: string, fill: string, cx: number, cy: number, radius: number) => {
+  const W = 112,
+    H = 112
+  const ring = (id: string, fill: string, cx: number, cy: number, radius: number, stray: number, turn: number) => {
     const pts: [number, number][] = []
     for (let i = 0; i < 96; i++) {
       const a = (i / 96) * Math.PI * 2
-      const wobble =
-        0.6 * Math.sin(3 * a + phase[0]) + 0.5 * Math.sin(5 * a + phase[1]) + 0.3 * Math.sin(7 * a + phase[2])
-      const r = radius + 2.5 * wobble
+      const r = radius + stray * (0.6 * Math.sin(3 * a + turn) + 0.4 * Math.sin(5 * a + 2 * turn))
       pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r])
     }
     return polygon(id, fill, pts)
   }
   const items = [
-    ring('outer', INK, 128, 128, 104),
-    ring('middle', '#f4b740', 125, 130, 72),
-    ring('inner', INK, 130, 126, 34),
+    ring('outer', INK, 56, 56, 47, 1.3, 1),
+    ring('middle', '#f4b740', 54, 57, 32, 1.2, 2.5),
+    ring('inner', INK, 57, 55.4, 15, 2.2, 4),
   ]
   return { width: W, height: H, doc: { viewBox: [0, 0, W, H], items } }
 }
