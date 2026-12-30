@@ -1,18 +1,19 @@
 // The palette after an undo or redo. Its own .ts so a test can reach it.
 
 import { normalizeHex, rgbToHex } from '../../../lib/colorUtils.ts'
+import { paintOpacity, representativePaint } from '../../../lib/path/model.ts'
 import type { EditableDoc } from '../../../lib/path/types'
 import type { VectorizeOptions } from '../../../types'
 
 type Palette = NonNullable<VectorizeOptions['palette']>
 
-/** Fill → opacity (0–255), the first path of each colour speaking for it. */
+/** Colour → opacity (0–255), the first path of each colour speaking for it. */
 function opacities(doc: EditableDoc): Map<string, number> {
   const out = new Map<string, number>()
   for (const it of doc.items) {
     if (it.kind !== 'path') continue
-    const hex = normalizeHex(it.fill)
-    if (hex && !out.has(hex)) out.set(hex, Math.round((it.fillOpacity ?? 1) * 255))
+    const hex = normalizeHex(representativePaint(it))
+    if (hex && !out.has(hex)) out.set(hex, Math.round(paintOpacity(it) * 255))
   }
   return out
 }

@@ -15,7 +15,7 @@ import { ribbon, samplePath } from '../src/lib/trace/thinInk/ribbon.ts'
 import { carryLabels, keepRegions } from '../src/lib/trace/keptRegions.ts'
 import { DEFAULT_PALETTE_SEGMENT } from '../src/lib/trace/paletteSegment.ts'
 import { DEFAULT_VECTORIZE_OPTIONS, traceImage } from '../src/lib/trace/index.ts'
-import { serializeDoc } from '../src/lib/path/model.ts'
+import { paintOpacity, serializeDoc } from '../src/lib/path/model.ts'
 import type { EditableDoc, PathItem, SubPath } from '../src/lib/path/types.ts'
 import type { VectorizeOptions } from '../src/types.ts'
 
@@ -86,7 +86,12 @@ for (const gradients of [false, true])
       const share = drawn(svg, at)
       assert.ok(share >= 0.95, `${name}: ${(100 * share).toFixed(0)}% of it drawn`)
     }
-    assert.equal(lines(doc).length, 1, 'one grid, one ink, one path')
+    // Its radii at 45° and its middle ring are drawn through, the rest is dashed 2.6 on, 1.8 off.
+    const [solid, dashed, ...more] = lines(doc)
+    assert.equal(more.length, 0, 'one ink: a path for the solid lines and one for the dashed')
+    assert.ok(!solid.stroke && dashed.stroke, 'the solid lines are outlines, the dashed ones a stroke')
+    const [on, off] = dashed.stroke!.dash!
+    assert.ok(Math.abs(on - 2.6) < 0.2 && Math.abs(off - 1.8) < 0.2, `dashes ${on} on, ${off} off`)
     assert.ok(nodes(doc) < 400, `${nodes(doc)} nodes`)
   })
 
@@ -384,8 +389,14 @@ test('a locked palette paints the lines in its own colours', async () => {
   )
   const doc = await traceImage(grid, flat({ palette }))
   assert.deepEqual(
-    lines(doc).map((l) => l.fill),
-    ['#808080'],
+    lines(doc).map((l) => l.stroke?.color ?? l.fill),
+    ['#808080', '#808080'],
+  )
+  const faint = await traceImage(grid, flat({ palette: palette.map((c, i) => (i === 8 ? { ...c, a: 102 } : c)) }))
+  assert.deepEqual(
+    lines(faint).map((l) => paintOpacity(l)),
+    [0.4, 0.4],
+    'and at the opacity set for it',
   )
 })
 
@@ -474,4 +485,116 @@ test('grid lines along a filled cell of their colour leave the cell whole', asyn
             `gradients ${gradients}, ${x} ${y}: ${shown(out, x, y).join(' ')}`,
           )
   }
+})
+
+/** Share of a dashed line's dashes and gaps that are where they were drawn, read off the trace. */
+const onOff = async (body: string, at: (s: number) => [number, number], length: number, on: number, off: number) => {
+  const src = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><rect width="256" height="256" fill="#fff"/>${body}</svg>`
+  const doc = await traceImage(raster(src, 256), flat())
+  const big = raster(serializeDoc(doc), 2048)
+  let right = 0
+  let n = 0
+  for (let s = 4; s < length - 4; s += on + off)
+    for (const [t, ink] of [
+      [s - 4 + on / 2, true],
+      [s - 4 + on + off / 2, false],
+    ] as const) {
+      if (t > length - 2) continue
+      const [x, y] = at(t)
+      n++
+      if (big.data[(Math.floor(y * 8) * 2048 + Math.floor(x * 8)) * 4] < 200 === ink) right++
+    }
+  return { share: right / n, doc }
+}
+
+for (const [on, off] of [
+  [4, 2],
+  [3.7, 1.6],
+  [6, 3],
+  [9, 4],
+])
+  test(`a line dashed ${on} on, ${off} off comes back dashed, each dash in its place`, async () => {
+    const { share, doc } = await onOff(
+      `<path d="M20.3 60.7L230 150" stroke="#777" stroke-width="1.2" stroke-dasharray="${on} ${off}"/>`,
+      (t) => [20.3 + (t * 209.7) / 227.91, 60.7 + (t * 89.3) / 227.91],
+      227.9,
+      on,
+      off,
+    )
+    assert.ok(share > 0.97, `${(100 * share).toFixed(0)}% of dashes and gaps in place`)
+    const [line] = lines(doc)
+    assert.ok(Math.abs(line.stroke!.width - 1.2) < 0.2, `width ${line.stroke!.width}`)
+  })
+
+test('a dashed circle whose pattern does not close up keeps its dashes all the way round', async () => {
+  const r = 80.4
+  const { share } = await onOff(
+    `<circle cx="128" cy="128" r="${r}" fill="none" stroke="#777" stroke-width="1.2" stroke-dasharray="5 3.2"/>`,
+    (t) => [128 + r * Math.cos(t / r), 128 + r * Math.sin(t / r)],
+    2 * Math.PI * r,
+    5,
+    3.2,
+  )
+  assert.ok(share > 0.95, `${(100 * share).toFixed(0)}% of dashes and gaps in place`)
+})
+
+test('a line that winds comes back as one line, with nothing sticking out of it', async () => {
+  // The white line inside swc's letters: a straight run, a half turn and a slope.
+  const d = 'M210 40H90A32 32 0 0 0 67.4 94.6L150 177A24 24 0 0 1 133 218H40'
+  const src = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><rect width="256" height="256" fill="#f6c84a"/><path d="${d}" fill="none" stroke="#fff" stroke-width="2.2"/></svg>`
+  const doc = await traceImage(raster(src, 256), flat({ gradients: true }))
+  const [line, ...more] = lines(doc)
+  assert.equal(more.length, 0)
+  assert.equal(line.subPaths.length, 1, 'one outline')
+  const wide = src.replace('stroke-width="2.2"', 'stroke-width="3.4"')
+  const mask = raster(wide, 1024)
+  const got = raster(serializeDoc(doc), 1024)
+  let out = 0
+  for (let p = 0; p < got.data.length; p += 4) if (got.data[p + 2] > 200 && mask.data[p + 2] < 120) out++
+  assert.equal(out, 0, `${out} px outside the line`)
+})
+
+/** A diagonal white net on black, clear of the image's edges, and a white square beside it. */
+const net = (gap: number, width: number): ImageData => {
+  let d = ''
+  for (let k = -256; k <= 256; k += gap) d += `M${k} 0l256 256M${k + 256} 0l-256 256`
+  return raster(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><rect width="256" height="256"/><path d="${d}" stroke="#fff" stroke-width="${width}"/><path d="M0 0H256V60H0zM0 190H256V256H0zM0 0H60V256H0zM196 0H256V256H196z"/><path d="M8 8h40v40h-40z" fill="#fff"/></svg>`,
+    256,
+  )
+}
+
+/** Share of a net's middle line, away from the frame, that the trace has light. */
+const netDrawn = (doc: EditableDoc, gap: number): number => {
+  const img = raster(serializeDoc(doc), 1024)
+  let n = 0
+  let light = 0
+  for (let k = -256; k <= 256; k += gap)
+    for (let y = 66; y < 184; y += 0.5)
+      for (const x of [k + y, k + 256 - y]) {
+        if (x < 66 || x > 190) continue
+        n++
+        if (img.data[(Math.floor(y * 4) * 1024 + Math.floor(x * 4)) * 4] > 100) light++
+      }
+  return light / n
+}
+
+for (const [gap, width] of [
+  [19, 0.9],
+  [17.4, 1],
+])
+  test(`a white net of ${width} px lines, ${gap} px apart, is whole`, async () => {
+    // Labelled in full or in part, and taken away again by the step that heals stray pixels.
+    const without = netDrawn(await traceImage(net(gap, width), flat({ thinLines: false })), gap)
+    const now = netDrawn(await traceImage(net(gap, width), flat()), gap)
+    assert.ok(without < 0.8, `the regions alone hold ${(100 * without).toFixed(0)}%`)
+    assert.ok(now > 0.9, `${(100 * now).toFixed(0)}% of it drawn`)
+  })
+
+test('a net the regions hold is left to them', async () => {
+  const img = net(19, 1.1)
+  assert.equal(
+    serializeDoc(await traceImage(img, flat())),
+    serializeDoc(await traceImage(img, flat({ thinLines: false }))),
+  )
 })

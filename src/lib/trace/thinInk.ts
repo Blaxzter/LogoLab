@@ -38,9 +38,19 @@ import {
 import { ridgeMap, track, type Ridges, type TrackPoint } from './thinInk/track.ts'
 import { beyond, moveEnd, pathOf, shapeOf, type Shape } from './thinInk/stroke.ts'
 import { ribbon, samplePath } from './thinInk/ribbon.ts'
+import { dashedPath, readDashes, readRuns, type Dashes } from './thinInk/dashes.ts'
+
+/** Stretches of a line with no ink at all: how many, and how long together (px). */
+interface Gaps {
+  count: number
+  length: number
+}
 
 interface Stroke {
   shape: Shape
+  /** What was read along it, in order, and its dash gaps. */
+  points: readonly TrackPoint[]
+  gaps: Gaps
   /** The path along its middle, once its ends are set. */
   sub: SubPath
   length: number
@@ -52,8 +62,9 @@ interface Stroke {
   ink: Rgb
   width: number
   dashed: boolean
-  /** Share of it the segmentation gave to the ground. */
+  /** Share of it the segmentation lost, and the longest stretch in one piece (px). */
   lost: number
+  run: number
   /** Area of all the lines of its ink and width: what the Despeckle floor asks of. */
   area: number
   /** How far the farthest-reaching of those lines gets (px, the longer side of its box). */
@@ -129,9 +140,9 @@ function taper(inks: readonly number[]): number {
   return Math.abs(mean(inks.slice(0, n)) - mean(inks.slice(-n))) / mean(inks)
 }
 
-/** Spread of a running mean over two dashes (10 px), relative to the mean. */
-function unsteadiness(inks: readonly number[]): number {
-  const span = Math.min(10, inks.length)
+/** Spread of a running mean over two dashes (10 px at least), relative to the mean. */
+function unsteadiness(inks: readonly number[], dashes: number): number {
+  const span = Math.min(dashes >= MIN_GAPS ? Math.max(10, Math.round((2 * inks.length) / dashes)) : 10, inks.length)
   const means: number[] = []
   let sum = 0
   for (let i = 0; i < inks.length; i++) {
@@ -171,35 +182,21 @@ function pieces(points: readonly TrackPoint[], blanks: readonly [number, number]
   return out
 }
 
+const bothGaps = (a: Gaps, b: Gaps): Gaps => ({ count: a.count + b.count, length: a.length + b.length })
+
 /** One line from its points; null when it is none. */
-function strokeOf(
-  points: readonly TrackPoint[],
-  gaps: number,
-  closed: boolean,
-  labels: Int32Array,
-  palette: readonly PaletteColor[],
-  w: number,
-  o: ThinInkOptions,
-): Stroke | null {
+function strokeOf(points: readonly TrackPoint[], gaps: Gaps, closed: boolean, o: ThinInkOptions): Stroke | null {
   if (points.length < 6) return null
   const span = points[points.length - 1].s - points[0].s
-  if (span < o.minLength || points.length < CLEAR_MIN * (span - gaps)) return null
+  if (span < o.minLength || points.length < CLEAR_MIN * (span - gaps.length)) return null
   const inks = points.map((p) => p.ink)
-  if (unsteadiness(inks) > UNSTEADY_MAX || taper(inks) > TAPER_MAX) return null
+  if (unsteadiness(inks, dips(points, gaps.count)) > UNSTEADY_MAX || taper(inks) > TAPER_MAX) return null
   // The gaps of a dashed line were stepped over: they are length without ink.
-  const mass = (inks.reduce((a, b) => a + b, 0) / inks.length) * (points.length / (points.length + gaps))
+  const mass = (inks.reduce((a, b) => a + b, 0) / inks.length) * (points.length / (points.length + gaps.length))
   const byContrast = [...points].sort((a, b) => a.contrast - b.contrast)
   const top = byContrast[Math.floor(0.9 * (byContrast.length - 1))]
   const width = mass / top.contrast
   if (mass < o.minInk || span < o.minAspect * width) return null
-  const lost = points.filter((p) => {
-    const c = palette[labels[Math.floor(p.at.y) * w + Math.floor(p.at.x)]]
-    if (!c) return true
-    // Lost when its label's colour is nearer the ground than the ink, or well past the ink: a
-    // grey line filed under the black outlines it runs into.
-    const share = [c.r, c.g, c.b].reduce((s, v, k) => s + (v - p.ground[k]) * (p.peak[k] - p.ground[k]), 0)
-    return share < 0.5 * p.contrast ** 2 || share > 1.6 * p.contrast ** 2
-  }).length
   const shape = shapeOf(
     points.map((p) => p.at),
     closed,
@@ -208,6 +205,8 @@ function strokeOf(
   if (!shape || !sub) return null
   return {
     shape,
+    points,
+    gaps,
     sub,
     length: span,
     ground: top.ground,
@@ -215,8 +214,9 @@ function strokeOf(
     mass,
     ink: top.peak,
     width,
-    dashed: dips(points, 0) + (gaps > 0 ? 1 : 0) >= MIN_GAPS,
-    lost: lost / points.length,
+    dashed: dips(points, gaps.count) >= MIN_GAPS,
+    lost: 0,
+    run: 0,
     area: 0,
     reach: 0,
     lands: [null, null],
@@ -224,14 +224,99 @@ function strokeOf(
   }
 }
 
-/** Share of a line the segmentation has to have lost for it to be drawn: less, and it is a region. */
+/** Share of a line the segmentation has to have lost for it to be drawn, or stretch in one piece (px):
+ *  less, and it is a region. */
 const LOST_MIN = 0.25
+const HOLE = 8
+/** Stretch (px) in one piece that some line of an ink has to have lost for any of them to be drawn.
+ *  A weave the regions hold with a pixel missing here and there (composer: 32 px at most) is
+ *  better left to them: drawing the lines of one direction takes the crossings from the other. */
+const LOST_RUN = 38
 /** Smallest share of a net's ridges that its lines have to account for. */
 const NET_MIN = 0.75
 /** Steps a net's walks may take, per ridge pixel and on top. Lines are walked about once each: 5.4
  *  steps a pixel is the most any drawn net of the corpora took. A checkerboard's corners start a
  *  walk each, 80 steps a pixel and 13 s at 512 px, to end with no line. */
 const MAX_STEPS: readonly [number, number] = [10, 2000]
+
+/** Longest overlap of two pieces of one line, and widest gap between them (px). */
+const RUN_OVERLAP = 24
+const RUN_GAP = 6
+/** How far the end of one piece may lie beside the other (px), and least cos of the turn between them. */
+const RUN_ASIDE = 1
+const RUN_STRAIGHT = Math.cos((25 * Math.PI) / 180)
+
+/**
+ * Pieces of one line become one line. A walk gives up where a line bends faster than it expects;
+ * the walk from the other side runs over that place and stops where the first one was. Drawn as
+ * two, their butt ends stand out of the line where they overlap.
+ */
+function joinRuns(found: Stroke[], o: ThinInkOptions): void {
+  const run = (s: Stroke, atEnd: boolean): readonly TrackPoint[] => (atEnd ? s.points : [...s.points].reverse())
+  const headed = (pts: readonly TrackPoint[], i: number): Vec => {
+    const a = pts[Math.max(0, i - 4)].at
+    const b = pts[Math.min(pts.length - 1, i + 4)].at
+    const l = Math.hypot(b.x - a.x, b.y - a.y) || 1
+    return { x: (b.x - a.x) / l, y: (b.y - a.y) / l }
+  }
+  /** `a` and on along `b`, or null where the one does not go on in the other. */
+  const joined = (a: readonly TrackPoint[], b: readonly TrackPoint[]): TrackPoint[] | null => {
+    const end = a[a.length - 1].at
+    const dir = headed(a, a.length - 1)
+    // Where b passes the end of a, or its start where it has not got there.
+    let k = 0
+    let near = Infinity
+    for (let i = 0; i < b.length && Math.abs(b[i].s - b[0].s) <= RUN_OVERLAP; i++) {
+      const d = Math.hypot(b[i].at.x - end.x, b[i].at.y - end.y)
+      if (d < near) {
+        near = d
+        k = i
+      }
+    }
+    const dx = b[k].at.x - end.x
+    const dy = b[k].at.y - end.y
+    const along = dx * dir.x + dy * dir.y
+    if (Math.abs(dx * dir.y - dy * dir.x) > RUN_ASIDE || along > RUN_GAP || along < -1) return null
+    const on = headed(b, k)
+    if (on.x * dir.x + on.y * dir.y < RUN_STRAIGHT) return null
+    // The overlap has to be the same line, not one that merges into it.
+    for (let i = 0; i < k; i++)
+      if (Math.min(...a.map((p) => Math.hypot(p.at.x - b[i].at.x, p.at.y - b[i].at.y))) > RUN_ASIDE) return null
+    const rest = b.slice(along < 0.5 ? k + 1 : k)
+    let s = a[a.length - 1].s
+    let last = end
+    const out = [...a]
+    for (const p of rest) {
+      s += Math.hypot(p.at.x - last.x, p.at.y - last.y)
+      last = p.at
+      out.push({ ...p, s })
+    }
+    return out
+  }
+  const rising = (pts: readonly TrackPoint[]): TrackPoint[] => pts.map((p) => ({ ...p, s: Math.abs(p.s - pts[0].s) }))
+  for (let i = 0; i < found.length; i++)
+    again: for (let j = 0; j < found.length; j++) {
+      const [a, b] = [found[i], found[j]]
+      if (i === j || a.shape.kind === 'closed' || b.shape.kind === 'closed') continue
+      if (dist(a.ground, b.ground) > 2 * o.ground || Math.abs(a.mass - b.mass) > SAME_MASS * Math.max(a.mass, b.mass))
+        continue
+      for (const [p, q] of [
+        [true, true],
+        [true, false],
+        [false, true],
+        [false, false],
+      ]) {
+        const pts = joined(rising(run(a, p)), rising(run(b, q)))
+        const one = pts && strokeOf(pts, bothGaps(a.gaps, b.gaps), false, o)
+        if (!one) continue
+        found[i] = one
+        found.splice(j, 1)
+        if (j < i) i--
+        j = -1
+        continue again
+      }
+    }
+}
 
 /** Every line of the picture, those the segmentation kept too. */
 function findStrokes(
@@ -281,9 +366,10 @@ function findStrokes(
       if (steps > MAX_STEPS[0] * net.length + MAX_STEPS[1]) return
       for (const { at } of t.points) seen[Math.min(h - 1, Math.floor(at.y)) * w + Math.min(w - 1, Math.floor(at.x))] = 1
       const parts = t.closed ? [t.points] : pieces(t.points, t.blanks)
-      const gaps = parts.length > 1 ? 0 : t.blanks.reduce((s, [a, b]) => s + b - a + 1, 0)
+      const blanks = parts.length > 1 ? [] : t.blanks
+      const gaps = { count: blanks.length, length: blanks.reduce((s, [a, b]) => s + b - a + 1, 0) }
       for (const part of parts) {
-        const s = strokeOf(part, gaps, t.closed, labels, palette, w, o)
+        const s = strokeOf(part, gaps, t.closed, o)
         if (!s) continue
         found.push(s)
         near(s.sub, s.width / 2 + 0.8, (q, dir) => {
@@ -292,6 +378,7 @@ function findStrokes(
         })
       }
     }
+    joinRuns(found, o)
     // The net comes apart into lines, or it is something else (small text) and is left alone.
     for (const s of found)
       near(s.sub, s.width / 2 + 1.3, (q) => {
@@ -347,6 +434,50 @@ function settleInks(strokes: readonly Stroke[], o: ThinInkOptions): void {
   }
 }
 
+/**
+ * How much of each line the segmentation lost: points with no label of the line's ink on them or
+ * right beside them. The ink is the settled one. A white line half a pixel wide shows grey, and
+ * measured by what it shows its white label was "too strong" and the line counted as lost.
+ * `labels` are the ones that get traced: a net 0.9 px wide is labelled whole, and the step that
+ * heals stray pixels then takes it away.
+ */
+function setLost(strokes: readonly Stroke[], labels: Int32Array, palette: readonly PaletteColor[], img: Raster): void {
+  const { width: w, height: h } = img
+  for (const s of strokes) {
+    const u: Rgb = [s.ink[0] - s.ground[0], s.ink[1] - s.ground[1], s.ink[2] - s.ground[2]]
+    const own = palette.map(({ r, g, b }) => {
+      const share =
+        ((r - s.ground[0]) * u[0] + (g - s.ground[1]) * u[1] + (b - s.ground[2]) * u[2]) / dist(s.ink, s.ground) ** 2
+      // Well past the ink is another one: a grey line filed under the black outlines it runs into.
+      return share >= 0.5 && share <= 1.6
+    })
+    const isLost = ({ at }: TrackPoint): boolean => {
+      const x = Math.min(w - 1, Math.floor(at.x))
+      const y = Math.min(h - 1, Math.floor(at.y))
+      return ![
+        y * w + x,
+        y * w + Math.max(0, x - 1),
+        y * w + Math.min(w - 1, x + 1),
+        Math.max(0, y - 1) * w + x,
+        Math.min(h - 1, y + 1) * w + x,
+      ].some((p) => own[labels[p]])
+    }
+    let count = 0
+    let from: number | null = null
+    s.run = 0
+    for (const p of s.points) {
+      if (!isLost(p)) {
+        from = null
+        continue
+      }
+      count++
+      from ??= p.s
+      s.run = Math.max(s.run, Math.abs(p.s - from) + 1)
+    }
+    s.lost = count / s.points.length
+  }
+}
+
 /** Share of a pixel of a neighbouring colour under which a line may be a renderer's seam: two
  *  shapes that abut let up to a quarter of what lies beneath them through. */
 const SEAM = 0.3
@@ -364,8 +495,8 @@ function isSeam(s: Stroke, palette: readonly PaletteColor[]): boolean {
 
 // --- ends --------------------------------------------------------------------------------
 
-/** Farthest an end is moved (px). */
-const MAX_WALK = 24
+/** Farthest an end is moved (px), and on a dashed line, whose walk gives up sooner. */
+const MAX_WALK: readonly [number, number] = [24, 96]
 /** Widest line of another colour that a line is taken to run on behind (px). */
 const BEHIND = 4
 /** Longest stretch with ink on both sides that is another line crossing (px); more is a shape. */
@@ -396,7 +527,7 @@ function extendEnds(img: Raster, s: Stroke, o: ThinInkOptions): void {
     let to = 0
     let land: Rgb | null = null
     let inside = -1
-    for (let t = 0.25; t <= MAX_WALK; t += 0.25) {
+    for (let t = 0.25; t <= MAX_WALK[s.dashed ? 1 : 0]; t += 0.25) {
       const { at } = beyond(s.shape, atStart, t)
       if (at.x <= 0 || at.y <= 0 || at.x >= w || at.y >= h) {
         to = t
@@ -649,6 +780,63 @@ function paintOut(img: Raster, strokes: readonly Stroke[], kept: readonly Stroke
 
 // --- the whole step --------------------------------------------------------------------------
 
+const hexOf = (c: Rgb): string => `#${c.map((v) => v.toString(16).padStart(2, '0')).join('')}`
+
+interface DashedLine {
+  sub: SubPath
+  of: Stroke
+  dashes: Dashes
+}
+
+/** Periods this close (relative), and shares of dash, are one pattern. */
+const SAME_PERIOD = 0.03
+const SAME_SHARE = 0.05
+
+/**
+ * Dashed lines as strokes with a dash pattern, the lines of one ink and one pattern as one path. A
+ * dash is a few pixels long: outlined, a grid of them is thousands of nodes.
+ */
+function dashedItems(lines: readonly DashedLine[], first: number): PathItem[] {
+  const left = [...lines].sort((a, b) => b.of.length - a.of.length)
+  const items: PathItem[] = []
+  while (left.length > 0) {
+    const head = left[0]
+    const alike = left.filter(
+      ({ of, dashes }) =>
+        dist(of.ink, head.of.ink) === 0 &&
+        Math.abs(of.width - head.of.width) <= SAME_MASS * head.of.width &&
+        Math.abs(dashes.period - head.dashes.period) <= SAME_PERIOD * head.dashes.period &&
+        Math.abs(dashes.share - head.dashes.share) <= SAME_SHARE,
+    )
+    for (const l of alike) left.splice(left.indexOf(l), 1)
+    const total = alike.reduce((s, l) => s + l.of.length, 0)
+    const mean = (f: (l: DashedLine) => number): number => alike.reduce((s, l) => s + f(l) * l.of.length, 0) / total
+    const share = mean((l) => l.dashes.share)
+    // Lines of one pattern share its period; each keeps its own start.
+    const period = mean((l) => l.dashes.period)
+    items.push({
+      kind: 'path',
+      id: `line-${first + items.length}`,
+      fill: 'none',
+      fillRule: 'nonzero',
+      subPaths: alike.flatMap(({ sub, dashes }) => {
+        const start = dashes.start + ((dashes.share - share) * dashes.period) / 2
+        return dashedPath(sub, { ...dashes, period, share, start: ((start % period) + period) % period })
+      }),
+      stroke: {
+        color: hexOf(head.of.ink),
+        // The ink was measured with the gaps in it.
+        width: mean((l) => l.of.width) / share,
+        cap: 'butt',
+        join: 'miter',
+        dash: [share * period, (1 - share) * period],
+      },
+      visible: true,
+    })
+  }
+  return items
+}
+
 /** How near a line a remove marker has to be to mean the line (px). */
 const REMOVE_REACH = 2
 
@@ -679,6 +867,8 @@ export interface ThinInkRequest {
   locked?: readonly PaletteColor[]
   /** Points (px) whose line is taken out and not drawn. */
   remove?: readonly Vec[]
+  /** The labels as they get traced, when a later step still changes them. */
+  traced?: () => Int32Array
 }
 
 /**
@@ -691,17 +881,23 @@ export function peelThinInk(
   labels: Int32Array,
   palette: readonly PaletteColor[],
   minArea: number,
-  { locked, remove = [] }: ThinInkRequest = {},
+  { locked, remove = [], traced = () => labels }: ThinInkRequest = {},
   o: ThinInkOptions = DEFAULT_THIN_INK,
 ): ThinInk | null {
   const all = findStrokes(img, ridgeMap(img, o), labels, palette, o)
-  if (!all.some((s) => s.lost >= LOST_MIN)) return null
+  if (all.length === 0) return null
   settleInks(all, o)
+  setLost(all, traced(), palette, img)
+  // By ink: the lines of one drawing are drawn alike.
+  const missed = all.filter((s) => s.lost >= LOST_MIN && s.run >= LOST_RUN)
+  const isDrawn = (s: Stroke): boolean =>
+    (s.lost >= LOST_MIN || s.run >= HOLE) && missed.some((m) => dist(m.ink, s.ink) === 0)
+  if (missed.length === 0) return null
   for (const s of all) extendEnds(img, s, o)
-  const kept = all.filter((s) => s.lost < LOST_MIN)
+  const kept = all.filter((s) => !isDrawn(s))
   let strokes = all.filter(
     (s) =>
-      s.lost >= LOST_MIN &&
+      isDrawn(s) &&
       s.width >= WIDTHS[0] &&
       s.width <= WIDTHS[1] &&
       s.reach >= o.minReach &&
@@ -717,6 +913,8 @@ export function peelThinInk(
   for (const s of strokes) s.sub = pathOf(s.shape) ?? s.sub
   if (strokes.length === 0) return null
   const byInk = new Map<string, SubPath[]>()
+  const dashed: DashedLine[] = []
+  const solid: { sub: SubPath; of: Stroke }[] = []
   const removed: Vec[] = []
   for (const { sub, of } of joinPaths(strokes, corners)) {
     const hits = remove.filter((m) =>
@@ -726,8 +924,26 @@ export function peelThinInk(
       removed.push(...hits)
       continue
     }
-    const hex = `#${of.ink.map((v) => v.toString(16).padStart(2, '0')).join('')}`
-    byInk.set(hex, [...(byInk.get(hex) ?? []), ...ribbon(sub, of.width)])
+    const dashes = of.dashed ? readDashes(img, sub, of.ground, of.peak) : null
+    if (dashes) dashed.push({ sub, of, dashes })
+    else solid.push({ sub, of })
+  }
+  // A line too short to show its pattern, or one that begins it anew on the way, has that of the others.
+  const patterns = [...dashed].sort((a, b) => b.of.length - a.of.length)
+  const alike = (of: Stroke): DashedLine | undefined =>
+    patterns.find(
+      (d) => Math.abs(d.of.width - of.width) <= SAME_MASS * of.width && dist(d.of.ground, of.ground) <= o.ground,
+    ) ?? patterns.find((d) => Math.abs(d.of.width - of.width) <= SAME_MASS * of.width)
+  const runs = (l: { sub: SubPath; of: Stroke }): DashedLine[] | null => {
+    const like = alike(l.of)
+    const found = like && readRuns(img, l.sub, l.of.ground, l.of.peak, like.dashes.period)
+    return found ? found.map((r) => ({ ...r, of: l.of })) : null
+  }
+  const lines = dashed.flatMap((d) => runs(d) ?? [d])
+  for (const l of solid) {
+    const found = runs(l)
+    if (found) lines.push(...found)
+    else byInk.set(hexOf(l.of.ink), [...(byInk.get(hexOf(l.of.ink)) ?? []), ...ribbon(l.sub, l.of.width)])
   }
   const items = [...byInk].map(
     ([fill, subPaths], i): PathItem => ({
@@ -739,5 +955,6 @@ export function peelThinInk(
       visible: true,
     }),
   )
+  items.push(...dashedItems(lines, items.length))
   return { base: paintOut(img, strokes, kept, o), items, removed }
 }

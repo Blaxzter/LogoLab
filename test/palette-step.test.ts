@@ -38,3 +38,14 @@ test('any other step leaves the palette alone, and its identity with it', () => 
   const before = doc(['#ff0000'], ['#0000ff', 128 / 255])
   assert.equal(paletteAfterStep(palette, before, doc(['#0000ff', 128 / 255])), palette)
 })
+
+test('the opacity of a stroked line counts like a fill', () => {
+  const dashed = (opacity?: number): EditableDoc => {
+    const d = doc(['none'])
+    const [line] = d.items
+    if (line.kind === 'path') line.stroke = { color: '#808080', width: 1, dash: [3, 2], opacity }
+    return d
+  }
+  const grey = { r: 128, g: 128, b: 128 }
+  assert.deepEqual(paletteAfterStep([grey], dashed(), dashed(0.4)), [{ ...grey, a: 102 }])
+})

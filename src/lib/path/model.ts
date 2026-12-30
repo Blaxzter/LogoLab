@@ -1900,6 +1900,15 @@ export function representativePaint(item: PathItem): string {
   return isStrokeOnly(item) ? (item.stroke?.color ?? '#000000') : item.fill
 }
 
+/** The opacity of that colour, and the path with another one (undefined is opaque). */
+export function paintOpacity(item: PathItem): number {
+  return (isStrokeOnly(item) ? item.stroke?.opacity : item.fillOpacity) ?? 1
+}
+
+export function withPaintOpacity(item: PathItem, opacity: number | undefined): PathItem {
+  return isStrokeOnly(item) ? { ...item, stroke: { ...item.stroke!, opacity } } : { ...item, fillOpacity: opacity }
+}
+
 /** Path / node / distinct-fill counts over the visible PathItems. */
 export function docStats(doc: EditableDoc): { paths: number; nodes: number; colors: number } {
   let paths = 0

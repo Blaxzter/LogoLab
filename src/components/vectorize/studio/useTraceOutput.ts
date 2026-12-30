@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react'
 import { hexToRgb, normalizeHex } from '../../../lib/colorUtils'
-import { docStats, serializeTrace, svgPathCount } from '../../../lib/path/model'
+import { docStats, paintOpacity, representativePaint, serializeTrace, svgPathCount } from '../../../lib/path/model'
 import type { EditableDoc } from '../../../lib/path/types'
 import { forceColorDoc } from './forceColorDoc'
 
@@ -32,9 +32,9 @@ export function useTraceOutput({
     const out: { r: number; g: number; b: number; a?: number }[] = []
     for (const it of doc.items) {
       if (it.kind !== 'path' || it.gradient) continue
-      const hex = normalizeHex(it.fill === 'none' && it.stroke ? it.stroke.color : it.fill)
+      const hex = normalizeHex(representativePaint(it))
       if (!hex) continue
-      const a = it.fillOpacity !== undefined && it.fillOpacity < 1 ? Math.round(it.fillOpacity * 255) : 255
+      const a = Math.min(255, Math.round(paintOpacity(it) * 255))
       const key = `${hex}-${a}`
       if (seen.has(key)) continue
       seen.add(key)

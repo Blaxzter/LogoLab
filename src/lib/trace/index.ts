@@ -11,7 +11,7 @@
 
 import type { VectorizeOptions } from '../../types'
 import type { EditableDoc, GradientFill, PathItem, SubPath } from '../path/types'
-import type { TraceProgress, QuantizeResult } from './types'
+import type { PaletteColor, QuantizeResult, TraceProgress } from './types'
 import { segmentImage, DEFAULT_SEGMENT_OPTIONS, type SegmentOptions } from './segment.ts'
 import { despeckleComponents, segmentFlatPalette, type PaletteSegmentOptions } from './paletteSegment.ts'
 import { fitPaintLadder, type GlowStack, type PaintLadderResult, type RegionSamples } from './gradient.ts'
@@ -29,6 +29,7 @@ import { planarBeautify } from './planarBeautify.ts'
 import { peelThinInk } from './thinInk.ts'
 import { carryLabels, countLabels, joinDivided, joinSamples, keepRegions } from './keptRegions.ts'
 import { weldConvergedJunctions } from './planarReseat.ts'
+import { representativePaint, withPaintOpacity } from '../path/model.ts'
 import { materializeRegion, edgeMap } from '../path/topology.ts'
 import { stackRegions, type StackLayer, type StackResult } from './planarStack.ts'
 
@@ -332,6 +333,45 @@ function healDebris(
     }
     return total === 0 || moved * 2 >= total
   }
+}
+
+/**
+ * healColorSpikes, and the floor again on what it leaves.
+ *
+ * Healing peels pixels off a thin strand (JPEG ringing along an edge is the usual
+ * one: a 1px line of the darkest ink, long enough to pass the palette despeckle)
+ * and leaves the rest of it as 1–5px islands. Each would trace as a zero-width
+ * needle loop — hundreds of invisible, unclickable subpaths on one colour — so
+ * re-apply the palette floor (same area, same flat-interior veto). Everything
+ * heal did not touch already passed that floor, so this only removes its debris.
+ * The debris goes to the neighbour it is the COLOUR of, not the one it borders
+ * most: a strand between two regions borders both, and the wrong side bulges.
+ *
+ * Only the remains of a component heal mostly DISSOLVED count as debris. Heal also
+ * clips a pixel or two off regions that otherwise survive — at 256px the tip of
+ * petals' thin lens is one such pixel — and dissolving that is taking art, not
+ * noise (the fit around the junction it sat at lost 0.1px chamfer).
+ */
+function healSpikes(
+  labels: Int32Array,
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  palette: PaletteColor[],
+  options: PaletteSegmentOptions | null,
+): Int32Array {
+  const spiked = healColorSpikes(labels, data, width, height, palette)
+  if (spiked === labels || !options) return spiked
+  return despeckleComponents(
+    spiked,
+    width,
+    height,
+    options.minRegionArea,
+    options.regionEvidence !== false ? { data, palette } : undefined,
+    { data, palette },
+    options.dissolve !== 'mean',
+    healDebris(labels, spiked, width, height, options.minRegionArea),
+  )
 }
 
 /** Map the user fidelity dial onto the beautify pass. */
@@ -673,6 +713,10 @@ export async function traceImage(
       : peelThinInk(source, found.labels, found.palette, paletteOptions.minRegionArea, {
           locked: usedLockedPalette ? locked : undefined,
           remove: (options.markers ?? []).filter((m) => m.remove).map((m) => ({ x: m.x * width, y: m.y * height })),
+          traced: () =>
+            options.gradients !== false && !usedLockedPalette
+              ? found.labels
+              : healSpikes(found.labels, source.data, width, height, found.palette, paletteOptions),
         })
   if (thin) {
     const { palette } = regions.q
@@ -758,36 +802,12 @@ export async function traceImage(
     thin?.removed.some((r) => r.x === m.x * width && r.y === m.y * height) ?? false
   const regionMarkers = thin ? { ...options, markers: options.markers?.filter((m) => !onLine(m)) } : options
   const removed = applyRemoveMarkers(regionMarkers, q.labels, width, height, bg)
-  // Heal mis-grouped pixels (see healColorSpikes). Skipped for gradient art, and for
+  // Heal mis-grouped pixels (see healSpikes). Skipped for gradient art, and for
   // a locked palette, where every pixel is by construction its nearest locked colour.
-  const spiked =
-    gradientsOn || usedLockedPalette ? removed : healColorSpikes(removed, picture.data, width, height, q.palette)
-  // Healing peels pixels off a thin strand (JPEG ringing along an edge is the usual
-  // one: a 1px line of the darkest ink, long enough to pass the palette despeckle)
-  // and leaves the rest of it as 1–5px islands. Each would trace as a zero-width
-  // needle loop — hundreds of invisible, unclickable subpaths on one colour — so
-  // re-apply the palette floor (same area, same flat-interior veto). Everything
-  // heal did not touch already passed that floor, so this only removes its debris.
-  // The debris goes to the neighbour it is the COLOUR of, not the one it borders
-  // most: a strand between two regions borders both, and the wrong side bulges.
-  //
-  // Only the remains of a component heal mostly DISSOLVED count as debris. Heal also
-  // clips a pixel or two off regions that otherwise survive — at 256px the tip of
-  // petals' thin lens is one such pixel — and dissolving that is taking art, not
-  // noise (the fit around the junction it sat at lost 0.1px chamfer).
   const healed =
-    spiked !== removed && paletteOpts
-      ? despeckleComponents(
-          spiked,
-          width,
-          height,
-          paletteOpts.minRegionArea,
-          paletteOpts.regionEvidence !== false ? { data: picture.data, palette: q.palette } : undefined,
-          { data: picture.data, palette: q.palette },
-          paletteOpts.dissolve !== 'mean',
-          healDebris(removed, spiked, width, height, paletteOpts.minRegionArea),
-        )
-      : spiked
+    gradientsOn || usedLockedPalette
+      ? removed
+      : healSpikes(removed, picture.data, width, height, q.palette, paletteOpts)
   // Experimental background layer separation (backgroundGradient, gradients off):
   // the border-seeded set of bands that one gradient explains is relabeled into a
   // single region painted with that gradient, so band boundaries and the junctions
@@ -945,7 +965,10 @@ export async function traceImage(
       })
     }
   }
-  if (thin) items.push(...thin.items)
+  for (const item of thin?.items ?? []) {
+    const own = locked?.find((c) => rgbToHex(c.r, c.g, c.b) === representativePaint(item).toLowerCase())
+    items.push(usedLockedPalette && own?.a !== undefined && own.a < 255 ? withPaintOpacity(item, own.a / 255) : item)
+  }
   stage('materialize')
   return { viewBox: [0, 0, width, height], items, topology }
 }
