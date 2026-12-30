@@ -1,9 +1,10 @@
-// Main-thread client for the fidelity worker. Same shape as traceOffThread: one
-// worker per call, terminated on finish/error/abort, so cancelling is instant and
-// there is no shared state to reset between two scores.
+// Main-thread client for the fidelity worker, over the same runner as the trace's
+// (lib/worker/workerJob.ts): one worker per call, so cancelling is instant and there
+// is no shared state to reset between two scores.
 
 import type { EditableDoc } from '../path/types'
 import type { ScoreReq, ScoreRes } from './fidelity.worker.ts'
+import { runWorkerJob } from '../worker/workerJob.ts'
 
 /**
  * The studio's score: the two numbers, the heat, and the buffers the
@@ -37,46 +38,23 @@ export function scoreOffThread(
   scale: number,
   signal?: AbortSignal,
 ): Promise<TraceScore> {
-  return new Promise<TraceScore>((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new DOMException('Aborted', 'AbortError'))
-      return
-    }
-    const worker = new Worker(new URL('./fidelity.worker.ts', import.meta.url), { type: 'module' })
-
-    const onAbort = () => {
-      cleanup()
-      reject(new DOMException('Aborted', 'AbortError'))
-    }
-    function cleanup() {
-      worker.terminate()
-      signal?.removeEventListener('abort', onAbort)
-    }
-    signal?.addEventListener('abort', onAbort)
-
-    worker.onmessage = (e: MessageEvent) => {
-      const msg = e.data as ScoreRes | { type: 'error'; message: string }
-      cleanup()
-      if (msg.type === 'result') {
-        const { meanDeltaE, p95DeltaE, width, height, heat, de, render, source } = msg
-        resolve({ meanDeltaE, p95DeltaE, width, height, heat, de, render, source })
-      } else {
-        reject(new Error(msg.message))
+  return runWorkerJob<TraceScore, ScoreRes>({
+    label: 'Fidelity worker',
+    create: (Worker) => new Worker(new URL('./fidelity.worker.ts', import.meta.url), { type: 'module' }),
+    request: () => {
+      // Transfer a copy: the caller keeps its ImageData for the next score.
+      const data = new Uint8ClampedArray(source.data)
+      const message: ScoreReq = {
+        type: 'score',
+        doc,
+        source: { width: source.width, height: source.height, data },
+        scale,
       }
-    }
-    worker.onerror = (e) => {
-      cleanup()
-      reject(new Error(e.message || 'Fidelity worker failed'))
-    }
-
-    // Transfer a copy: the caller keeps its ImageData for the next score.
-    const data = new Uint8ClampedArray(source.data)
-    const req: ScoreReq = {
-      type: 'score',
-      doc,
-      source: { width: source.width, height: source.height, data },
-      scale,
-    }
-    worker.postMessage(req, [data.buffer])
+      return { message, transfer: [data.buffer] }
+    },
+    read: ({ meanDeltaE, p95DeltaE, width, height, heat, de, render, source }) => ({
+      result: { meanDeltaE, p95DeltaE, width, height, heat, de, render, source },
+    }),
+    signal,
   })
 }

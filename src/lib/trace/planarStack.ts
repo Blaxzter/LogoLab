@@ -949,8 +949,12 @@ function bbox(poly: Vec[]): Box {
   return { x0, y0, x1, y1 }
 }
 
-/** Cheap pre-gate for loopInside: the inner box within the outer one (a little slack). */
+/** How far a hole may reach out of the loop it lies in: where the two meet at a point, the
+ *  boundary solve moves each one's vertex by up to 1.5 px on its own. At no slack a wedge whose tip
+ *  stood 2 px past its page's corner had no page, and the page was painted over it (px). */
+const BOX_SLACK = 3
+/** Cheap pre-gate for loopInside: the inner box within the outer one, give or take. */
 function boxInside(a: Box, b: Box): boolean {
-  const e = 1e-6
+  const e = BOX_SLACK
   return a.x0 >= b.x0 - e && a.y0 >= b.y0 - e && a.x1 <= b.x1 + e && a.y1 <= b.y1 + e
 }

@@ -21,7 +21,13 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { watchHandover, HANDOVER_GRACE_MS, type ControllerSource } from '../src/pwa/handover.ts'
+import {
+  watchHandover,
+  newerBuild,
+  HANDOVER_GRACE_MS,
+  type ControllerSource,
+  type UpdatableRegistration,
+} from '../src/pwa/handover.ts'
 
 /** A stand-in for `navigator.serviceWorker` we can drive by hand. */
 function container(controlled: boolean) {
@@ -127,4 +133,42 @@ test('the page reloads once, however many things say so', () => {
   sw.handOver() // a second tab's worker, another claim
   clock.fire()
   assert.equal(reloads(), 1)
+})
+
+// Reloading because the app's own files are gone from the server (issue #77). The old worker
+// answers the reload from the old build's shell, so without fetching the new build first the
+// user lands on the same page with the same file missing.
+
+/** A registration whose `update()` finds a new build, still installing. */
+function registrationWith(outcome: 'installed' | 'redundant' | 'never' | 'none' | 'offline') {
+  const installing = Object.assign(new EventTarget(), { state: 'installing' })
+  const next = worker()
+  const reg = { waiting: null as ReturnType<typeof worker> | null, installing: null as typeof installing | null }
+  const update = async () => {
+    if (outcome === 'offline') throw new TypeError('Failed to update a ServiceWorker')
+    if (outcome === 'none') return
+    reg.installing = installing
+    if (outcome === 'never') return
+    setTimeout(() => {
+      installing.state = outcome
+      reg.installing = null
+      if (outcome === 'installed') reg.waiting = next
+      installing.dispatchEvent(new Event('statechange'))
+    }, 5)
+  }
+  return { reg: Object.assign(reg, { update }) as unknown as UpdatableRegistration, next }
+}
+
+test('a reload for missing files waits for the new build to install', async () => {
+  const { reg, next } = registrationWith('installed')
+  assert.equal(await newerBuild(reg, () => {}), next)
+})
+
+test('…and never waits for a build that is not coming', async () => {
+  for (const outcome of ['none', 'offline', 'redundant'] as const) {
+    assert.equal(await newerBuild(registrationWith(outcome).reg, () => {}), null, outcome)
+  }
+  assert.equal(await newerBuild(null, () => {}), null, 'no service worker at all')
+  // An install that hangs is cut off by the grace timer.
+  assert.equal(await newerBuild(registrationWith('never').reg, (fn) => void setTimeout(fn, 5)), null)
 })

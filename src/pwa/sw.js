@@ -69,6 +69,20 @@ async function unredirected(response) {
   })
 }
 
+/**
+ * True for the host's stand-in for a missing file: the app's HTML, with status 200, under the
+ * URL of a script or an image. The SPA fallback answers that way for any path it does not have,
+ * for example a chunk of this build while another deploy is going out.
+ *
+ * Never store one and never serve one. Cached under the trace worker's URL it made every trace
+ * fail with "Trace worker failed", reload or not, until the next build (issue #77).
+ */
+function isStandIn(url, response) {
+  const file = /\.([a-z0-9]+)$/i.exec(new URL(url, self.location.origin).pathname)
+  if (!file || /^html?$/i.test(file[1])) return false
+  return (response.headers.get('content-type') ?? '').startsWith('text/html')
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
@@ -81,7 +95,7 @@ self.addEventListener('install', (event) => {
         PRECACHE_URLS.map(async (url) => {
           try {
             const response = await fetch(new Request(url, { cache: 'reload' }))
-            if (!response.ok) throw new Error(`precache ${url}: ${response.status}`)
+            if (!response.ok || isStandIn(url, response)) throw new Error(`precache ${url}: ${response.status}`)
             await cache.put(url, await unredirected(response))
           } catch {
             /* skip this one; the runtime cache picks it up on first use */
@@ -180,7 +194,8 @@ self.addEventListener('fetch', (event) => {
  */
 async function serveAsset(request) {
   const hit = await caches.match(request, MATCH)
-  if (hit) return hit
+  // The second half is recovery, for entries an older worker stored.
+  if (hit && !isStandIn(request.url, hit)) return hit
 
   let response
   try {

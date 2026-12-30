@@ -13,6 +13,7 @@ import { useDialogFocus } from '../../hooks/useDialogFocus'
 import { useCheckerClass, useTraceSource } from '../../state/store'
 import { getImageData } from '../../lib/image'
 import { DEFAULT_VECTORIZE_OPTIONS, traceImage } from '../../lib/trace'
+import { failureAdvice } from '../../lib/report/failureAdvice'
 import { canTraceOffThread, traceImageOffThread } from '../../lib/trace/traceOffThread'
 import { docStats, serializeDoc } from '../../lib/path/model'
 import { usePanZoom, type PanZoom } from '../../hooks/usePanZoom'
@@ -116,9 +117,9 @@ export function ControlInfoDialog({ controlId, onClose }: { controlId: string; o
         if (runId !== runIdRef.current) return
         liveCache.current.set(src, out)
         setLiveResults(out)
-      } catch {
+      } catch (err) {
         if (runId === runIdRef.current) {
-          setLiveError('Could not render a live preview for this image.')
+          setLiveError(failureAdvice(err)?.message ?? 'Could not render a live preview for this image.')
         }
       } finally {
         if (runId === runIdRef.current) setLiveBusy(false)

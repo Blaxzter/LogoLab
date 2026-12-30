@@ -24,6 +24,8 @@ import {
   resetFailureNotices,
   subscribeFailure,
 } from '../src/lib/report/failureNotice.ts'
+import { failureAdvice } from '../src/lib/report/failureAdvice.ts'
+import { WorkerFailure } from '../src/lib/worker/workerJob.ts'
 
 beforeEach(() => resetFailureNotices())
 
@@ -96,4 +98,27 @@ test('clearing or dismissing nothing is a no-op, not a notification', () => {
   clearFailure()
   dismissFailure()
   assert.equal(beats, 0)
+})
+
+test('a failure with a way out is not silenced by closing it', () => {
+  // Closing "check your connection, then try again" answers no question. Remembered as a no, the
+  // next failed trace on a phone (which has no status line) would end in nothing at all.
+  const recovery = { kind: 'reload' } as const
+  raiseFailure('the vectorizer', 'Reload to continue.', new Error('a'), recovery)
+  assert.equal(getFailure()?.recovery, recovery)
+  dismissFailure()
+  assert.equal(getFailure(), null)
+  raiseFailure('the vectorizer', 'Reload to continue.', new Error('b'), recovery)
+  assert.notEqual(getFailure(), null)
+})
+
+test('a worker that never started is not blamed on the image or the settings', () => {
+  const advice = (kind: ConstructorParameters<typeof WorkerFailure>[0]) => failureAdvice(new WorkerFailure(kind, 'x'))
+  assert.equal(advice('outdated')?.recovery, 'reload', 'only a new page gets files that exist')
+  assert.equal(advice('unreachable')?.recovery, 'retry')
+  assert.equal(advice('blocked')?.recovery, 'reload')
+  assert.equal(advice('memory')?.recovery, null, 'the same image would run out again')
+  // The tracer's own errors keep the caller's sentence and the question whether to report.
+  assert.equal(advice('threw'), null)
+  assert.equal(failureAdvice(new Error('SVG could not be parsed')), null)
 })

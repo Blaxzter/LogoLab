@@ -12,6 +12,8 @@ import { useDialogFocus } from '../../hooks/useDialogFocus'
 import { useCheckerClass, useLogo } from '../../state/store'
 import { Tooltip } from '../ui/Tooltip'
 import { getImageData } from '../../lib/image'
+import { logError } from '../../lib/report/errorLog'
+import { failureAdvice } from '../../lib/report/failureAdvice'
 import { analyzeImageOffThread, type OffThreadAnalysis } from '../../lib/trace/traceOffThread'
 import { labelColor } from '../../lib/trace/stageViz'
 import { analyzeRampiness, type RampinessReport } from '../../lib/trace'
@@ -73,7 +75,8 @@ export function PipelineExplainer({
         setAnalysis(result)
       } catch (e) {
         if (e instanceof DOMException && e.name === 'AbortError') return
-        setError(String(e))
+        logError('explainer', e)
+        setError(failureAdvice(e)?.message ?? String(e))
       }
     })()
     return () => controller.abort()

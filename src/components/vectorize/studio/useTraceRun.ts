@@ -7,7 +7,8 @@ import { docStats, parseSvg } from '../../../lib/path/model'
 import type { EditableDoc } from '../../../lib/path/types'
 import type { TraceScore } from '../../../lib/render/scoreOffThread'
 import { logError } from '../../../lib/report/errorLog'
-import { clearFailure, raiseFailure } from '../../../lib/report/failureNotice'
+import { failureAdvice } from '../../../lib/report/failureAdvice'
+import { clearFailure, getFailure, raiseFailure } from '../../../lib/report/failureNotice'
 import { toImageData, upscaleImageData } from '../../../lib/sheet/crop'
 import { repaintDoc } from '../../../lib/sheet/traceTile'
 import { cleanSvg } from '../../../lib/export/svgClean'
@@ -83,6 +84,8 @@ export function useTraceRun({
   // Pending debounced auto-run timer, shared so Stop can cancel it (otherwise a
   // re-trace armed just before Stop fires ~DEBOUNCE_MS later and clobbers the doc).
   const autoRunTimerRef = useRef<number | null>(null)
+  /** The newest `run`: a "Try again" pressed later must use the settings of that moment. */
+  const runRef = useRef<(() => Promise<void>) | null>(null)
   /** A trace is running, or was armed and dropped by the change being handled. */
   const dueRef = useRef(false)
   // Read at run start rather than a dependency of `run`: the key moves with the
@@ -211,11 +214,22 @@ export function useTraceRun({
       if (err instanceof DOMException && err.name === 'AbortError') return
       logError('trace', err)
       if (runId === runIdRef.current) {
-        const message = 'Could not vectorize this image. Try other settings or another file.'
+        // A tracer that never started says nothing about the image or the settings.
+        const advice = failureAdvice(err)
+        const message = advice?.message ?? 'Could not vectorize this image. Try other settings or another file.'
         setError(message)
         setFailure(err)
-        // Also ask whether to report it; the status line alone is easy to miss.
-        raiseFailure('the vectorizer', message, err)
+        // Also a toast: the status line is easy to miss, and narrow windows have none.
+        raiseFailure(
+          'the vectorizer',
+          message,
+          err,
+          advice?.recovery === 'reload'
+            ? { kind: 'reload' }
+            : advice?.recovery === 'retry'
+              ? { kind: 'retry', run: () => void runRef.current?.() }
+              : undefined,
+        )
       }
     } finally {
       if (runId === runIdRef.current) {
@@ -236,6 +250,8 @@ export function useTraceRun({
     historyReset,
     handleSelectPath,
   ])
+
+  runRef.current = run
 
   // Cancel an in-flight trace: clear any pending debounced auto-run (it would
   // otherwise replace the doc shortly after), bump the run id so late results are
@@ -286,7 +302,14 @@ export function useTraceRun({
     }
   }, [run])
 
-  useEffect(() => () => abortRef.current?.abort(), [])
+  useEffect(
+    () => () => {
+      abortRef.current?.abort()
+      // A "Try again" left on screen would have no studio to run in.
+      if (getFailure()?.recovery?.kind === 'retry') clearFailure()
+    },
+    [],
+  )
 
   return {
     staleEdits,

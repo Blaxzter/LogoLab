@@ -5,7 +5,7 @@
 
 import { create } from 'zustand'
 import { flushSession } from '../lib/persist/session'
-import { watchHandover, type Handover } from './handover'
+import { newerBuild, watchHandover, type Handover } from './handover'
 
 /** The `beforeinstallprompt` event, which TypeScript's DOM lib doesn't model. */
 interface InstallPromptEvent extends Event {
@@ -24,6 +24,8 @@ interface PwaState {
   installPrompt: InstallPromptEvent | null
   /** Take the waiting build and reload onto it. */
   update: () => void
+  /** Reload onto the newest build there is, fetching it first if need be. */
+  reloadToNewest: () => void
   /** Let the user wave the notice away without acting on it. */
   dismiss: () => void
   /** Show the browser's install dialog. */
@@ -48,6 +50,17 @@ export const usePwa = create<PwaState>((set, get) => ({
     // stalls, it is the only control that can apply the update.
     set({ updating: true })
     handover.take(registration?.waiting ?? null)
+  },
+
+  reloadToNewest: () => {
+    if (get().updating) return
+    flushSession()
+    if (!handover) {
+      location.reload()
+      return
+    }
+    set({ updating: true })
+    void newerBuild(registration).then((waiting) => handover?.take(waiting))
   },
 
   dismiss: () => set({ needRefresh: false, offlineReady: false }),

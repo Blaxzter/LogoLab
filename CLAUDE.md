@@ -380,9 +380,49 @@ comment says what each bought). Six things that are easy to undo:
 * **A cubic stays a graph over its chord** (`chordHandles`): a 4 px handle on a 1 px side
   draws a flap (dot-ladder @2048, the test that fails without it).
 
+**A shape Fidelity snapped is put back AFTER the solve** (`planarShapes.ts`, issue #79,
+benchmarks §49). Solved point by point, a circle Fidelity had made went back onto the wobble it
+was snapped away from, and the default had no visible effect. `keepShapes` fits every snapped
+circle, ellipse, ring and line to the outline the solve found and draws it there; edges that end
+on a ring are cut or lengthened to where they meet it. Eight things that are easy to undo:
+
+* **The solve knows nothing of shapes.** Tied inside it they shared one accept/reject and one
+  damping with every other edge, and letters elsewhere in the picture came out worse
+  (model-context-protocol 0.39 → 0.76 ΔE). Now an edge that shares no junction with a kept shape
+  is byte for byte what the solve made of it.
+* **The solved outline is the evidence** (`bearsOut`): it lies on the art to about 0.1 px. A
+  shape it strays from the same way on opposite sides (a letter's o), in one place only (Slack's
+  cut disc) or in a direction with no far side to compare (a rounded rectangle half behind
+  something: supertokens came out as two circles) is left as solved.
+* **How far a snap may reach goes by the shape's SIZE too** (`CIRCLE_REACH` 3 % of the radius,
+  `ELLIPSE_REACH` 1 %), at any Fidelity. A small letter's counter is within 1.5 px of a circle and 16 % off
+  it (khan_academy's "d" came out with a round hole); an unsteady disc is 1 to 2.5 % off. A lower default
+  is not the same thing: at 0.5 px more logos got worse than better.
+* **A centre or radius is shared only within 0.1 px or the circles' own unsteadiness**
+  (`shareWithin`): a hole half a pixel off centre in a 24 px icon was drawn there.
+* **A shape that would kink a smooth junction or cross an edge is dropped**, and the graph goes
+  back to the solved one before the rest are tried again. At the frame no kink is counted.
+* **A kept ring's junctions go back onto the raster's frame** (`offFrame`, `onFrame`): beautify
+  moves them radially, up to 1.5 px inside, and the page shows through. They slide along it only
+  where nothing but the frame ends there (the line between Chrome's green and yellow was taken
+  along). A ring that is NOT kept keeps its strip; moving the junction alone measured worse.
+* **The way round an arc comes from its sweep, not from a point on it.** A piece of a few pixels at
+  the frame turned into the rest of the ring, and the disc was gone (deepinfra-icon).
+* **Rounded polygons (`fillet.ts`) are not put back**: the solve moves them closer to the art.
+
 Stacked completions (`planarStack.ts`) are built after the solve, so neither the guard nor the
 trim sees them. The pairs: `-boundary-solve`, `-crossing-guard`, `-solve-reach`, `-loop-guard`,
-`-local-guard`, `-ear-trim`.
+`-local-guard`, `-ear-trim`, `-fidelity-hold`.
+
+## No `Math.pow` and no `**` but a square on the trace path
+
+Their last bits come from the platform's C library, and the solve grows a last bit into pixels
+(benchmarks §48, issue #73): `u ** 3` in the cubic fit gave Windows and Linux different SVGs.
+Write products out; the sRGB curve has ONE copy, `src/lib/srgb.ts`, in + − × ÷ only (`exp` and
+`log` differ on arm64). `test/deterministic-math.test.ts` walks the import graph for powers and
+hashes one solved trace: after a tracer change put the new hash in, on Windows or Linux, and if
+CI then disagrees, something platform-dependent came in. The control previews can be regenerated
+on either x64 platform.
 
 ## A blend in several directions is a LAYERED paint, and every layer has a price
 
@@ -434,6 +474,44 @@ tracer, and the pair shows it on both sides.
 What it does not do (§47.7): the fit stops at a joint local optimum (2.6 to 3.6 ΔE on a field
 built exactly from the model), Google Meet's blurred glow keeps the rim the segmenter draws,
 and an overlay still duplicates its outline (one outline with several paints is a model change).
+
+## Thin lines in colour art are taken OUT before the regions and drawn back over them
+
+`src/lib/trace/thinInk.ts` + `thinInk/` (benchmarks §50, issue #67). A line about a pixel wide is
+lost by both colour segmenters: the palette files its colour under another edge's anti-aliasing,
+the smoothness path floods it. So lost lines are read off the raster (same ground on BOTH sides,
+which an edge's anti-aliasing never has), painted out of the picture, and drawn over the regions
+as filled ribbons (`line-<i>`, one path per ink). No lost line, no change: the trace is
+byte-identical. `before-thin-lines` ⇄ `after-thin-lines` is the pair; the fixtures are `thin-grid`
+(dashed, on outlined wedges) and `thin-table` (on the pixel grid). Ten things easy to undo:
+
+* **A line is FOLLOWED, not skeletonised** (`track.ts`): a step a pixel, re-centred on the ink
+  across it, its direction carried through crossings and dash gaps. The first version ran the
+  centreline engine over an upscaled mask: wavy lines, split at every crossing, a cross with
+  diagonals lost.
+* **Its ink is what lies ACROSS it, integrated**, never a pixel's contrast. A 1px line between two
+  pixel rows shows half its colour twice, and a contrast test kept or dropped a grid by its
+  offset. The COLOUR comes from the strongest reading of the lines of that ink (`settleInks`), not
+  from a palette label: #888 beside black has the label black and was drawn black.
+* **It is fitted as a line, then an arc, then a curve** (`stroke.ts`), near-upright ones snapped. An end
+  stops at the edge of a shape of its own ink, or painting the line out cuts the shape in two.
+* **What is no line**: one that tapers (a shape's tip), one with even ground along less than 60%
+  of it (a checkerboard's diagonal), a net that does not come apart into lines, and any ink whose
+  farthest line reaches under 64 px: those are small letters, and two of a word are worse than
+  none. Each was a visible false positive on the corpora first.
+* **A shape of the line's own ink is never painted out** (`solidInk`: where a block wider than the line
+  fits, with its rim). A grid line along a filled cell IS the cell's edge; every filled cell came
+  back smaller with a white gap round it, and ΔE still improved, so no score showed it.
+* **A ribbon's sides are fitted to the true offset** (`offsetCurve`), handle by handle. Scaled with
+  the chord, both sides of an S closed up on one flank (0.24 to 1.38 px on a 1.2 px wave).
+* **A line the segmentation KEPT stays a region** (`lost`): redrawing it moved what was already right.
+* **Everything after the segmentation reads `picture`, not `imageData`** (the source without
+  the lines). A step that reads the source again sees a line where no region has one.
+* **The regions are carried over, on both colour paths, never found again** (`keptRegions.ts`). The
+  palette is seeded from a hash of the pixels and the smoothness path regroups far from any line,
+  so a second segmentation changed shapes nowhere near one. Cells that only a line divided are
+  joined (`joinDivided`); a flat shape the greys crowded out of the palette gets its colour there.
+* **Judge a change here by how many traces MOVE**, and look at each, not by the case it fixes.
 
 ## Line art traces as STROKES — the centreline engine, and its own lane
 
@@ -1126,6 +1204,21 @@ the real `sw.js` against a fetch that redirects the way production does.
 
 Neither `vite dev` nor `vite preview` redirects `/index.html`, so this reproduces **only**
 against the deployed host — which is why a local check is not evidence here.
+
+### A missing file comes back as HTML with status 200
+
+The SPA fallback answers any path the deploy does not have with the app's HTML. `response.ok` is
+true for it, so `install` and `serveAsset` both ask `isStandIn` before storing or serving a file:
+cached under the trace worker's URL, that page failed every trace until the next build (#77,
+benchmarks §52). In the app a worker whose script does not load is an `error` event with NO
+message, whatever the reason; `src/lib/worker/workerJob.ts` is the one place that tells the
+reasons apart and retries. Two things there are easy to undo:
+
+* **`create: (Worker) => new Worker(new URL('./x.worker.ts', import.meta.url), …)`**: the
+  parameter shadows the global on purpose (it is how the built URL is learned), and the text has
+  to stay literal or the bundler does not emit the worker.
+* **An `outdated` script reloads through `reloadToNewest`, not `location.reload()`**: the service
+  worker answers a plain reload from the old shell, with the same file missing.
 
 ### “A new version is ready” must end in a reload
 

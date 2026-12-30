@@ -11,7 +11,7 @@
 
 import type { VectorizeOptions } from '../../types'
 import type { EditableDoc, GradientFill, PathItem, SubPath } from '../path/types'
-import type { TraceProgress, QuantizeResult } from './types'
+import type { PaletteColor, QuantizeResult, TraceProgress } from './types'
 import { segmentImage, DEFAULT_SEGMENT_OPTIONS, type SegmentOptions } from './segment.ts'
 import { despeckleComponents, segmentFlatPalette, type PaletteSegmentOptions } from './paletteSegment.ts'
 import { fitPaintLadder, type GlowStack, type PaintLadderResult, type RegionSamples } from './gradient.ts'
@@ -19,6 +19,7 @@ import { DEFAULT_BEAUTIFY_OPTIONS, type BeautifyOptions } from './beautify.ts'
 import { uniteBackgroundGradient, type BackgroundUnion } from './backgroundLayer.ts'
 import { tracePlanar, type PlanarTrace } from './planarAssemble.ts'
 import { solveBoundaries, type SolveColor, type SolveImage } from './planarSolve.ts'
+import { keepShapes, type SnappedShapes } from './planarShapes.ts'
 import { underlapTiledEdges } from './planarUnderlap.ts'
 import { monoLabels, MONO_INK, MONO_PAPER } from './mono.ts'
 import { hasOpaqueBorder, paperColor, paperItem } from '../path/paper.ts'
@@ -26,7 +27,10 @@ import { traceCenterline } from './centerline/index.ts'
 import { colourInkCut, paintStrokes } from './centerline/colour.ts'
 import { type PlanarFitOptions, DEFAULT_PLANAR_FIT, FLAT_LINE_COST } from './planarFit.ts'
 import { planarBeautify } from './planarBeautify.ts'
+import { peelThinInk } from './thinInk.ts'
+import { carryLabels, countLabels, joinDivided, joinSamples, keepRegions } from './keptRegions.ts'
 import { weldConvergedJunctions } from './planarReseat.ts'
+import { representativePaint, withPaintOpacity } from '../path/model.ts'
 import { materializeRegion, edgeMap } from '../path/topology.ts'
 import { stackRegions, type StackLayer, type StackResult } from './planarStack.ts'
 
@@ -332,6 +336,45 @@ function healDebris(
   }
 }
 
+/**
+ * healColorSpikes, and the floor again on what it leaves.
+ *
+ * Healing peels pixels off a thin strand (JPEG ringing along an edge is the usual
+ * one: a 1px line of the darkest ink, long enough to pass the palette despeckle)
+ * and leaves the rest of it as 1–5px islands. Each would trace as a zero-width
+ * needle loop — hundreds of invisible, unclickable subpaths on one colour — so
+ * re-apply the palette floor (same area, same flat-interior veto). Everything
+ * heal did not touch already passed that floor, so this only removes its debris.
+ * The debris goes to the neighbour it is the COLOUR of, not the one it borders
+ * most: a strand between two regions borders both, and the wrong side bulges.
+ *
+ * Only the remains of a component heal mostly DISSOLVED count as debris. Heal also
+ * clips a pixel or two off regions that otherwise survive — at 256px the tip of
+ * petals' thin lens is one such pixel — and dissolving that is taking art, not
+ * noise (the fit around the junction it sat at lost 0.1px chamfer).
+ */
+function healSpikes(
+  labels: Int32Array,
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  palette: PaletteColor[],
+  options: PaletteSegmentOptions | null,
+): Int32Array {
+  const spiked = healColorSpikes(labels, data, width, height, palette)
+  if (spiked === labels || !options) return spiked
+  return despeckleComponents(
+    spiked,
+    width,
+    height,
+    options.minRegionArea,
+    options.regionEvidence !== false ? { data, palette } : undefined,
+    { data, palette },
+    options.dissolve !== 'mean',
+    healDebris(labels, spiked, width, height, options.minRegionArea),
+  )
+}
+
 /** Map the user fidelity dial onto the beautify pass. */
 export function beautifyOptionsFor(options: VectorizeOptions): BeautifyOptions {
   return {
@@ -431,6 +474,7 @@ export async function traceImage(
     },
   ) => {
     let reseated: ReadonlySet<number> = new Set<number>()
+    let shapes: SnappedShapes | undefined
     const topology = planarBeautify(
       { vertices: trace.vertices, edges: trace.edges },
       trace.loopsByLabel,
@@ -452,17 +496,23 @@ export async function traceImage(
         onArcLoop: fitOpts.onArcLoop,
         rounded: trace.rounded,
         keep: trace.through,
+        onShapes: (s) => {
+          shapes = s
+        },
       },
     )
     weldConvergedJunctions(topology.vertices, topology.edges, trace.loopsByLabel, width, height, reseated)
     if (fitOpts.boundarySolve && solve) {
-      solveBoundaries({
+      const solved = solveBoundaries({
         vertices: topology.vertices,
         edges: topology.edges,
         loopsByLabel: trace.loopsByLabel,
         through: trace.through,
         ...solve,
       })
+      if (solved && shapes && fitOpts.keepShapes) {
+        keepShapes({ ...topology, shapes, fidelity: beautifyOpts.fidelity, width, height })
+      }
     }
     return { topology, edges: edgeMap(topology) }
   }
@@ -616,53 +666,89 @@ export async function traceImage(
   //    by smooth field, reunites a split background, fits gradients downstream.
   const wantFlatPalette = options.gradients === false && options.flatPalette !== false
   mark() // exclude the setup above from the segment stage
-  let q: QuantizeResult
-  let preMergeLabels: Int32Array
-  let regionSamples: RegionSamples[] = []
-  // Palette-first is only kept if the image is actually flat; a continuous-tone
-  // image would over-posterize and falls through to the smoothness segmenter.
-  let fp: ReturnType<typeof segmentFlatPalette> | null = null
-  let paletteOpts: PaletteSegmentOptions | null = null
-  let usedLockedPalette = false
-  if (wantFlatPalette) {
-    onProgress?.({ phase: 'segment', fraction: 0, label: 'Reading colors' })
-    // A user-locked palette overrides automatic extraction: the segmenter snaps
-    // every pixel to the nearest of these colours (emitted verbatim).
-    const locked = options.palette && options.palette.length > 0 ? options.palette : undefined
-    paletteOpts = paletteOptionsFor(options)
-    fp = segmentFlatPalette(
-      imageData as unknown as { width: number; height: number; data: Uint8ClampedArray },
-      paletteOpts,
-      locked,
-    )
-    // Photo-like (low coverage) or rich (many colours) ⇒ use the smoothness
-    // segmenter instead; a locked palette bypasses both gates. Richness is read from
-    // fp.dominantColors, not fp.palette.length: blend cleanup can shrink a photo's
-    // palette under the ceiling, and the gate must count what the image contains.
-    if (!locked && (fp.flatCoverage < FLAT_PALETTE_MIN_COVERAGE || fp.dominantColors > FLAT_PALETTE_MAX_COLORS)) {
-      fp = null
-      // The post-heal despeckle below applies the PALETTE segmenter's floor; the
-      // smoothness segmenter's map was never cut to it (petals @256 lost 0.1px of
-      // chamfer when it was applied there anyway).
-      paletteOpts = null
+  type Picture = { width: number; height: number; data: Uint8ClampedArray }
+  // A user-locked palette overrides automatic extraction: the segmenter snaps every pixel
+  // to the nearest of these colours (emitted verbatim).
+  const locked = options.palette && options.palette.length > 0 ? options.palette : undefined
+  const paletteOptions = paletteOptionsFor(options)
+  const segmentRegions = (img: Picture) => {
+    if (wantFlatPalette) {
+      onProgress?.({ phase: 'segment', fraction: 0, label: 'Reading colors' })
+      const fp = segmentFlatPalette(img, paletteOptions, locked)
+      // Palette-first is only kept if the image is actually flat. Photo-like (low coverage) or
+      // rich (many colours) ⇒ use the smoothness segmenter instead, which does not
+      // over-posterize; a locked palette bypasses both gates. Richness is read from
+      // fp.dominantColors, not fp.palette.length: blend cleanup can shrink a photo's
+      // palette under the ceiling, and the gate must count what the image contains.
+      if (locked || (fp.flatCoverage >= FLAT_PALETTE_MIN_COVERAGE && fp.dominantColors <= FLAT_PALETTE_MAX_COLORS)) {
+        return {
+          q: { palette: fp.palette, labels: fp.labels, counts: fp.counts } as QuantizeResult,
+          preMergeLabels: fp.labels,
+          regionSamples: [] as RegionSamples[],
+          // The post-heal despeckle below applies the PALETTE segmenter's floor; the
+          // smoothness segmenter's map was never cut to it (petals @256 lost 0.1px of
+          // chamfer when it was applied there anyway), so only this path sets it.
+          paletteOpts: paletteOptions as PaletteSegmentOptions | null,
+        }
+      }
     }
-    usedLockedPalette = fp != null && locked != null
-  }
-  if (fp) {
-    q = { palette: fp.palette, labels: fp.labels, counts: fp.counts }
-    preMergeLabels = fp.labels
-  } else {
     const seg = segmentImage(
-      imageData as unknown as { width: number; height: number; data: Uint8ClampedArray },
+      img,
       segmentOptionsFor(options),
       onProgress
         ? (f, label) => onProgress({ phase: 'segment', fraction: f * PROGRESS_SEGMENT_END, label })
         : undefined,
     )
-    q = { palette: seg.palette, labels: seg.labels, counts: seg.counts }
-    preMergeLabels = seg.preMergeLabels
-    regionSamples = seg.regionSamples
+    return {
+      q: { palette: seg.palette, labels: seg.labels, counts: seg.counts } as QuantizeResult,
+      preMergeLabels: seg.preMergeLabels,
+      regionSamples: seg.regionSamples,
+      paletteOpts: null,
+    }
   }
+  const usedLockedPalette = wantFlatPalette && locked !== undefined
+  const source = imageData as unknown as Picture
+  let regions = segmentRegions(source)
+  // Lines about a pixel wide that the segmentation lost come out of the picture and are painted
+  // over the regions at the end (thinInk.ts). The regions stand; the ones beside a line grow
+  // over where it was (keptRegions.ts). Everything below reads `picture`; art that lost no line
+  // is traced as it always was. A locked palette is looked past here: the lines are the ones
+  // the automatic trace draws.
+  const found = usedLockedPalette ? segmentFlatPalette(source, paletteOptions) : regions.q
+  const thin =
+    options.thinLines === false
+      ? null
+      : peelThinInk(source, found.labels, found.palette, paletteOptions.minRegionArea, {
+          locked: usedLockedPalette ? locked : undefined,
+          remove: (options.markers ?? []).filter((m) => m.remove).map((m) => ({ x: m.x * width, y: m.y * height })),
+          traced: () =>
+            options.gradients !== false && !usedLockedPalette
+              ? found.labels
+              : healSpikes(found.labels, source.data, width, height, found.palette, paletteOptions),
+        })
+  if (thin) {
+    const { palette } = regions.q
+    let q: QuantizeResult
+    let { regionSamples } = regions
+    if (regions.paletteOpts && !usedLockedPalette) q = keepRegions(regions.q, regions.paletteOpts, source, thin.base)
+    else {
+      let labels = carryLabels(regions.q.labels, palette, source, thin.base)
+      if (regionSamples.length > 0) {
+        const to = joinDivided(labels, palette, source, thin.base)
+        labels = labels.map((l) => (l < 0 ? l : to[l]))
+        regionSamples = joinSamples(regionSamples, to)
+      }
+      q = { palette, labels, counts: countLabels(labels, palette.length) }
+    }
+    regions = {
+      ...regions,
+      regionSamples,
+      q,
+      preMergeLabels: regions.paletteOpts ? q.labels : carryLabels(regions.preMergeLabels, null, source, thin.base),
+    }
+  }
+  const picture: Picture = thin ? thin.base : source
+  const { q, preMergeLabels, regionSamples, paletteOpts } = regions
   stage('segment')
 
   // Surface the pre-merge region map for the editor's hover-highlight.
@@ -680,7 +766,7 @@ export async function traceImage(
     // The layered paint is gated on the full region (anti-aliased pixels included):
     // the smooth subset omits exactly the pixels where a layer helps most and would
     // under-report its benefit (see fitPaintLadder).
-    fullSamples = fullRegionSamples(q.labels, imageData.data, width, q.palette.length)
+    fullSamples = fullRegionSamples(q.labels, picture.data, width, q.palette.length)
     // Regions pinned by a flat marker skip fitPaintLadder and keep their flat colour.
     const flatLabels = flatMarkerLabels(options, q.labels, width, height)
     labelPaint = regionSamples.map((s, label) =>
@@ -719,37 +805,17 @@ export async function traceImage(
   // Background is detected first (from the original labels) so it can be excluded
   // as a remove-marker fill source and dropped from the paint order below.
   const bg = options.removeBackground ? detectBorderBackground(q.labels, width, height, q.palette.length) : -1
-  const removed = applyRemoveMarkers(options, q.labels, width, height, bg)
-  // Heal mis-grouped pixels (see healColorSpikes). Skipped for gradient art, and for
+  // A remove marker on a thin line took the line; the region under it stays.
+  const onLine = (m: { x: number; y: number }): boolean =>
+    thin?.removed.some((r) => r.x === m.x * width && r.y === m.y * height) ?? false
+  const regionMarkers = thin ? { ...options, markers: options.markers?.filter((m) => !onLine(m)) } : options
+  const removed = applyRemoveMarkers(regionMarkers, q.labels, width, height, bg)
+  // Heal mis-grouped pixels (see healSpikes). Skipped for gradient art, and for
   // a locked palette, where every pixel is by construction its nearest locked colour.
-  const spiked =
-    gradientsOn || usedLockedPalette ? removed : healColorSpikes(removed, imageData.data, width, height, q.palette)
-  // Healing peels pixels off a thin strand (JPEG ringing along an edge is the usual
-  // one: a 1px line of the darkest ink, long enough to pass the palette despeckle)
-  // and leaves the rest of it as 1–5px islands. Each would trace as a zero-width
-  // needle loop — hundreds of invisible, unclickable subpaths on one colour — so
-  // re-apply the palette floor (same area, same flat-interior veto). Everything
-  // heal did not touch already passed that floor, so this only removes its debris.
-  // The debris goes to the neighbour it is the COLOUR of, not the one it borders
-  // most: a strand between two regions borders both, and the wrong side bulges.
-  //
-  // Only the remains of a component heal mostly DISSOLVED count as debris. Heal also
-  // clips a pixel or two off regions that otherwise survive — at 256px the tip of
-  // petals' thin lens is one such pixel — and dissolving that is taking art, not
-  // noise (the fit around the junction it sat at lost 0.1px chamfer).
   const healed =
-    spiked !== removed && paletteOpts
-      ? despeckleComponents(
-          spiked,
-          width,
-          height,
-          paletteOpts.minRegionArea,
-          paletteOpts.regionEvidence !== false ? { data: imageData.data, palette: q.palette } : undefined,
-          { data: imageData.data, palette: q.palette },
-          paletteOpts.dissolve !== 'mean',
-          healDebris(removed, spiked, width, height, paletteOpts.minRegionArea),
-        )
-      : spiked
+    gradientsOn || usedLockedPalette
+      ? removed
+      : healSpikes(removed, picture.data, width, height, q.palette, paletteOpts)
   // Experimental background layer separation (backgroundGradient, gradients off):
   // the border-seeded set of bands that one gradient explains is relabeled into a
   // single region painted with that gradient, so band boundaries and the junctions
@@ -765,7 +831,7 @@ export async function traceImage(
       // Remove markers relabel pixels but the raster keeps the dissolved object's
       // colours; exclude those pixels so they don't tint the union's gradient fit.
       const dissolved = removed === q.labels ? undefined : changedMask(q.labels, removed)
-      const unionSamples = fullRegionSamples(healed, imageData.data, width, q.palette.length, 6000, dissolved)
+      const unionSamples = fullRegionSamples(healed, picture.data, width, q.palette.length, 6000, dissolved)
       // Flat-marked regions are pinned out of the union, even where the gradient
       // could explain them. Computed on `healed` so the label ids line up.
       const pinned = flatMarkerLabels(options, healed, width, height)
@@ -779,11 +845,11 @@ export async function traceImage(
   // moved from the integer crack lattice onto the anti-aliasing's iso-0.5 crossing
   // before fitting (planarSubpixel.ts), falling back to the lattice wherever the
   // local two-colour model does not hold.
-  const trace = tracePlanar(labels, width, height, fitOpts, q.palette, imageData)
+  const trace = tracePlanar(labels, width, height, fitOpts, q.palette, picture)
   stage('trace') // includes the flat-art prep above (bg detect / remove-heal / heal-spikes)
   const { topology, edges } = finishPlanar(trace, {
     palette: q.palette,
-    image: imageData as unknown as SolveImage,
+    image: picture,
     labels,
     isFlat: (l) => {
       const c = q.palette[l]
@@ -906,6 +972,10 @@ export async function traceImage(
         })
       })
     }
+  }
+  for (const item of thin?.items ?? []) {
+    const own = locked?.find((c) => rgbToHex(c.r, c.g, c.b) === representativePaint(item).toLowerCase())
+    items.push(usedLockedPalette && own?.a !== undefined && own.a < 255 ? withPaintOpacity(item, own.a / 255) : item)
   }
   stage('materialize')
   return { viewBox: [0, 0, width, height], items, topology }

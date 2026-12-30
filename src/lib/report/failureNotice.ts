@@ -7,6 +7,9 @@
 //  - Asked once: a dismissed failure never asks again this session. The inline
 //    Report link remains for anyone who changes their mind.
 //  - A superseded failure (new trace, new file) clears without counting as a no.
+//  - A failure with a way out (reload, try again) offers that instead of asking for
+//    a report, and closing it is not a no either: with no result on screen, the next
+//    failed attempt has to be able to say why.
 
 export interface FailureNotice {
   /** Identity of this notice, so a re-raise of the same thing is not "new". */
@@ -17,7 +20,12 @@ export interface FailureNotice {
   message: string
   /** The error itself, for the report. */
   error: unknown
+  /** The way out, when there is one (lib/report/failureAdvice). */
+  recovery?: FailureRecovery
 }
+
+/** `reload` gets a fresh page; `retry` runs the same thing again. */
+export type FailureRecovery = { kind: 'reload' } | { kind: 'retry'; run: () => void }
 
 let current: FailureNotice | null = null
 const answeredNo = new Set<string>()
@@ -31,19 +39,19 @@ function emit(): void {
  * Ask about a failure. `message` is what the user reads; keep it the same
  * sentence the panel shows, so the toast confirms rather than contradicts.
  */
-export function raiseFailure(what: string, message: string, error: unknown): void {
+export function raiseFailure(what: string, message: string, error: unknown, recovery?: FailureRecovery): void {
   const id = `${what}|${message}`
   if (answeredNo.has(id)) return
   // Already showing: don't let a retry loop restart it or re-render subscribers.
   if (current?.id === id) return
-  current = { id, what, message, error }
+  current = { id, what, message, error, recovery }
   emit()
 }
 
-/** The user said no. This exact failure will not ask again this session. */
+/** The user said no. This exact failure will not ask again this session, unless it has a way out. */
 export function dismissFailure(): void {
   if (!current) return
-  answeredNo.add(current.id)
+  if (!current.recovery) answeredNo.add(current.id)
   current = null
   emit()
 }
