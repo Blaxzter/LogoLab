@@ -8878,6 +8878,198 @@ and aurora-flat move by a hash; the larger differences in the file (nebula 3.08 
 Gate: `test/snapped-shapes.test.ts`. The Fidelity dialog shows Off, Default and High again, on a
 smaller scene in which the default makes two of three rings round.
 
+## 50. Thin lines in colour art: read from the raster before the regions (#67, 2026-12-27)
+
+`matplotlib-icon` in the v9 run at 512 px: the wedges and the outer ring came back, the dotted
+grid circles and the radial grid lines (about 1 px wide) did not, and the small blue wedge at the
+centre came out grey. Edge error 5.48 px. Nothing in the output said that ink was missing.
+The mono path enlarges thin ink before it traces (§36); the colour path has no such rule, and
+enlarging every colour raster was ruled out from the start (§36: the palette follows every
+interpolated tone).
+
+### 50.1 Where the lines went
+
+Both segmenters lose them, each by a rule that is right about what it was written for:
+
+- **Palette (flat).** A 1 px grey line on white, in art that also has black, has exactly the
+  colour of a black edge's anti-aliasing. `classifyBlends` routes that colour to its parents.
+- **Smoothness (gradients).** Every pixel of a 1 px line is an edge pixel. The line gets no region
+  and is flooded from both sides, or it is cut into dozens of specks: 87 paths and 992 nodes on
+  `matplotlib-icon`.
+
+What tells a line from an edge is local. An anti-aliased pixel lies between the colours on its two
+sides; a line's pixel has the SAME colour on both.
+
+The blue wedge was a second defect with the same source. The greys of the dashes took palette
+entries, and the wedge was filed under one of them.
+
+### 50.2 What runs now (`src/lib/trace/thinInk.ts`)
+
+After the first segmentation and before anything is fitted:
+
+1. `ridgeMap` (`thinInk/track.ts`): pixels that stand out from an even ground on both sides, in four
+   directions.
+2. `track`: each line is followed by itself, a pixel at a time, and re-centred at every step on the
+   centroid of the ink across it. It keeps its direction through a crossing and over the gap of a
+   dashed line, so two lines that cross stay two lines.
+3. `strokeOf` judges one line at a time. Its **ink** is the colour distance from the ground
+   integrated ACROSS it, which does not depend on where the line falls on the pixel grid. It is no
+   line if that ink varies (a shape's thin tip), if less than 60% of its length has even ground on
+   both sides (the diagonal of a checkerboard), or if it is under 20 px long.
+4. `shapeOf` (`thinInk/stroke.ts`) fits what the points are: a straight line, else an arc, else
+   cubics on one tangent. A line within 0.3 px of upright is upright.
+5. A net of ridges is drawn only if lines account for three quarters of it, an ink only if one of
+   its lines reaches 64 px across. Small text passes neither. A net whose walks take over 10 steps per
+   ridge pixel is given up: drawn nets take up to 5.4, a checkerboard took 80 and 13 s.
+6. `joinRuns`: two walks can find one line in pieces that overlap (they start at different pixels, and a walk
+   ends where the ground turns uneven). Pieces that lie on each other, of one ink, are one line. Drawn apart
+   they left a kink and a notch in `swc`.
+7. `settleInks`: lines of one ink take the colour of the one that sits squarest on the pixels.
+8. `setLost`: how much of each line the regions lack, asked of the settled ink and of the labels as they get
+   traced. The step that heals stray pixels takes a 0.9 px white net away that the segmentation had
+   labelled in full. An ink is drawn when one of its lines lost a quarter of its length and 24 px of it in one
+   piece; then its other lines are drawn too, if they lost a quarter or have a hole of 8 px. A dense
+   weave the regions hold with a pixel missing here and there (`composer`, 22 px at most; `pypi` and `gin` lost 25) stays theirs.
+9. Ends are walked to where the ink stops and joined to the line or the shape they meet, at its edge
+   (an umbrella's handle followed on into the umbrella cut a channel through it). The lines
+   are painted out of the picture, and drawn over the regions as filled ribbons (`line-<i>`, one path
+   per ink). They are fills because a colour trace is fills everywhere else.
+   - **No shape of the line's own ink is painted out** (`solidInk`: wherever a block wider than the line
+     fits, and a pixel round it). A grid line along a filled cell is that cell's edge. Without the rule
+     every filled cell came back smaller with a white gap round it, `tsmc`'s squares and `typeform`'s "e"
+     were cut, and ΔE still improved, so only looking showed it. Grid with filled cells @256, flat:
+     1.661 before the feature, 0.384 without the rule, 0.072 with it.
+   - **A ribbon's sides are fitted to the true offset**, each handle for itself. Scaled with the chord, a
+     wavy line 1.2 px wide came out between 0.24 and 1.38 px; it is 1.32 to 1.45 now, for a few more nodes.
+
+No line found means null, and the trace is the one from before, byte for byte. `thinLines: false`
+turns the step off for diagnosis. A locked palette paints the lines in its nearest colour, and a
+remove marker on a line takes that line and leaves the region under it.
+
+**The first version went another way and was thrown out in review.** It ran the centreline engine
+(§39) over an upscaled mask of each net, and accepted a net when the raster under it looked right by
+several thresholds. A one-pixel #888 grid beside black came back BLACK and in wavy pieces, because
+the colour was the one of the palette label; a #ccc grid, or one that fell between two pixel rows,
+was dropped or kept by its offset, because it judged a pixel's contrast; a cross with both diagonals
+was lost; "Corporation" at 256 px became a squiggle. More thresholds moved these cases around.
+
+**Dashes** (`thinInk/dashes.ts`). At four pixels a dash the raster shows no dash and no gap, only ink that
+swells and fades. Its period and phase can be read all the same, because the whole line is there to read
+them from. For a line whose ink dips three times or more:
+
+- `inkAlong` samples the ink across the line every quarter pixel along the path. Stretches where another line
+  crosses are left out.
+- `strongest` looks for the period whose wave fits the ink best, by least squares.
+- The share of dash follows from how far the ink swings relative to its mean, corrected for what the pixels
+  blur away.
+- The pattern has to explain 60% of the ink's variation, or the line is drawn solid.
+- `readRuns`: a dashed circle starts its pattern anew where it was begun. An arc that contains that place is cut
+  there, and each half keeps its own phase. A line too short to show its period takes that of its neighbours.
+
+Dashed lines are strokes with a `stroke-dasharray`, one path per ink and pattern. As outlines, the grid of
+`matplotlib-icon` would be several hundred rectangles. The model has no dash offset, so the phase is set by
+where a sub-path starts: the rest of a dash that began before the line did is a short sub-path of its own.
+The app's renderer painted dashes as solid lines until now, and ΔE with them (`path/dash.ts`,
+`test/raster-stroke.test.ts` holds it against resvg).
+
+### 50.3 The regions are carried over, not found again (`keptRegions.ts`)
+
+Segmenting the picture again without its lines changes shapes nowhere near one. The palette is
+clustered from a seed hashed off the pixels (`debian` went from 160 to 309 nodes because of one
+line), and the smoothness segmenter regroups. So the first segmentation stands, on both paths:
+
+- `carryLabels` gives each painted-out pixel to the nearest region beside it of its colour. What is
+  left of a region that WAS the line, such as its pale rim, goes with it.
+- `joinDivided` (smoothness path) joins regions of one colour that only a line kept apart. A grid had
+  made every cell of its page a region.
+- `keepRegions` (palette path): a flat shape that its region paints more than 48 RGB off gets its own
+  colour. This is what brings the blue wedge back.
+
+One older fault came out on the way. In stacked layering a hole was given to the outline around it only
+if its box lay inside that outline's to 1e-6 px. The solve moves the two by up to 1.5 px each where
+they touch at a point, and the blue wedge's outline was painted over by the page. The box has 3 px of
+slack now; `loopInside` still decides.
+
+### 50.4 Numbers
+
+The tables here were measured before §49 (#79) was merged into the branch. With both, the traces
+that change were measured again, tiled and stacked: none ends further from the source, and
+`matplotlib-icon` @512 without gradients goes 0.810 → 0.262.
+
+ΔE against the source, product defaults (stacked), before the feature and now:
+
+| trace | gradients off | nodes | gradients on | nodes |
+|---|---|---|---|---|
+| `matplotlib-icon` @512 | 0.848 → 0.299 | 84 → 188 | 2.809 → 2.291 | 992 → 666 |
+| `parcel` @1024 | 1.076 → 0.791 | 499 → 518 | 0.967 → 0.787 | 559 → 462 |
+| `swc` @256 | 4.301 → 2.668 | 287 → 241 | 3.207 → 0.999 | 208 → 201 |
+| `github-octocat` @512 | 0.303 → 0.119 | | | |
+| `tsmc` | 6.415 → 2.364 (@256) | | 4.149 → 1.775 (@512) | |
+| `pypi` @256 | 0.299 → 0.113 | | | |
+| `typeform` @512 | | | 0.911 → 0.165 | |
+| `wordpress` @512 | | | 1.639 → 0.364 | |
+| `oauth` @512 | | | 3.041 → 0.402 | 768 → 310 |
+
+`parcel` with gradients was measured before the last round of changes.
+
+**Everything traced with the final code**: 5162 images in both colour lanes (the gilbarbara logos at 512 and
+256 px, the gallery at 512, 256 and 1024, 616 images of logos-cc0, Twemoji and the review's own list). Tiled;
+stacking only orders the paint (§41). 54 traces change: 51 get closer to their source, 3 stay within 0.005 ΔE,
+none gets further away. Everything else is the trace from before, because no line was found.
+
+What the review of the first version turned up, and what became of it (first version → now):
+
+- `matplotlib-icon`'s dashed grid was drawn solid. Dashed now, 0.439 → 0.299.
+- `swc` had a kink and a notch in its white line, where two pieces of it lay on each other. `joinRuns`.
+- `oauth` @256, gradients off, had its white lattice drawn grey and with gaps (0.516 → 1.105). The regions hold
+  it, and it is left to them.
+- `composer` @512, gradients off: one direction of a dense weave was drawn and the other one fell apart (0.365 →
+  0.414). Left to the regions as well.
+- `tsmc` @512, gradients off, gains nothing any more (0.568 with the first version, 0.799 without the step,
+  tiled): the regions hold 97% of its lines.
+
+Scored with the comparison's scorer, the outline half: `matplotlib-icon` with gradients off goes from
+5.48 to 0.66 px mean edge error and gets one invented corner (both measured with the first version, as is the rest
+of this paragraph). `swc` @256 with gradients off is the case that
+pays: its edge error falls from 0.78 to 0.22 px, but its invented corners rise from 7 to 18 (9 without
+the ribbons) and 12 of 22 inks are found where it was 15.
+
+The box slack in stacking reaches art without any line, so it was counted by itself, with thin lines off: 1828
+traces, both colour lanes, from logos-cc0, gallery (@256, @512, @1024), svgemoji-v0, Fluent emoji and the edge
+cases. It applied in 18 and moved 5:
+
+- `google-antigravity-wordmark` @512, gradients off, gets the eye of its "e" back (0.408 → 0.290, same nodes).
+  The eye's tip still reaches past the letter's outline as a hairline, as it was fitted.
+- `chalk` @512 and `border-cross` @512 (gradients on) change under a pixel at such a tip, same ΔE.
+- `disney` with gradients on, @512 and @256, paints one white shape in another order; no pixel changes.
+
+### 50.5 What is left
+
+- **A dash pattern of two lengths** (dash, dot) is read as its one strongest period or drawn solid.
+- **The faint grid inside a coloured wedge** of `matplotlib-icon` is missing where its lines are too short or too
+  faint, and a line's round end comes back square.
+- **Small text is left as it was**, which is usually lost. So is every ink that never reaches 64 px
+  across, short pieces of a line between two shapes (`thin-table`, between its bars), and a line on
+  transparency (alpha under 250). Regular grids are read down to 6 px cells at least.
+- **A line's colour is the strongest one the raster shows.** When every line of an ink falls between two
+  pixel rows (offset 0), a one-pixel #888 line is a two-pixel #c3c3c3 one, in the raster and in the trace.
+- **Lines the smoothness segmenter keeps stay as it drew them.** A 1 px grid at 512 px with gradients on
+  keeps its hundreds of nodes where the segmenter had held the lines as regions.
+- **Black outlines about 2.4 px wide between two colours** are still eaten by the smoothness segmenter, so
+  `matplotlib-icon` and `thin-grid` with gradients stay over ΔE 1.8. Older, larger, and not a thin line by the
+  test in 50.1: its two sides differ.
+- **Lines the first version drew and this one leaves out**: `maven`, `kinto`, `debian`, `mint-lang` and the
+  `matplotlib` wordmark are byte-identical to the trace without the step again. `maven`, `kinto` and `mint-lang`
+  had paid for theirs with new kinks and slivers. The price is ΔE: `maven` scored 0.687 with its lines and is
+  at 0.968, the `matplotlib` wordmark (the ring in it) 0.995 and 1.213.
+- **Recolouring (`keepRegions`) acts on the whole picture** once a line is found, so a shape away from the line
+  can change. `jekyll` @512: one line drawn, the shadow under the word comes back, 421 → 745 nodes, ΔE
+  1.233 → 0.889.
+- `explainStages` shows the segmentation without this step.
+
+Gate: `test/thin-ink.test.ts`. Fixtures: `thin-grid` and `thin-table` (edge cases and the A/B corpus). They
+are not in the truth corpus: the answer sheet is strokes, which `svgGround` refuses.
+
 ## 52. "Trace worker failed": what a worker's failure looks like, and which ones the app can fix (#77, 2026-12-27)
 
 Not a tracer change: no lane moves. The report was one line, `Error: Trace worker failed`, from

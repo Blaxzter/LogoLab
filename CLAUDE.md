@@ -475,6 +475,44 @@ What it does not do (§47.7): the fit stops at a joint local optimum (2.6 to 3.6
 built exactly from the model), Google Meet's blurred glow keeps the rim the segmenter draws,
 and an overlay still duplicates its outline (one outline with several paints is a model change).
 
+## Thin lines in colour art are taken OUT before the regions and drawn back over them
+
+`src/lib/trace/thinInk.ts` + `thinInk/` (benchmarks §50, issue #67). A line about a pixel wide is
+lost by both colour segmenters: the palette files its colour under another edge's anti-aliasing,
+the smoothness path floods it. So lost lines are read off the raster (same ground on BOTH sides,
+which an edge's anti-aliasing never has), painted out of the picture, and drawn over the regions
+as filled ribbons (`line-<i>`, one path per ink). No lost line, no change: the trace is
+byte-identical. `before-thin-lines` ⇄ `after-thin-lines` is the pair; the fixtures are `thin-grid`
+(dashed, on outlined wedges) and `thin-table` (on the pixel grid). Ten things easy to undo:
+
+* **A line is FOLLOWED, not skeletonised** (`track.ts`): a step a pixel, re-centred on the ink
+  across it, its direction carried through crossings and dash gaps. The first version ran the
+  centreline engine over an upscaled mask: wavy lines, split at every crossing, a cross with
+  diagonals lost.
+* **Its ink is what lies ACROSS it, integrated**, never a pixel's contrast. A 1px line between two
+  pixel rows shows half its colour twice, and a contrast test kept or dropped a grid by its
+  offset. The COLOUR comes from the strongest reading of the lines of that ink (`settleInks`), not
+  from a palette label: #888 beside black has the label black and was drawn black.
+* **It is fitted as a line, then an arc, then a curve** (`stroke.ts`), near-upright ones snapped. An end
+  stops at the edge of a shape of its own ink, or painting the line out cuts the shape in two.
+* **What is no line**: one that tapers (a shape's tip), one with even ground along less than 60%
+  of it (a checkerboard's diagonal), a net that does not come apart into lines, and any ink whose
+  farthest line reaches under 64 px: those are small letters, and two of a word are worse than
+  none. Each was a visible false positive on the corpora first.
+* **A shape of the line's own ink is never painted out** (`solidInk`: where a block wider than the line
+  fits, with its rim). A grid line along a filled cell IS the cell's edge; every filled cell came
+  back smaller with a white gap round it, and ΔE still improved, so no score showed it.
+* **A ribbon's sides are fitted to the true offset** (`offsetCurve`), handle by handle. Scaled with
+  the chord, both sides of an S closed up on one flank (0.24 to 1.38 px on a 1.2 px wave).
+* **A line the segmentation KEPT stays a region** (`lost`): redrawing it moved what was already right.
+* **Everything after the segmentation reads `picture`, not `imageData`** (the source without
+  the lines). A step that reads the source again sees a line where no region has one.
+* **The regions are carried over, on both colour paths, never found again** (`keptRegions.ts`). The
+  palette is seeded from a hash of the pixels and the smoothness path regroups far from any line,
+  so a second segmentation changed shapes nowhere near one. Cells that only a line divided are
+  joined (`joinDivided`); a flat shape the greys crowded out of the palette gets its colour there.
+* **Judge a change here by how many traces MOVE**, and look at each, not by the case it fixes.
+
 ## Line art traces as STROKES — the centreline engine, and its own lane
 
 Mono has a second output. `centerline: true` (the **Strokes** toggle under Mono, MCP

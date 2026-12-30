@@ -2,7 +2,7 @@
 
 import { useCallback, type RefObject } from 'react'
 import { normalizeHex, rgbToHex } from '../../../lib/colorUtils'
-import { isStrokeOnly } from '../../../lib/path/model'
+import { isStrokeOnly, representativePaint, withPaintOpacity } from '../../../lib/path/model'
 import type { EditableDoc, PathItem } from '../../../lib/path/types'
 import type { VectorizeOptions } from '../../../types'
 import type { SetOpts } from './types'
@@ -87,7 +87,7 @@ export function useDocEdits({
         palette.every((c, i) => rgbKey(c) === rgbKey(old[i]))
       if (alphaOnly) {
         // Map each colour whose opacity changed → its new fill-opacity (RGB is
-        // unchanged, so the swatch hex IS the path's fill).
+        // unchanged, so the swatch hex IS the path's paint).
         const remap = new Map<string, number | undefined>()
         for (let i = 0; i < palette!.length; i++) {
           if (fo(palette![i]) !== fo(old![i])) remap.set(rgbToHex(palette![i]), fo(palette![i]))
@@ -101,8 +101,8 @@ export function useDocEdits({
             ...cur!,
             items: cur!.items.map((it) => {
               if (it.kind !== 'path') return it
-              const hex = normalizeHex(it.fill)
-              return hex && remap.has(hex) ? { ...it, fillOpacity: remap.get(hex) } : it
+              const hex = normalizeHex(representativePaint(it))
+              return hex && remap.has(hex) ? withPaintOpacity(it, remap.get(hex)) : it
             }),
           }
           // The palette holds the opacity, so a re-trace keeps it: not a hand edit.
