@@ -113,7 +113,8 @@ function strongest(ink: Float64Array, lo: number, hi: number, from: number): num
 /** Share of a wave's swing that is left once pixels have averaged it and it is read between them. */
 const kept = (period: number): number => {
   const x = Math.PI / period
-  return (Math.sin(x) / x) ** 3
+  const once = Math.sin(x) / x
+  return once * once * once
 }
 
 /** The share of dash that gives a swing of `ratio` times the mean. */

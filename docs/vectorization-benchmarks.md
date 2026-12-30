@@ -8739,11 +8739,18 @@ After the first segmentation and before anything is fitted:
 4. `shapeOf` (`thinInk/stroke.ts`) fits what the points are: a straight line, else an arc, else
    cubics on one tangent. A line within 0.3 px of upright is upright.
 5. A net of ridges is drawn only if lines account for three quarters of it, an ink only if one of
-   its lines reaches 64 px across. Small text passes neither. A line the segmentation kept, over
-   more than three quarters of its length, stays a region. A net whose walks take over 10 steps per
+   its lines reaches 64 px across. Small text passes neither. A net whose walks take over 10 steps per
    ridge pixel is given up: drawn nets take up to 5.4, a checkerboard took 80 and 13 s.
-6. `settleInks`: lines of one ink take the colour of the one that sits squarest on the pixels.
-7. Ends are walked to where the ink stops and joined to the line or the shape they meet, at its edge
+6. `joinRuns`: two walks can find one line in pieces that overlap (they start at different pixels, and a walk
+   ends where the ground turns uneven). Pieces that lie on each other, of one ink, are one line. Drawn apart
+   they left a kink and a notch in `swc`.
+7. `settleInks`: lines of one ink take the colour of the one that sits squarest on the pixels.
+8. `setLost`: how much of each line the regions lack, asked of the settled ink and of the labels as they get
+   traced. The step that heals stray pixels takes a 0.9 px white net away that the segmentation had
+   labelled in full. An ink is drawn when one of its lines lost a quarter of its length and 24 px of it in one
+   piece; then its other lines are drawn too, if they lost a quarter or have a hole of 8 px. A dense
+   weave the regions hold with a pixel missing here and there (`composer`, 22 px at most; `pypi` and `gin` lost 25) stays theirs.
+9. Ends are walked to where the ink stops and joined to the line or the shape they meet, at its edge
    (an umbrella's handle followed on into the umbrella cut a channel through it). The lines
    are painted out of the picture, and drawn over the regions as filled ribbons (`line-<i>`, one path
    per ink). They are fills because a colour trace is fills everywhere else.
@@ -8765,6 +8772,25 @@ several thresholds. A one-pixel #888 grid beside black came back BLACK and in wa
 the colour was the one of the palette label; a #ccc grid, or one that fell between two pixel rows,
 was dropped or kept by its offset, because it judged a pixel's contrast; a cross with both diagonals
 was lost; "Corporation" at 256 px became a squiggle. More thresholds moved these cases around.
+
+**Dashes** (`thinInk/dashes.ts`). At four pixels a dash the raster shows no dash and no gap, only ink that
+swells and fades. Its period and phase can be read all the same, because the whole line is there to read
+them from. For a line whose ink dips three times or more:
+
+- `inkAlong` samples the ink across the line every quarter pixel along the path. Stretches where another line
+  crosses are left out.
+- `strongest` looks for the period whose wave fits the ink best, by least squares.
+- The share of dash follows from how far the ink swings relative to its mean, corrected for what the pixels
+  blur away.
+- The pattern has to explain 60% of the ink's variation, or the line is drawn solid.
+- `readRuns`: a dashed circle starts its pattern anew where it was begun. An arc that contains that place is cut
+  there, and each half keeps its own phase. A line too short to show its period takes that of its neighbours.
+
+Dashed lines are strokes with a `stroke-dasharray`, one path per ink and pattern. As outlines, the grid of
+`matplotlib-icon` would be several hundred rectangles. The model has no dash offset, so the phase is set by
+where a sub-path starts: the rest of a dash that began before the line did is a short sub-path of its own.
+The app's renderer painted dashes as solid lines until now, and ΔE with them (`path/dash.ts`,
+`test/raster-stroke.test.ts` holds it against resvg).
 
 ### 50.3 The regions are carried over, not found again (`keptRegions.ts`)
 
@@ -8850,7 +8876,7 @@ cases. It applied in 18 and moved 5:
 
 ### 50.5 What is left
 
-- **A dashed line comes back solid**, at the width that carries its average ink.
+- **A dash pattern of two lengths** (dash, dot) is read as its one strongest period or drawn solid.
 - **Small text is left as it was**, which is usually lost. So is every ink that never reaches 64 px
   across, short pieces of a line between two shapes (`thin-table`, between its bars), and a line on
   transparency (alpha under 250). Regular grids are read down to 6 px cells at least.

@@ -229,9 +229,9 @@ function strokeOf(points: readonly TrackPoint[], gaps: Gaps, closed: boolean, o:
 const LOST_MIN = 0.25
 const HOLE = 8
 /** Stretch (px) in one piece that some line of an ink has to have lost for any of them to be drawn.
- *  A weave the regions hold with a pixel missing here and there (composer: 32 px at most) is
+ *  A weave the regions hold with a pixel missing here and there (composer: 22 px at most) is
  *  better left to them: drawing the lines of one direction takes the crossings from the other. */
-const LOST_RUN = 38
+const LOST_RUN = 24
 /** Smallest share of a net's ridges that its lines have to account for. */
 const NET_MIN = 0.75
 /** Steps a net's walks may take, per ridge pixel and on top. Lines are walked about once each: 5.4
