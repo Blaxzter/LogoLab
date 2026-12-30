@@ -11,6 +11,10 @@
 // fresh in every release. Crisp-only — Potrace needs WASM/DOMParser the headless
 // path lacks, so Engine is marked liveOnly and skipped here (compared live in the
 // browser instead).
+//
+// Windows and Linux on x64 write the same file (benchmarks §48), so it can be regenerated on
+// either; CI compares it on Linux. If the two disagree, look for a platform-dependent function
+// on the trace path (test/deterministic-math.test.ts), not for a platform to bless it on.
 
 import { writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'

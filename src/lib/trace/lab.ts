@@ -5,11 +5,9 @@
 // distance there. Paint-model fit quality is measured in Oklab (oklab.ts); the
 // two spaces serve different stages.
 
-export type Lab = [number, number, number]
+import { levelToLinear } from '../srgb.ts'
 
-function srgbToLinear(c: number): number {
-  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
-}
+export type Lab = [number, number, number]
 
 const Xn = 0.95047
 const Yn = 1.0
@@ -20,9 +18,9 @@ const labF = (t: number): number => (t > DELTA3 ? Math.cbrt(t) : t / (3 * DELTA 
 
 /** sRGB (channels 0–255) → CIELAB (D65). White → ~[100,0,0], black → [0,0,0]. */
 export function srgbToLab(r: number, g: number, b: number): Lab {
-  const rl = srgbToLinear(r / 255)
-  const gl = srgbToLinear(g / 255)
-  const bl = srgbToLinear(b / 255)
+  const rl = levelToLinear(r)
+  const gl = levelToLinear(g)
+  const bl = levelToLinear(b)
   const X = 0.4124 * rl + 0.3576 * gl + 0.1805 * bl
   const Y = 0.2126 * rl + 0.7152 * gl + 0.0722 * bl
   const Z = 0.0193 * rl + 0.1192 * gl + 0.9505 * bl
