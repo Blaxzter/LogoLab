@@ -8595,6 +8595,109 @@ veto, and the fixture end to end: one shape, layered, under 3 ΔE and closer tha
 Census: `bench/freeformDiag.ts` (`--ladder key=value` measures a threshold off and on);
 `bench/abVsSource.ts` scores two stamps against their inputs in a terminal.
 
+## 48. The same bits on Windows and Linux: a cube, not the colour curve (#73, 2026-12-27)
+
+The same image and options traced to a different SVG on Windows Node than on Linux Node. The
+issue measured it on a control preview (nebula, gradients off, up to 3 px), found that
+`Math.pow` and `**` return other last bits, and named the sRGB conversions as the source. The
+first half holds. The source is elsewhere.
+
+### 48.1 Where the bits differ
+
+One script over 400,000 inputs per function, Windows Node 24.22.1 against `node:24.22.3-bookworm`
+in Docker, hashing the raw doubles, in the JIT, without it (`--no-opt`) and in the interpreter
+(`--jitless`): `x ** 2.4` and `x ** 3` differ. `x ** 2` equals `x * x` on every input on both, and
+sin, cos, tan, atan, atan2, asin, acos, exp, log, log2, log10, log1p, expm1, sinh, cosh, tanh, cbrt,
+hypot and sqrt match. The differences are rare: 48 of 100,000 evenly spaced cubes, 1 of the 256
+byte levels of the sRGB curve.
+
+163 traces at full precision (every double of the document hashed; the A/B fixtures and marks at
+1024 px in flat, gradients and mono, plus stacked, solve-off and both stroke lanes):
+
+| | same document | same SVG at 2 decimals |
+|---|---|---|
+| before | 116 of 163 | 149 of 163 |
+| after | 163 of 163 | 163 of 163 |
+
+Which change does it, on 21 of those traces, 15 of which differed before:
+
+| changed | still different | moved against the old Windows output |
+|---|---|---|
+| the sRGB curve alone | 15 of 21 | 0 of 21 |
+| the cubes in `curveFit.ts` alone | 0 of 21 | 21 of 21 |
+
+The source is `(1 - u) ** 3` and `u ** 3` in `generateBezier`, the least-squares step of every
+cubic fit, evaluated for every point of every edge. That is why mono traces differed
+too (dot-ladder, corner-turns), and why three of the four traces with the solve off differed, by up
+to 1.7e-13 px. The solve then amplifies it, as the issue says.
+
+### 48.2 What replaced the powers
+
+- `curveFit.ts` writes the products out.
+- `src/lib/srgb.ts` is the one copy of the sRGB curve; `lab.ts`, `oklab.ts`, `colorUtils.ts`,
+  `mcp/logoProbe.ts` and `bench/color.ts` each had their own. It moved no trace here. It is on the
+  trace path with the same platform-dependent power, and one level in 256 already read differently.
+- **x^2.4 is (x · x^0.2)², the fifth root by Newton's method**, so it uses only + − × ÷, which
+  ECMAScript defines to the bit. The issue's `exp(2.4 · log(x))` matches between the two x64
+  builds but not on arm64 (§48.4). Against `Math.pow` it is at most 4.4e-16 off on a grid of a
+  million (3.3e-16 on the byte levels), exact at 0 and 1.
+- Whole levels are a lookup, so the scorer got faster: `deltaEField` at 512 px 65 to 78 ms before,
+  38 to 42 ms after, on a loaded machine.
+
+Nothing else on the path was found to depend on the platform: the sort comparators are consistent
+orders on a stable sort, there is no WASM, and the clock is read for timings only. Decoding WebP or
+JPEG in the MCP server goes through `sharp`, a native library per platform, and was not checked.
+
+### 48.3 What moved
+
+A product rounds differently from the library's cube in about a quarter of all inputs, so nearly
+every fit starts from other last bits, and where the solve's energy is flat it ends elsewhere. That
+sensitivity is still there: any later change in the last bits will move the same cases.
+
+`before-det-pow` ⇄ `after-det-pow` (84 cases, 260 lane files): 23 changed, 237 byte-identical. By
+lane: flat 8 of 58, gradients 4 of 46, mono 1 of 72, stacked 10 of 46, both stroke lanes 0 of 38.
+Against the input (`bench/abVsSource.ts`): 1 closer (IBM gradients, 0.011 → 0.004 ΔE), 0 further,
+22 ties, the largest rise +0.001. Path segments over all lanes 96,044 → 96,099. Looked at one by
+one, the movers are mostly boundaries inside a posterized ramp (`freeform-blend`, Firefox, Mercedes,
+nebula, `radial-glow`), where a curve sits up to a few pixels elsewhere and neither place is in the art.
+Five are worth naming:
+
+- `logo-mastercard`, `overlap` and `logo-firefox`, stacked: another shape is completed under its
+  neighbour. The two circles of Mastercard and of `overlap` hide equal areas, so the last bits pick
+  which one is whole (Mastercard: the yellow before, the red now). The light anti-aliasing line
+  moves with it: from one edge of Mastercard's lens to the other, onto a Firefox band edge that had
+  none, and off `overlap`'s lens.
+- `freeform-blend`, stacked: a white sliver between the ochre and the yellow band, where the page shows
+  through, is wider than in either old trace. At 2048 px, near-white pixels where the source has none:
+  23 (old, Windows), 24 (old, Linux), 57 (now). Mean ΔE 3.053 to 3.054.
+- `nebula`, stacked with gradients off: a gap of a few pixels that shows the page is wider (one
+  pixel is now fully white). It was there before on both platforms, and the Linux trace already
+  had it at this size. The gap itself is an open defect of the stacked output.
+- `dot-ladder` flat: a dot 16 px across that was cut flat on top is round.
+- `logo-ibm` gradients: a stripe edge that sat a fraction of a pixel off is on it.
+
+The control previews: Windows and Linux wrote different files before (the committed one was the
+Linux one) and write the same file now, byte for byte. Previews can be regenerated on either.
+The golden baseline was not re-blessed. Its default cases keep the hash they had before this
+change on both platforms (their mismatch against the file is older). `headphones-grad` moves (1216
+nodes on Windows and 1212 on Linux before, 1206 on both now); it runs only with `INCLUDE_SLOW=1`,
+where it failed on its node count before this change and still does.
+
+### 48.4 What is left
+
+- **arm64 is not covered.** Node's arm64 Linux build (run under QEMU) returns other last bits for
+  sin, cos, tan, atan, atan2, asin, acos, exp, log and their relatives. The curve in `srgb.ts` matches
+  there. Of six traces (nebula and petals in flat, gradients and mono) five hash the same as on x64
+  and nebula flat does not. macOS on Apple silicon was not run. Closing it means replacing the
+  trigonometry on the trace path too.
+- **Other engines.** Firefox and Safari have their own math libraries; not measured. Node 22, 24
+  and 26 on x64 Linux agree on the same six traces.
+
+Gate: `test/deterministic-math.test.ts`. The bits of the sRGB curve, one solved trace (nebula,
+gradients off) against a full-precision hash, and a walk of the import graph that fails on `pow` and
+on any `**` but a plain square (two exact integer powers are listed by name). The hash is a constant
+that every tracer change has to renew; CI then checks on Linux what a Windows checkout wrote.
+
 ## 49. A snapped shape is put back after the solve (#79, 2026-12-28)
 
 `planarBeautify` snaps near-circles, near-lines and shared centres to exact shapes, within
@@ -8774,3 +8877,76 @@ and aurora-flat move by a hash; the larger differences in the file (nebula 3.08 
 
 Gate: `test/snapped-shapes.test.ts`. The Fidelity dialog shows Off, Default and High again, on a
 smaller scene in which the default makes two of three rings round.
+
+## 52. "Trace worker failed": what a worker's failure looks like, and which ones the app can fix (#77, 2026-12-27)
+
+Not a tracer change: no lane moves. The report was one line, `Error: Trace worker failed`, from
+Chrome 154 on Android with a 1024×1024 PNG, gradients on, stacked. That string was the client's
+fallback for an `error` event without a message, so the question was which failures send one.
+
+### 52.1 What the page is told
+
+One module worker per row, production-like server on localhost, Chrome 159 on Windows. The
+rows marked * were repeated in Chromium 153 and 156, Firefox 162 and WebKit 27.2, with the same
+event type.
+
+| what goes wrong | what the page gets |
+|---|---|
+| server answers the missing file with the app's HTML, 200 * | plain `Event`, no message |
+| connection dropped * | plain `Event`, no message |
+| 404, browser offline, failing static import, syntax error | plain `Event`, no message |
+| blocked by `worker-src` | plain `Event`, no message |
+| uncaught throw *, stack overflow, bad array length | `ErrorEvent` with the thrown message |
+| `ArrayBuffer` allocation fails | `ErrorEvent`, "Array buffer allocation failed" (Firefox gave nothing in 15 s, WebKit not run) |
+| JS heap exhausted | nothing: the page's process dies with the worker |
+
+So the reported string means the worker's script did not load, or was not allowed to. It was not memory: a failed
+buffer is a `RangeError` the worker catches and names, and an exhausted heap takes the tab down
+before anything can be reported (measured without a debugger attached: with one, Chrome pauses
+there instead). For scale, that trace peaks at 480 to 626 MB of private memory in the renderer
+(petals 576, nebula 626, freeform-blend 480; 1024², gradients, stacked, desktop Chrome). A phone
+was not measured.
+
+### 52.2 Which of them it was
+
+Not pinned. A page left open across a deploy, the first suspect, does not fit: the reported
+build (3644484) was deployed on 8 December and was still the live one when the report was filed
+the next day. What is left is a connection that dropped, or this, which was a real bug:
+
+**The service worker stored HTML as the tracer.** The host answers a file it does not have with
+200 and the app's HTML. `serveAsset` refused to cache that; `install` checked `response.ok`
+only. If one file is missing for the moment the precache is filled (a deploy going out), the
+HTML is kept under the script's URL and served cache-first: every trace fails with exactly the
+reported line, and so does every trace after a reload, until the next build. Reproduced against
+the production build; whether the reporter was in that state is unknown.
+
+### 52.3 What changed
+
+* `src/lib/worker/workerJob.ts` runs the trace, analyze and score jobs. On a load failure it
+  fetches the script once to see what its URL answers, then retries (after 0.4 s and 1.5 s, or at once when
+  the script is back), three tries in all. HTML or a 404 is not retried: only a reload finds a
+  build that exists. `messageerror` ends the job on both sides; before, it hung.
+* The failure has a kind (`unreachable`, `outdated`, `blocked`, `memory`, `unreadable`,
+  `threw`), and the report's error line says which, what the URL answered, how many tries, and
+  whether a service worker was active. A throw keeps the worker's own name and stack.
+* The studio says what to do instead of "try other settings": Reload, or Try again.
+* The service worker neither stores nor serves HTML under a file's URL.
+* Reload fetches the newer build first (`newerBuild`, `src/pwa/handover.ts`): the old service
+  worker answers a plain reload from the old shell, with the same file missing.
+
+The production build before and after, a phone-sized page, the same faults (`petals`, 1024²):
+
+| fault | before | after |
+|---|---|---|
+| connection gone for 1.2 s | failed | traced |
+| connection gone | failed, "try other settings" | "check your connection", Try again traces once it is back |
+| worker file gone from the server | failed, "try other settings" | "Reload to continue" |
+| …and a new build is live, service worker on | failed | Reload lands on the new build and traces |
+| HTML during the precache | failed, and again after a reload | traced |
+| `worker-src 'none'` | failed, "try other settings" | says the browser did not start the worker |
+
+Not done: tracing on the main thread when the worker cannot load. The code is in the page's
+bundle, but the same traces took 6 to 16 s on a desktop, with the page frozen and Stop dead.
+
+Gates: `test/worker-client.test.ts` (fake `Worker` and `fetch`, every row above, abort in each
+phase), `test/pwa-shell-redirect.test.ts`, `test/pwa-handover.test.ts`, `test/failure-notice.test.ts`.

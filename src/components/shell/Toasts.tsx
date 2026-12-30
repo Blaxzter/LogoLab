@@ -126,14 +126,31 @@ function PwaToast() {
 /**
  * "Something failed — report it?" Doesn't time out, since it asks a question.
  * A dismissed failure stays dismissed for the session (see lib/report/failureNotice).
+ * A failure with a way out leads with that, and the report steps back to second place.
  */
 function FailureToast() {
   const failure = useSyncExternalStore(subscribeFailure, getFailure)
+  const updating = usePwa((s) => s.updating)
+  const reloadToNewest = usePwa((s) => s.reloadToNewest)
   if (!failure) return null
+  const { recovery } = failure
   return (
     <Toast icon={<AlertTriangle size={15} className="text-bad" />} onDismiss={dismissFailure}>
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="min-w-0">{failure.message} Report it?</span>
+        <span className="min-w-0">
+          {failure.message}
+          {!recovery && ' Report it?'}
+        </span>
+        {recovery && (
+          <button
+            type="button"
+            onClick={recovery.kind === 'reload' ? reloadToNewest : recovery.run}
+            disabled={recovery.kind === 'reload' && updating}
+            className="btn btn-primary h-7 shrink-0 gap-1.5 px-2.5 text-xs"
+          >
+            {recovery.kind === 'retry' ? 'Try again' : updating ? 'Reloading…' : 'Reload'}
+          </button>
+        )}
         <ReportIssueLink
           subject={{ what: failure.what, kind: 'failure', error: failure.error }}
           className="btn btn-secondary h-7 shrink-0 gap-1.5 px-2.5 text-xs"

@@ -105,6 +105,8 @@ class FakeCaches {
 interface Harness {
   install: () => Promise<void>
   navigate: (path: string) => Promise<Response | undefined>
+  /** A fetch the page makes for a file: a script, a worker, an image. */
+  load: (path: string) => Promise<Response | undefined>
   cachesApi: FakeCaches
   precacheName: string
   fetched: string[]
@@ -162,6 +164,12 @@ function loadWorker(options: { precache: string[]; fetch: (request: Request) => 
     navigate: async (path: string) => {
       const request = new Request(`https://logolab.test${path}`)
       Object.defineProperty(request, 'mode', { value: 'navigate' })
+      let answer: Promise<Response> | undefined
+      listeners.get('fetch')?.({ request, respondWith: (p: Promise<Response>) => (answer = p) })
+      return answer ? await answer : undefined
+    },
+    load: async (path: string) => {
+      const request = new Request(`https://logolab.test${path}`)
       let answer: Promise<Response> | undefined
       listeners.get('fetch')?.({ request, respondWith: (p: Promise<Response>) => (answer = p) })
       return answer ? await answer : undefined
@@ -303,4 +311,35 @@ test('a comparison page is a page of the site, not an app route', async () => {
   }
   // Not a prefix match: an app route that merely starts with the word stays the app's.
   assert.equal(await (await worker.navigate('/comparex'))!.text(), '<!doctype html>shell')
+})
+
+// The host answers a file it does not have with 200 and the app's HTML. Stored under a script's
+// URL that is as bad as the redirected shell, only quieter: every trace failed with "Trace worker
+// failed", through every reload, until the next build (issue #77).
+
+const TRACER = '/assets/trace.worker-abc.js'
+const script = () => new Response('/* tracer */', { status: 200, headers: { 'Content-Type': 'text/javascript' } })
+
+test('HTML answered in place of a script is not precached', async () => {
+  let deployed = false
+  const worker = loadWorker({
+    precache: ['/app.html', TRACER],
+    fetch: async (request) =>
+      deployed && new URL(request.url).pathname === TRACER ? script() : cloudflareLike(request),
+  })
+  await worker.install()
+  assert.equal(await worker.cachesApi.match(TRACER), undefined, 'the fallback page was stored as the tracer')
+  assert.ok(await worker.cachesApi.match('/app.html'), 'a page that IS html is still stored')
+
+  // The file is there a moment later, and the page gets it.
+  deployed = true
+  assert.equal(await (await worker.load(TRACER))!.text(), '/* tracer */')
+})
+
+test('HTML already cached under a script by an older worker is not served', async () => {
+  const worker = loadWorker({ precache: [], fetch: async () => script() })
+  await worker.install()
+  const precache = await worker.cachesApi.open(worker.precacheName)
+  await precache.put(TRACER, new Response('<!doctype html>', { headers: { 'Content-Type': 'text/html' } }))
+  assert.equal(await (await worker.load(TRACER))!.text(), '/* tracer */')
 })
