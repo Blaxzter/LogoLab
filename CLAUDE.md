@@ -1109,6 +1109,21 @@ the real `sw.js` against a fetch that redirects the way production does.
 Neither `vite dev` nor `vite preview` redirects `/index.html`, so this reproduces **only**
 against the deployed host — which is why a local check is not evidence here.
 
+### A missing file comes back as HTML with status 200
+
+The SPA fallback answers any path the deploy does not have with the app's HTML. `response.ok` is
+true for it, so `install` and `serveAsset` both ask `isStandIn` before storing or serving a file:
+cached under the trace worker's URL, that page failed every trace until the next build (#77,
+benchmarks §52). In the app a worker whose script does not load is an `error` event with NO
+message, whatever the reason; `src/lib/worker/workerJob.ts` is the one place that tells the
+reasons apart and retries. Two things there are easy to undo:
+
+* **`create: (Worker) => new Worker(new URL('./x.worker.ts', import.meta.url), …)`**: the
+  parameter shadows the global on purpose (it is how the built URL is learned), and the text has
+  to stay literal or the bundler does not emit the worker.
+* **An `outdated` script reloads through `reloadToNewest`, not `location.reload()`**: the service
+  worker answers a plain reload from the old shell, with the same file missing.
+
 ### “A new version is ready” must end in a reload
 
 The update policy is PROMPT (`src/pwa/register.ts`), so the notice's button is the ONLY way a
