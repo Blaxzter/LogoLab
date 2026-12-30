@@ -8647,11 +8647,15 @@ circle first:
 
 - **The same way on opposite sides**: a letter's o, a rounded square. (Correlation of the
   deviations across the centre above 0.7.)
+- **Too far for its size**: more than 3 % of the radius for a circle, 1 % of the smaller radius for an
+  ellipse (never less than 0.25 px), however high Fidelity is. In pixels a wrong circle and an unsteady
+  one look alike: the counter of khan_academy's "d" is 1.27 px off its circle, the 128 px disc above
+  0.90 px. By size they do not: 16 % against 2 %. See the end of §49.4.
 - **Further than 2.5 × the rms in one place**: a disc with a flat cut, the one in Slack's mark.
 - **No far side to compare**, fewer than half the directions: only lying on the circle counts.
   supertokens' rounded rectangle, half behind a cape, came out as two stacked circles.
 - **A side that bows to one side, or strays to each side once** is a curve or an S, not a line.
-- **An ellipse** has to come within a third of Fidelity: most it comes within the whole of are
+- **An ellipse** also has to come within a third of Fidelity: most it comes within the whole of are
   the counters of letters.
 - **A shared centre or radius** only within 0.1 px or the circles' own unsteadiness. A hole half a
   pixel off centre in a 24 px icon was drawn there.
@@ -8714,19 +8718,27 @@ Solved as shapes (the second way above), the unseen marks read 0.4143 flat (27 c
 and 307), tangent breaks go from 1622 to 1603 and from 1238 to 1227, and there are fewer curves.
 Fidelity 0 is byte-identical to before: 60 pictures, in flat, gradients, mono and stacked.
 
-What got further is mostly the point of the control: a dot that spans eleven pixels becomes
-a circle and its pixels do not. Some were looked at and are wrong. The counter of khan_academy's
-"d" and of codebase's "a" are drawn with a flat side and come out as a circle and an ellipse
-(0.27 → 0.33, 0.34 → 0.37), one of netbeans' rounded blobs becomes a disc (0.25 → 0.27), and
-airbrake's oval i-dot, cut by the frame, a circle (0.18 → 0.20). It is a class, counters with one
-flat side and squarish dots, and turns up in other art too: amplitude's "p" (0.33 → 0.37) and a dot
-of pixijs (0.56 → 0.60).
+**The limit by size** came after these tables, from the review of the pair. Without it the counter of
+khan_academy's "d", drawn with a flat side, was a circle (0.273 → 0.326), codebase's "a" had an ellipse in
+it (0.343 → 0.368), one of netbeans' blobs was a disc, and at High (6 px) nightwatch's kite-shaped beak was a
+circle too (0.203 → 0.332). With it (0.274, 0.343, 0.245 and 0.202) they are as drawn, and little else moves:
 
-**High (6 px) acts much more strongly too.** 110 logos used for nothing else, 512 px, closer /
-further: flat 4 / 17 (0.644 → 0.664 over the 54 changed), stacked 2 / 21 (0.612 → 0.634). The
-snaps the solve used to undo now stay: nightwatch's kite-shaped beak becomes a circle (0.20 → 0.33),
-both counters of pocket-base's "B" too (0.26 → 0.44). The control says that High can make a shape too
-regular, and now it does.
+| sample, 512 px, flat | against the rules above | against main, closer / further |
+|---|---|---|
+| logos-cc0, 300 | 6 changed: 4 closer, 0 further | |
+| svgemoji-v0, 100 | 2 changed, both ties | |
+| 220 logos not used above | | 7 / 12 (7 / 14 without it) |
+| the same, gradients, stacked | | 1 / 9 (1 / 11) |
+| 110 of them at High | | 4 / 12 (4 / 17) |
+
+The unsteady discs of §49 stray by 1.2 to 2.4 % of their radius and are still made round. At a limit of 4 or 6 %
+pixijs' squarish dot was a circle again. A lower default was tried instead, 0.5 px: 29 of the 220
+closer and 52 further, julia's crisp dots no longer round (0.046 → 0.111), and an unsteady disc would
+have stayed unsteady.
+
+What is left further is large rings a fraction of a pixel off round, which the control is for: socket.io 0.161 → 0.222,
+webhint-icon 0.153 → 0.213, booqable 0.302 → 0.356, dojo-toolkit 0.090 → 0.125, at High groovehq 0.162 → 0.413.
+In a crop at four times the size they look the same.
 
 A shape drawn with three or five soft corners within Fidelity of round (a trefoil, a soft
 Reuleaux triangle, drawn for this) looks like an unsteady circle to every rule above and becomes one

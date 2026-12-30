@@ -129,6 +129,48 @@ const polyline = (id: number, pts: [number, number][], closed = false): SharedEd
   nodes: pts.map(([x, y]) => ({ x, y, hIn: null, hOut: null, kind: 'smooth' as const })),
 })
 
+/** A closed cubic path as one edge. */
+const cubicLoop = (id: number, start: [number, number], curves: [number, number, number, number, number, number][]) => {
+  const nodes: SharedEdge['nodes'] = [{ x: start[0], y: start[1], hIn: null, hOut: null, kind: 'smooth' }]
+  curves.forEach(([ax, ay, bx, by, x, y], i) => {
+    nodes[i].hOut = { x: ax, y: ay }
+    if (i === curves.length - 1) nodes[0].hIn = { x: bx, y: by }
+    else nodes.push({ x, y, hIn: { x: bx, y: by }, hOut: null, kind: 'smooth' })
+  })
+  return { id, closed: true, startVertex: null, endVertex: null, nodes } as SharedEdge
+}
+
+test('a small counter with a flat side is no circle and no ellipse, whatever Fidelity allows', () => {
+  // As the solve left them in two logos at 512 px: the d of khan_academy, 1.27 px off a circle of 8 px,
+  // and the a of codebase, 0.39 px off an ellipse of 19 by 16 px.
+  const d = () =>
+    cubicLoop(
+      1,
+      [382.07, 49.3],
+      [
+        [382.42, 52.72, 380.81, 57.45, 374.8, 57.45],
+        [369.48, 57.45, 367.57, 52.4, 367.46, 48.69],
+        [367.34, 44.32, 370.91, 40.13, 375.65, 40.46],
+        [383.41, 40.99, 381.36, 42.48, 382.07, 49.3],
+      ],
+    )
+  const a = () =>
+    cubicLoop(
+      1,
+      [375.13, 70.95],
+      [
+        [375.08, 81.91, 367.05, 86.1, 356.05, 86.76],
+        [344.38, 87.45, 336.92, 80, 336.88, 70.59],
+        [336.83, 61.33, 344.73, 53.61, 355.86, 54.35],
+        [367.69, 55.13, 375.18, 59.21, 375.13, 70.95],
+      ],
+    )
+  for (const fidelity of [1.5, 6]) {
+    assert.deepEqual(keep([d()], { circles: [{ edge: 1, centre: 0, radius: 0 }] }, fidelity), [d()])
+    assert.deepEqual(keep([a()], { ellipses: [1] }, fidelity), [a()])
+  }
+})
+
 test('a side that strays to both sides goes straight, a bowed one and an S keep their shape', () => {
   const side = (id: number, off: (t: number) => number): SharedEdge =>
     polyline(

@@ -384,7 +384,7 @@ comment says what each bought). Six things that are easy to undo:
 benchmarks §49). Solved point by point, a circle Fidelity had made went back onto the wobble it
 was snapped away from, and the default had no visible effect. `keepShapes` fits every snapped
 circle, ellipse, ring and line to the outline the solve found and draws it there; edges that end
-on a ring are cut or lengthened to where they meet it. Seven things that are easy to undo:
+on a ring are cut or lengthened to where they meet it. Eight things that are easy to undo:
 
 * **The solve knows nothing of shapes.** Tied inside it they shared one accept/reject and one
   damping with every other edge, and letters elsewhere in the picture came out worse
@@ -394,6 +394,10 @@ on a ring are cut or lengthened to where they meet it. Seven things that are eas
   shape it strays from the same way on opposite sides (a letter's o), in one place only (Slack's
   cut disc) or in a direction with no far side to compare (a rounded rectangle half behind
   something: supertokens came out as two circles) is left as solved.
+* **How far a snap may reach goes by the shape's SIZE too** (`CIRCLE_REACH` 3 % of the radius,
+  `ELLIPSE_REACH` 1 %), at any Fidelity. A small letter's counter is within 1.5 px of a circle and 16 % off
+  it (khan_academy's "d" came out with a round hole); an unsteady disc is 1 to 2.5 % off. A lower default
+  is not the same thing: at 0.5 px more logos got worse than better.
 * **A centre or radius is shared only within 0.1 px or the circles' own unsteadiness**
   (`shareWithin`): a hole half a pixel off centre in a 24 px icon was drawn there.
 * **A shape that would kink a smooth junction or cross an edge is dropped**, and the graph goes

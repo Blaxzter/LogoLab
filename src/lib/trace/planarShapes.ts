@@ -58,6 +58,14 @@ const DEFAULT_FIDELITY = 1.5
 /** An ellipse has a parameter more to fit with than a circle: most outlines it comes within the
  *  whole Fidelity of are the counter of a letter. It has to come this much closer. */
 const ELLIPSE_SHARE = 1 / 3
+/** However high Fidelity is, a circle may be at most this share of its radius away from the outline.
+ *  An unsteady disc strays by 1 to 2.5 % of it. The counter of a letter's d (8 px) is within 1.5 px
+ *  of a circle too, and that is 16 %: its flat side. */
+const CIRCLE_REACH = 0.03
+/** The same for an ellipse, by its smaller radius: the counter of codebase's "a" is 2.4 % off one. */
+const ELLIPSE_REACH = 0.01
+/** The solved outline itself is no closer than this (px), so neither limit goes below it. */
+const MIN_REACH = 0.25
 /** Below this (px, rms) an outline's deviation from a shape is the solve's own and says nothing
  *  about the art. */
 const OWN_RMS = 0.1
@@ -193,7 +201,8 @@ function findShapes(input: KeepShapesInput, byId: ReadonlyMap<number, SharedEdge
   const out: Shape[] = []
   const own = (OWN_RMS * fidelity) / DEFAULT_FIDELITY
   const isCircle = (lines: Vec[][], c: Circle): boolean =>
-    lines.every((l) => maxRadialDev(l, c) <= fidelity) && bearsOut(lines, { ...c, rx: c.r, ry: c.r }, own)
+    lines.every((l) => maxRadialDev(l, c) <= reach(fidelity, CIRCLE_REACH * c.r)) &&
+    bearsOut(lines, { ...c, rx: c.r, ry: c.r }, own)
 
   const discs: { shape: CircleShape; dev: number; centre: number; radius: number }[] = []
   for (const { edge, centre, radius } of shapes.circles) {
@@ -223,8 +232,9 @@ function findShapes(input: KeepShapesInput, byId: ReadonlyMap<number, SharedEdge
     if (!e?.closed || e.nodes.length < 3) continue
     const pts = outlineOf(e)
     const ell = fitEllipse(pts)
-    const near = fidelity * ELLIPSE_SHARE
-    if (!ell || maxEllipseDev(pts, ell) > near || maxEllipseToPolyDev(pts, ell) > near) continue
+    if (!ell) continue
+    const near = reach(fidelity * ELLIPSE_SHARE, ELLIPSE_REACH * Math.min(ell.rx, ell.ry))
+    if (maxEllipseDev(pts, ell) > near || maxEllipseToPolyDev(pts, ell) > near) continue
     if (!bearsOut([pts], ell, own)) continue
     out.push({ kind: 'ellipse', edges: [id], e: ell })
   }
@@ -247,6 +257,9 @@ function findShapes(input: KeepShapesInput, byId: ReadonlyMap<number, SharedEdge
   }
   return out
 }
+
+/** How far an outline may be from a shape: what Fidelity allows, but no more than the shape's size does. */
+const reach = (allowed: number, bySize: number): number => Math.min(allowed, Math.max(MIN_REACH, bySize))
 
 const isLine = (e: SharedEdge): boolean => e.nodes.length === 2 && !e.nodes[0].hOut && !e.nodes[1].hIn
 
