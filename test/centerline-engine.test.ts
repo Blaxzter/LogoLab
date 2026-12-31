@@ -413,6 +413,9 @@ function traceIconAt(px: number, ...ds: string[]) {
     '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="rgb(0,0,0)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
     ds.map((d) => `<path d="${d}"/>`).join('') +
     '</g></svg>'
+  return traceSvgAt(px, svg)
+}
+function traceSvgAt(px: number, svg: string) {
   const img = decodePng(new Resvg(svg, { fitTo: { mode: 'width', value: px }, background: 'white' }).render().asPng())
   const { doc, report } = traceCenterline({
     seg: monoLabels(img, 128, false, 8),
@@ -426,7 +429,7 @@ function traceIconAt(px: number, ...ds: string[]) {
   /** The nearest node to a point of the 24-unit grid, in px. */
   const off = (x: number, y: number): number =>
     Math.min(...nodes.map((n) => Math.hypot(n.x - (x * px) / 24, n.y - (y * px) / 24)))
-  return { report, nodes, off, score: scoreCenterline(svg, doc, img, centerlineTol(px)) }
+  return { doc, report, nodes, off, score: scoreCenterline(svg, doc, img, centerlineTol(px)) }
 }
 
 test('a small arrowhead keeps its point, and both arms their full length', () => {
@@ -462,11 +465,55 @@ test('a bell keeps its flared foot, and the clapper that leaves its bar and come
   assert.ok(score.deltaE < 0.5, `dE ${score.deltaE.toFixed(2)}`)
 })
 
-test('a letter whose strokes lose a piece as wide as they are goes to the fills', () => {
-  // An M 5 units wide: its V came back as a crossbar, 7% of its ink short.
-  const { report } = traceIcon('M10 21v-6l2.5 3l2.5 -3v6')
-  assert.equal(report.routed, 1)
-  assert.equal(report.strokes, 0)
+test('a letter narrower than its strokes are long is its strokes', () => {
+  // An M 5 units wide: thinning makes a crossbar of its V, the solve finds the V again.
+  const { report, nodes, score } = traceIcon('M10 21v-6l2.5 3l2.5 -3v6')
+  assert.equal(report.fills, 0)
+  assert.ok(nodes.length <= 6, `${nodes.length} nodes`)
+  assert.ok(score.deltaE < 0.05, `dE ${score.deltaE.toFixed(3)}`)
+})
+
+test('a stroke at exactly 45° is not eaten by the cleanup after thinning', () => {
+  const { report, nodes, score } = traceIcon('M18 6l-12 12', 'M6 6l12 12')
+  assert.equal(report.strokes, 2)
+  assert.equal(nodes.length, 4)
+  assert.ok(score.deltaE < 0.05, `dE ${score.deltaE.toFixed(3)}`)
+})
+
+test('the solve puts the nodes where they were drawn, and no others', () => {
+  // A folder: eleven nodes, rounded and sharp corners mixed.
+  const { nodes, off, score } = traceIcon(
+    'M3 6a2 2 0 0 1 2 -2h4l3 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2z',
+  )
+  assert.ok(nodes.length <= 11, `${nodes.length} nodes`)
+  for (const [x, y] of [
+    [9, 4],
+    [12, 7],
+  ])
+    assert.ok(off(x, y) <= 1.5, `nearest node to ${x},${y} is ${off(x, y).toFixed(1)} px away`)
+  assert.ok(score.deltaE < 0.1, `dE ${score.deltaE.toFixed(3)}`)
+})
+
+test('two short hooks across a gap from each other are not drawn into one line', () => {
+  const { report, off, score } = traceIcon(
+    'M15.526 12.97l-.748 -.748l3.113 -2.09a1.2 1.2 0 0 0 -.309 -2.228l-13.582 -3.904l3.904 13.563a1.2 1.2 0 0 0 2.228 .308l2.09 -3.093l.714 .714',
+  )
+  assert.equal(report.strokes, 1)
+  for (const [x, y] of [
+    [14.778, 12.222],
+    [12.222, 14.777],
+  ])
+    assert.ok(off(x, y) <= 3, `nearest node to ${x},${y} is ${off(x, y).toFixed(1)} px away`)
+  assert.ok(score.deltaE < 0.2, `dE ${score.deltaE.toFixed(3)}`)
+})
+
+test('a ring that ends in a fill is not closed across the paper beside it', () => {
+  // 60 percent: the ring's two ends lie under the slice, and a chord joined them.
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 1 0 20a10 10 0 0 1 0 -20M12 4a8 8 0 0 0 -4.6 14.55l4.6 -6.55z" fill="#000"/></svg>`
+  const { doc } = traceSvgAt(512, svg)
+  const stroke = doc.items.find((p) => p.kind === 'path' && p.stroke)
+  assert.ok(stroke?.kind === 'path')
+  assert.ok(stroke.subPaths.every((s) => !s.closed))
 })
 
 for (const px of [512, 2048])

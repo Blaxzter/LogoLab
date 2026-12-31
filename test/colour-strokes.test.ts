@@ -191,3 +191,28 @@ test('strokes come back stacked as the source stacks them', async () => {
     )
   }
 })
+
+test('a string tied to the corner of a kite leaves the kite closed, and starts at the corner', async () => {
+  // The two sides and the string are one path in the union, cut where the ink changes: the cut
+  // left the outline open a stroke width beside its corner, over the string.
+  const seg = (x0: number, y0: number, x1: number, y1: number) => (x: number, y: number) => {
+    const [dx, dy] = [x1 - x0, y1 - y0]
+    const t = Math.max(0, Math.min(1, ((x - x0) * dx + (y - y0) * dy) / (dx * dx + dy * dy)))
+    return Math.hypot(x - x0 - t * dx, y - y0 - t * dy) <= 6
+  }
+  const img = paint(200, 260, WHITE, [
+    { c: RED, inside: seg(100, 20, 150, 80) },
+    { c: RED, inside: seg(150, 80, 100, 150) },
+    { c: RED, inside: seg(100, 150, 50, 80) },
+    { c: RED, inside: seg(50, 80, 100, 20) },
+    { c: BLUE, inside: seg(100, 150, 96, 240) },
+  ])
+  const doc = await traceImage(img, opts())
+  const strokes = doc.items.filter((p): p is PathItem => p.kind === 'path' && !!p.stroke)
+  assert.equal(strokes.length, 2)
+  const [kite, string] = strokes
+  assert.ok(kite.subPaths[0].closed, 'the kite is closed')
+  const { nodes } = string.subPaths[0]
+  const near = Math.min(...nodes.map((n) => Math.hypot(n.x - 100, n.y - 150)))
+  assert.ok(near <= 2, `the string starts ${near.toFixed(1)} px from the corner`)
+})

@@ -10,7 +10,7 @@
 // line over a blue one cuts the blue mask in two, but in the union it is one crossing
 // the junction pairing already knows how to thread (assemble.ts pairs arms by rank),
 // so both lines come back continuous. A line that changes colour along its length
-// comes back in its majority ink — the known limit of this version.
+// is cut where it does (`paintStrokes`).
 //
 // The paper is the palette colour holding the border (the colour path's own
 // background rule). Art on transparency has no paper colour: coverage is the alpha,
@@ -172,11 +172,11 @@ const winner = (votes: Map<number, number>): { label: number; n: number } => {
  * round the kite and down the string. Every segment votes for the `inkOf` label under
  * it; runs of one ink become separate strokes, split at the node between them. A run
  * shorter than the stroke is wide is a junction's overlap rather than a line of its own
- * and joins its neighbour. A colour change with no node at it stays one stroke, in its
- * majority ink — the limit of this version.
+ * and joins its neighbour. Where the ink changes with no node at it, one is put there first
+ * (`cutAtInkChange`).
  *
  * Only pixels the cut called ink vote (`isInk`), so a stroke's overhang past a butt end
- * does not dilute it.
+ * does not dilute it, and only those no other stroke covers.
  *
  * The strokes come back STACKED as the source is (`stackByInk`): the engine emits them in
  * assembly order, which put a purple bar over the green stem that ends in it.
@@ -190,24 +190,46 @@ export function paintStrokes(
   hexOf: (label: number) => string,
   fallback: number,
 ): PathItem[] {
-  const vote = (px: number, py: number, votes: Map<number, number>) => {
+  // Which stroke alone covers each pixel (its index + 1), or that several do. Where two overlap the
+  // source shows the one on top, which says nothing about the other: an umbrella's tip lies half
+  // under the canopy and came back in the canopy's red.
+  const SHARED = -1
+  const alone = new Int32Array(width * height)
+  items.forEach((it, j) => {
+    if (it.stroke)
+      stampStroke(it, width, height, (i) => {
+        if (alone[i] !== j + 1) alone[i] = alone[i] === 0 ? j + 1 : SHARED
+      })
+  })
+  let item = 0
+  const pixelAt = (px: number, py: number): number => {
     const x = Math.floor(px)
     const y = Math.floor(py)
-    if (x < 0 || y < 0 || x >= width || y >= height) return
+    if (x < 0 || y < 0 || x >= width || y >= height) return -1
     const i = y * width + x
-    if (!isInk(i)) return
-    votes.set(inkOf[i], (votes.get(inkOf[i]) ?? 0) + 1)
+    return isInk(i) ? i : -1
+  }
+  const inkAt = (px: number, py: number): number => {
+    const i = pixelAt(px, py)
+    return i >= 0 && alone[i] === item + 1 ? inkOf[i] : -1
+  }
+  // Shared pixels decide only for a stroke that has no other.
+  const vote = (px: number, py: number, votes: Map<number, number>) => {
+    const i = pixelAt(px, py)
+    if (i >= 0) votes.set(inkOf[i], (votes.get(inkOf[i]) ?? 0) + (alone[i] === item + 1 ? 1 : 1e-4))
   }
   const out: PathItem[] = []
   const inkOfItem: number[] = []
-  for (const it of items) {
+  for (const [j, it] of items.entries()) {
+    item = j
     if (!it.stroke) {
       out.push(it)
       inkOfItem.push(-1)
       continue
     }
     const pieces: { sp: SubPath; label: number }[] = []
-    for (const sp of it.subPaths) for (const run of inkRuns(sp, it.stroke.width, vote)) pieces.push(run)
+    for (const sp of it.subPaths)
+      for (const run of inkRuns(cutAtInkChange(sp, it.stroke.width, inkAt), it.stroke.width, vote)) pieces.push(run)
     const total = new Map<number, number>()
     for (const p of pieces) total.set(p.label, (total.get(p.label) ?? 0) + 1)
     if (total.size <= 1) {
@@ -259,18 +281,7 @@ function stackByInk(
     const l = inkOfItem[j]
     if (l < 0 || !it.stroke) return
     const b = 1 << bit.get(l)!
-    const r = it.stroke.width / 2
-    const r2 = r * r
-    const step = Math.max(0.5, r / 2)
-    for (const sp of it.subPaths)
-      forSamples(sp, step, (cx, cy) => {
-        const x0 = Math.max(0, Math.floor(cx - r))
-        const x1 = Math.min(width - 1, Math.ceil(cx + r))
-        const y0 = Math.max(0, Math.floor(cy - r))
-        const y1 = Math.min(height - 1, Math.ceil(cy + r))
-        for (let y = y0; y <= y1; y++)
-          for (let x = x0; x <= x1; x++) if ((x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 <= r2) cover[y * width + x] |= b
-      })
+    stampStroke(it, width, height, (i) => (cover[i] |= b))
   })
   // over[a][b]: shared pixels where the source shows ink a.
   const K = inks.length
@@ -310,6 +321,22 @@ function stackByInk(
   return out
 }
 
+/** Every pixel a stroke covers, some more than once: discs of its half-width along the centreline,
+ *  a quarter width apart. */
+function stampStroke(it: PathItem, width: number, height: number, visit: (i: number) => void): void {
+  const r = it.stroke!.width / 2
+  const r2 = r * r
+  for (const sp of it.subPaths)
+    forSamples(sp, Math.max(0.5, r / 2), (cx, cy) => {
+      const x0 = Math.max(0, Math.floor(cx - r))
+      const x1 = Math.min(width - 1, Math.ceil(cx + r))
+      const y0 = Math.max(0, Math.floor(cy - r))
+      const y1 = Math.min(height - 1, Math.ceil(cy + r))
+      for (let y = y0; y <= y1; y++)
+        for (let x = x0; x <= x1; x++) if ((x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 <= r2) visit(y * width + x)
+    })
+}
+
 /** Points about `step` apart along a sub-path's Béziers. */
 function forSamples(sp: SubPath, step: number, visit: (x: number, y: number) => void): void {
   const { nodes, closed } = sp
@@ -332,6 +359,79 @@ function forSamples(sp: SubPath, step: number, visit: (x: number, y: number) => 
       )
     }
   }
+}
+
+/** The change has to hold for this many stroke widths on both sides: a line crossing over covers
+ *  one, or a few at a shallow angle. */
+const CHANGE_W = 1.5
+
+/**
+ * The sub-path with a node wherever its ink changes for good along a segment. The curve does not
+ * move. A segment is cut at the place that leaves the fewest samples of another ink on either side.
+ */
+function cutAtInkChange(sp: SubPath, strokeWidth: number, inkAt: (x: number, y: number) => number): SubPath {
+  const nodes = sp.nodes.map((n) => ({ ...n }))
+  const need = Math.max(2, CHANGE_W * strokeWidth)
+  for (let s = 0; s < (sp.closed ? nodes.length : nodes.length - 1); s++) {
+    const a = nodes[s]
+    const b = nodes[(s + 1) % nodes.length]
+    const c1 = a.hOut ?? a
+    const c2 = b.hIn ?? b
+    const len =
+      Math.hypot(c1.x - a.x, c1.y - a.y) + Math.hypot(c2.x - c1.x, c2.y - c1.y) + Math.hypot(b.x - c2.x, b.y - c2.y)
+    if (len < 2 * need) continue
+    const steps = Math.min(512, Math.ceil(len))
+    const seen: number[] = []
+    for (let k = 0; k <= steps; k++) {
+      const t = k / steps
+      const u = 1 - t
+      const [b0, b1, b2, b3] = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t]
+      seen.push(inkAt(b0 * a.x + b1 * c1.x + b2 * c2.x + b3 * b.x, b0 * a.y + b1 * c1.y + b2 * c2.y + b3 * b.y))
+    }
+    const all = new Map<number, number>()
+    for (const l of seen) if (l >= 0) all.set(l, (all.get(l) ?? 0) + 1)
+    if (all.size < 2) continue
+    // Samples each side's own ink wins, for a cut after every sample.
+    const wins = (order: number[]): number[] => {
+      const count = new Map<number, number>()
+      let most = 0
+      return order.map((l) => {
+        if (l >= 0) {
+          const n = (count.get(l) ?? 0) + 1
+          count.set(l, n)
+          if (n > most) most = n
+        }
+        return most
+      })
+    }
+    const head = wins(seen)
+    const tail = wins([...seen].reverse()).reverse()
+    const least = Math.ceil((need / len) * steps)
+    let at = -1
+    let most = winner(all).n + least
+    for (let k = least; k + least < seen.length; k++)
+      if (head[k] + tail[k + 1] > most) {
+        most = head[k] + tail[k + 1]
+        at = k
+      }
+    if (at < 0) continue
+    const t = (at + 0.5) / steps
+    const mix = (p: { x: number; y: number }, q: { x: number; y: number }) => ({
+      x: p.x + (q.x - p.x) * t,
+      y: p.y + (q.y - p.y) * t,
+    })
+    const line = !a.hOut && !b.hIn
+    const [q1, m, q2] = [mix(a, c1), mix(c1, c2), mix(c2, b)]
+    const [h1, h2] = [mix(q1, m), mix(m, q2)]
+    if (line) nodes.splice(s + 1, 0, { ...mix(a, b), hIn: null, hOut: null, kind: 'smooth' })
+    else {
+      a.hOut = q1
+      b.hIn = q2
+      nodes.splice(s + 1, 0, { ...mix(h1, h2), hIn: h1, hOut: h2, kind: 'smooth' })
+    }
+    s-- // both halves are read again
+  }
+  return { nodes, closed: sp.closed }
 }
 
 /** A sub-path cut into runs of one ink at the nodes where the ink changes. */
@@ -402,7 +502,7 @@ function inkRuns(
   }
   // Each run is an open path over its nodes; a closed path's indices wrap.
   const at = (i: number) => nodes[((i % nodes.length) + nodes.length) % nodes.length]
-  return runs.map((r) => {
+  const cut = runs.map((r) => {
     const ns: PathNode[] = []
     for (let i = r.from; i <= r.to; i++) {
       const n = at(i)
@@ -415,4 +515,87 @@ function inkRuns(
     }
     return { sp: { nodes: ns, closed: false }, label: r.label }
   })
+  cut.forEach((_, k) => closeLoop(cut, k, strokeWidth))
+  return cut
+}
+
+const moveNode = (n: PathNode, to: { x: number; y: number }): PathNode => {
+  const by = (h: { x: number; y: number } | null) => h && { x: h.x + to.x - n.x, y: h.y + to.y - n.y }
+  return { ...n, ...to, hIn: by(n.hIn), hOut: by(n.hOut) }
+}
+
+function reverse(sp: SubPath): void {
+  sp.nodes = sp.nodes.map((n) => ({ ...n, hIn: n.hOut, hOut: n.hIn })).reverse()
+}
+
+/** Start an open path at `c`: what its first segment does before it comes past there is left out. */
+function startAt(sp: SubPath, c: { x: number; y: number }): void {
+  const [a, b] = sp.nodes
+  if (!b) return
+  if (!a.hOut && !b.hIn) {
+    sp.nodes[0] = moveNode(a, c)
+    return
+  }
+  const [c1, c2] = [a.hOut ?? a, b.hIn ?? b]
+  const mix = (p: { x: number; y: number }, q: { x: number; y: number }, t: number) => ({
+    x: p.x + (q.x - p.x) * t,
+    y: p.y + (q.y - p.y) * t,
+  })
+  let near = Infinity
+  let start = a
+  let end = b
+  for (let k = 0; k <= 32; k++) {
+    const t = k / 64
+    const [q1, m, q2] = [mix(a, c1, t), mix(c1, c2, t), mix(c2, b, t)]
+    const [h1, h2] = [mix(q1, m, t), mix(m, q2, t)]
+    const p = mix(h1, h2, t)
+    const d = Math.hypot(p.x - c.x, p.y - c.y)
+    if (d >= near) continue
+    near = d
+    start = { ...a, ...p, hOut: h2 }
+    end = { ...b, hIn: q2 }
+  }
+  sp.nodes[0] = moveNode(start, c)
+  sp.nodes[1] = end
+}
+
+/** A run whose two ends are this many widths apart at most is a loop the other ink is tied to. */
+const LOOP_GAP_W = 1.25
+/** Sine of the angle its two sides have at least there. */
+const LOOP_CORNER = 0.35
+
+/**
+ * Close a run that comes back to where it began: a kite whose string leaves from its corner is one
+ * path in the union, open at the knot. The corner is where its two sides meet, and the run beside
+ * it starts there.
+ */
+function closeLoop(runs: { sp: SubPath }[], k: number, strokeWidth: number): void {
+  const { nodes } = runs[k].sp
+  if (nodes.length < 4) return
+  const reach = LOOP_GAP_W * strokeWidth
+  const [f, l] = [nodes[0], nodes[nodes.length - 1]]
+  if (Math.hypot(l.x - f.x, l.y - f.y) > reach) return
+  const from = (n: PathNode, q: { x: number; y: number }) => {
+    const d = Math.hypot(n.x - q.x, n.y - q.y) || 1
+    return { x: (n.x - q.x) / d, y: (n.y - q.y) / d }
+  }
+  const u = from(f, f.hOut ?? nodes[1])
+  const v = from(l, l.hIn ?? nodes[nodes.length - 2])
+  const cross = u.x * v.y - u.y * v.x
+  // Sides that run into each other head on have no corner between them: two arcs of rings that cross.
+  if (Math.abs(cross) < LOOP_CORNER) return
+  const t = ((l.x - f.x) * v.y - (l.y - f.y) * v.x) / cross
+  const c = { x: f.x + t * u.x, y: f.y + t * u.y }
+  if (Math.max(Math.hypot(c.x - f.x, c.y - f.y), Math.hypot(c.x - l.x, c.y - l.y)) > reach) return
+  runs[k].sp = {
+    nodes: [{ ...moveNode(f, c), hIn: moveNode(l, c).hIn, kind: 'corner' }, ...nodes.slice(1, -1)],
+    closed: true,
+  }
+  const [prev, next] = [runs[k - 1]?.sp, runs[k + 1]?.sp]
+  if (next && !next.closed) startAt(next, c)
+  if (prev && !prev.closed) {
+    reverse(prev)
+    startAt(prev, c)
+    reverse(prev)
+  }
 }

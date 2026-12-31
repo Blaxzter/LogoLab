@@ -39,13 +39,7 @@ const RESOLUTIONS = [512, 2048]
  * measured in docs/vectorization-benchmarks.md §39 — not a fault in the answer sheet.
  * Delete an entry the moment its case passes; the test will tell you when.
  */
-const KNOWN_DEFECTS: Record<string, string> = {
-  // Lucide's star rounds every vertex with a 0.53 u arc — 8.5 px at 512, HALF the stroke's
-  // 16 px half-width. A centreline arc tighter than r has no inner boundary, so the
-  // skeleton (any medial axis) rounds it wider, and the fit follows the skeleton (§39.4).
-  'lucide-star@512': 'centre, p95: authored corner radii below the half-width round wider than drawn',
-  'lucide-star@2048': 'p95: the same radii (34 px against a 64 px half-width), p95 18 px',
-}
+const KNOWN_DEFECTS: Record<string, string> = {}
 
 for (const RES of RESOLUTIONS)
   for (const c of AB_LINE_ART_CASES) {
