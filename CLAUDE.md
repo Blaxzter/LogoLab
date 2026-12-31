@@ -673,6 +673,34 @@ fail only the gates its prefix names.
   `bell*`). The first round's sample hid a cut fold in 60 of 82 Lucide file icons behind a falling
   mean ΔE.
 
+### The strokes are SOLVED against the ink's edge, and the solve is judged by the picture
+
+`centerline/solve.ts` (benchmarks §51.4) runs after the assembly: every node, handle and width
+of one ink component moves at once until the painted strokes meet the ink's edge
+(Gauss-Newton on the edge points of `edge.ts`). Eight things that are easy to undo:
+
+* **One ink component at a time.** Solved together, a stroke was pulled to the edge of a mark
+  it does not touch.
+* **`paintError` decides, never the residual**: the strokes are painted and held against the raster.
+  Several starts run only while none is good, and the assembly's own strokes stay when no start
+  beats them. A start with ROUND ends is one of them: two hooks facing each other over a gap were
+  drawn into one line without it.
+* **A flat end cuts the paint of the whole last half-width**, not of the last segment. With the
+  curve's own joints left round, every clean bar read as mangled and went to the fills.
+* **A joint's kind is its actual turn** (under 25° is one tangent), not what the fit called it.
+* **Nodes only leave when the picture is as good without them** (`dropNodes`, `unclumped`: a knot
+  of nodes is one corner or none). The user reads extra nodes as damage before any ΔE does.
+* **`spot` excuses the tip of a sharp corner and the corners of a flat end**: a round join cannot
+  paint them, and they are no misreading. What stays over `BROKEN_OFF` sends a small mark to the fills.
+* **`offInk.ts` cuts a stroke out of the paper** and tucks an end under the fill it stops at. Not under
+  3 px of width: a hairline's own centre can lie on pixels less than half covered.
+* **`thin.ts` keeps the ends in its first cleanup pass**: a stroke at exactly 45° was eaten whole
+  by the scan order.
+
+In colour, `cutAtInkChange` puts a node where the ink changes, votes count only pixels no other
+stroke covers, and a run that comes back to its own CORNER is closed there (`closeLoop`: a kite with
+its string). Only at a corner: two arcs of crossing rings end just as near each other.
+
 ## Path data is written COMPACT, and the A/B lab reads the old form
 
 `src/lib/path/pathData.ts` (issue #71) is what `subPathsToD` / `serializeDoc` write by
