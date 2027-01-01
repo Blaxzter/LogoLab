@@ -93,6 +93,8 @@ export function uncrowd(paths: StrokePath[], d: number): boolean {
   return any
 }
 
+/** A handle this far off its chord (radians, a little over a right angle) folds its curve. */
+const FOLD_AT = 1.7
 /** Nodes this near to the one before (widths), this many in a row, are a clump… */
 const CLUMP_W = 0.6
 const CLUMP_LEAST = 3
@@ -100,6 +102,47 @@ const CLUMP_LEAST = 3
 const TWIN_W = 0.15
 /** …when it all stays this near to its first node: a tight arc runs on. */
 const CLUMP_REACH_W = 0.8
+
+/** All the turning the strokes do, corners too, in radians. */
+export function turning(paths: StrokePath[]): number {
+  let sum = 0
+  for (const p of paths) {
+    if (isCircle(p)) continue
+    let [ux, uy] = [0, 0]
+    drawnLine(p).forEach((q, k, pts) => {
+      if (k === 0) return
+      const [dx, dy] = [q.x - pts[k - 1].x, q.y - pts[k - 1].y]
+      const l = Math.hypot(dx, dy)
+      if (l < 1e-3) return
+      if (ux || uy) sum += Math.abs(Math.atan2(ux * dy - uy * dx, ux * dx + uy * dy))
+      ;[ux, uy] = [dx / l, dy / l]
+    })
+  }
+  return sum
+}
+
+/** By how much (radians) handles point back behind their own node. */
+export function folds(paths: StrokePath[]): number {
+  let sum = 0
+  for (const p of paths) {
+    if (isCircle(p)) continue
+    const { nodes, closed } = p.subPath
+    nodes.forEach((a, k) => {
+      if (!closed && k === nodes.length - 1) return
+      const b = nodes[(k + 1) % nodes.length]
+      if (!a.hOut || !b.hIn) return
+      for (const [h, n, o] of [
+        [a.hOut, a, b],
+        [b.hIn, b, a],
+      ] as [Vec, PathNode, PathNode][]) {
+        const [hx, hy, cx, cy] = [h.x - n.x, h.y - n.y, o.x - n.x, o.y - n.y]
+        if (Math.hypot(hx, hy) < 0.5) continue
+        sum += Math.max(0, Math.abs(Math.atan2(hx * cy - hy * cx, hx * cx + hy * cy)) - FOLD_AT)
+      }
+    })
+  }
+  return sum
+}
 
 /** The clumps of inner nodes, as the paths would be with one corner in a clump's place, or none;
  *  `key` tells one trial from another. */

@@ -19,9 +19,20 @@ import type { StrokePath } from './assemble.ts'
 import { type InkComponents, pathComponents } from './confidence.ts'
 import { type EdgePoints, edgePoints } from './edge.ts'
 import { System } from './leastSquares.ts'
-import { type Patch, paintError, spot, stepOf } from './paintError.ts'
+import { type Patch, lower, noWorse, paintError, spot, stepOf, tilesOf } from './paintError.ts'
 import type { CoverageField } from './profile.ts'
-import { SOLVE_MIN_WIDTH, addNodes, dropNodes, spare, trimHooks, unclumped, uncrowd } from './solveNodes.ts'
+import { type Knob, reknit, whole } from './reknit.ts'
+import {
+  SOLVE_MIN_WIDTH,
+  addNodes,
+  dropNodes,
+  folds,
+  spare,
+  trimHooks,
+  turning,
+  unclumped,
+  uncrowd,
+} from './solveNodes.ts'
 import {
   type Foot,
   type Joint,
@@ -49,11 +60,25 @@ import {
 const SOLVE_ROUNDS = [10, 6]
 /** Residuals past this share of the width count for little: at first, and in the end. */
 const ROBUST_W = [0.5, 0.06]
+/** A picture this much better over all may be a little worse at a spot that is not its worst. */
+const MUCH = 0.9
+/** How hard a handle is held to its chord's third: next to nothing beside one pixel's say… */
+const CHORD_PULL = 0.01
+/** …and harder, for strokes that came out tangled without. */
+const CHORD_PULL_MORE = 0.05
 /** A joint that turns by less than this (degrees) is one tangent. */
 const SMOOTH_DEG = 25
 
 /** Rounds of Gauss-Newton on every point of `paths`, in place. */
-function iterate(paths: StrokePath[], e: EdgePoints, W: number, rounds: number, from: number, to: number): void {
+function iterate(
+  paths: StrokePath[],
+  e: EdgePoints,
+  W: number,
+  rounds: number,
+  from: number,
+  to: number,
+  pull: number,
+): void {
   const spans = spansOf(paths)
   const joints = jointsOf(paths, spans)
   // By the turn itself: a node can be called smooth and be none.
@@ -167,6 +192,23 @@ function iterate(paths: StrokePath[], e: EdgePoints, W: number, rounds: number, 
         const u = { x: (h.x - n.x) / l, y: (h.y - n.y) / l }
         const w = 0.05
         const [ih, in_] = [of(h), of(n)]
+        // Nor does one no pixel holds sideways leave the chord.
+        const far = n === s.a ? s.b : s.a
+        const ox = h.x - (2 * n.x + far.x) / 3
+        const oy = h.y - (2 * n.y + far.y) / 3
+        for (const [k, off] of [
+          [0, ox],
+          [1, oy],
+        ])
+          sys.add(
+            [
+              [2 * ih + k, pull],
+              [2 * in_ + k, (-2 / 3) * pull],
+              [2 * of(far) + k, (-1 / 3) * pull],
+            ],
+            -pull * off,
+          )
+        cost += pull * pull * (ox * ox + oy * oy)
         sys.add(
           [
             [2 * ih, w * u.x],
@@ -354,7 +396,23 @@ const STARTS = [
 const CLUMP_ERR = 0.01
 const CLUMP_ROUNDS = [3, 7]
 const CLUMP_HOPE = 3
-const CLUMP_TRIES = 15
+const CLUMP_TRIES = 40
+/** A handle shorter than this (widths) that points backwards is none. */
+const STUB_HANDLE_W = 0.02
+/** Strokes that leave a spot this far off (a share of it), or fold, are solved again, held harder… */
+const AGAIN_SPOT = 0.1
+/** …and of the two the cheaper is kept, a spot all off costing this much (the width squared). */
+const SPOT_PRICE = 0.5
+/** What a spot counts for with nothing excused, the tips of corners neither. */
+const SPOT_SHARE = 0.65
+/** What a radian of turning is worth, in px of paint (a share of the width squared): a line that runs
+ *  out and back, or wiggles, can have the smaller error and is no drawing. */
+const TURN_PX = 0.04
+/** A stroke more is worth this much turning (radians). A point sharper than that is cut, and put back
+ *  together at the end (`whole`). */
+const PATH_TURN = 2.2
+/** A drawing dearer than this (the width squared) is not tried: no better picture would pay for it. */
+const HOPE = 0.25
 const CLUMP_ROBUST_W = 0.15
 
 /** A mean error along the edge this small (px, and share of the width) needs no other start. */
@@ -371,6 +429,9 @@ function solveStrokes(
   e: EdgePoints,
   W: number,
   err: (paths: StrokePath[]) => number,
+  look: (paths: StrokePath[]) => Map<number, number>,
+  knobs: Knob[],
+  pull: number,
 ): (StrokePath | null)[] {
   const fine = ROBUST_W[1]
   let best = given
@@ -380,15 +441,15 @@ function solveStrokes(
     if (crowd > 0 && !uncrowd(paths, crowd * W)) continue
     if (round && !roundEnds(paths)) continue
     trimHooks(paths, W)
-    iterate(paths, e, W, SOLVE_ROUNDS[0], from, fine)
+    iterate(paths, e, W, SOLVE_ROUNDS[0], from, fine, pull)
     readCaps(paths, e, W)
     trimHooks(paths, W)
-    iterate(paths, e, W, SOLVE_ROUNDS[1], fine, fine)
+    iterate(paths, e, W, SOLVE_ROUNDS[1], fine, fine, pull)
     let now = err(paths)
     for (let k = 0; k < ADD_ROUNDS; k++) {
       const more = paths.map(copy)
       if (addNodes(more, e, W) === 0) break
-      iterate(more, e, W, SOLVE_ROUNDS[1], fine, fine)
+      iterate(more, e, W, SOLVE_ROUNDS[1], fine, fine, pull)
       const then = err(more)
       if (then > ADD_GAIN * now) break
       paths = more
@@ -403,32 +464,153 @@ function solveStrokes(
   const paths = best.map(copy)
   for (let k = 0; k < 3; k++) {
     if (trimHooks(paths, W) + dropNodes(paths, e, W) === 0) break
-    iterate(paths, e, W, SOLVE_ROUNDS[1], fine, fine)
+    iterate(paths, e, W, SOLVE_ROUNDS[1], fine, fine, pull)
   }
   const out = err(paths) <= Math.max(least * 1.25, least + (0.05 + DROP_ERR_W * W) * e.n) ? paths : best
-  return spare(untie(out, e, W, err), e, W, err)
+  const knit = untie(out, e, W, err, look, knobs, pull)
+  // Joined the right way round, a stroke needs fewer nodes than it took to fold.
+  const fewer = knit.map(copy)
+  if (knit !== out && dropNodes(fewer, e, W) > 0) {
+    iterate(fewer, e, W, SOLVE_ROUNDS[1], fine, fine, pull)
+    if (err(fewer) <= err(knit) + CLUMP_ERR * e.n && noWorse(look(fewer), look(knit)))
+      return spare(whole(fewer, W), e, W, err)
+  }
+  return spare(whole(knit, W), e, W, err)
 }
 
-/** A knot of nodes is one corner, or nothing at all, wherever the picture is as good without it. */
-function untie(given: StrokePath[], e: EdgePoints, W: number, err: (paths: StrokePath[]) => number): StrokePath[] {
+/** Every `step`-th point of the edge. */
+function every(e: EdgePoints, step: number): EdgePoints {
+  if (step < 2) return e
+  const on = Array.from({ length: e.n }, (_, i) => i).filter(
+    (i) => (Math.floor(e.x[i]) + Math.floor(e.y[i])) % step === 0,
+  )
+  const pick = (v: Float64Array): Float64Array => Float64Array.from(on, (i) => v[i])
+  return { n: on.length, x: pick(e.x), y: pick(e.y), nx: pick(e.nx), ny: pick(e.ny) }
+}
+
+/** What a drawing costs, in pixels of the picture it has to be better by. */
+const drawing = (paths: StrokePath[], W: number): number =>
+  TURN_PX * W * W * (turning(paths) + folds(paths) + PATH_TURN * paths.length)
+
+const most = (t: Map<number, number>): number => Math.max(0, ...t.values())
+
+/** A knot of nodes is one corner, or nothing at all, and strokes joined the wrong way round are
+ *  joined the right one, wherever the picture is as good for it. */
+function untie(
+  given: StrokePath[],
+  e: EdgePoints,
+  W: number,
+  err: (paths: StrokePath[]) => number,
+  look: (paths: StrokePath[]) => Map<number, number>,
+  knobs: Knob[],
+  pull: number,
+): StrokePath[] {
+  const count = (paths: StrokePath[]): number => paths.reduce((s, p) => s + p.subPath.nodes.length, 0)
   let best = given
   let least = err(given)
+  let price = drawing(given, W)
+  let seenAs = look(given)
+  const some = every(e, stepOf(W))
   const seen = new Set<string>()
   for (let tries = 0; tries < CLUMP_TRIES; ) {
-    const next = unclumped(best, W).find((c) => !seen.has(c.key))
+    // The simplest drawing first.
+    const next = [...unclumped(best, W), ...reknit(best, W, knobs)]
+      .filter((c) => !seen.has(c.key))
+      .map((c) => ({ ...c, price: drawing(c.paths, W) + count(c.paths) }))
+      .filter((c) => c.price < price + count(best) + HOPE * W * W)
+      .sort((a, b) => a.price - b.price)[0]
     if (!next) break
     seen.add(next.key)
     tries++
-    iterate(next.paths, e, W, CLUMP_ROUNDS[0], CLUMP_ROBUST_W, CLUMP_ROBUST_W)
+    // What the drawing gains says how much worse the picture may get.
+    const room = (): number =>
+      least + price - drawing(next.paths, W) + (count(next.paths) < count(best) ? CLUMP_ERR * e.n : 0)
+    iterate(next.paths, some, W, CLUMP_ROUNDS[0], CLUMP_ROBUST_W, CLUMP_ROBUST_W, pull)
     // Far off after the first rounds: more would not bring it back.
-    if (err(next.paths) > CLUMP_HOPE * least + e.n) continue
-    iterate(next.paths, e, W, CLUMP_ROUNDS[1], CLUMP_ROBUST_W, ROBUST_W[1])
+    if (err(next.paths) > CLUMP_HOPE * Math.max(least, room()) + e.n) continue
+    iterate(next.paths, some, W, CLUMP_ROUNDS[1], CLUMP_ROBUST_W, ROBUST_W[1], pull)
     const then = err(next.paths)
-    if (then > least + CLUMP_ERR * e.n) continue
+    if (then >= room()) continue
+    const now = look(next.paths)
+    if (!noWorse(now, seenAs) && (then > MUCH * least || most(now) > most(seenAs))) continue
     best = next.paths
+    const before = least
     least = Math.min(least, then)
+    price = drawing(best, W)
+    // Against the best each place has been, or small losses would add up.
+    seenAs = then > MUCH * before ? lower(seenAs, now) : now
+  }
+  // Tried on a share of the edge, settled on all of it.
+  if (some !== e && best !== given) {
+    const all = best.map(copy)
+    iterate(all, e, W, SOLVE_ROUNDS[1], ROBUST_W[1], ROBUST_W[1], pull)
+    if (err(all) < least && noWorse(look(all), seenAs)) return all
   }
   return best
+}
+
+/** How much wider than the stroke a round end is a knob, and how much of its rim must be free. */
+const KNOB_R = 1.12
+const KNOB_FREE = 0.65
+
+/** The round ends wider than the strokes: every disc of ink with paper most of the way round. */
+function knobsOf(
+  dt: Float32Array,
+  comp: Int32Array,
+  width: number,
+  height: number,
+  W: number,
+  skip: Uint8Array | null,
+): (Knob & { comp: number })[] {
+  const out: (Knob & { comp: number })[] = []
+  const least = KNOB_R * (W / 2)
+  for (let y = 1; y < height - 1; y++)
+    for (let x = 1; x < width - 1; x++) {
+      const i = y * width + x
+      const r = dt[i] - 0.5
+      if (r < least || skip?.[i] || dt[i] < dt[i - 1] || dt[i] < dt[i + 1]) continue
+      if (dt[i] < dt[i - width] || dt[i] < dt[i + width]) continue
+      let free = 0
+      for (let k = 0; k < 32; k++) {
+        const a = (k * Math.PI) / 16
+        const [u, v] = [
+          Math.floor(x + 0.5 + (r + 0.12 * W) * Math.cos(a)),
+          Math.floor(y + 0.5 + (r + 0.12 * W) * Math.sin(a)),
+        ]
+        if (u < 0 || v < 0 || u >= width || v >= height || dt[v * width + u] === 0) free++
+      }
+      if (free < KNOB_FREE * 32) continue
+      const near = out.find((k) => Math.hypot(k.x - x - 0.5, k.y - y - 0.5) < k.r)
+      if (!near) out.push({ x: x + 0.5, y: y + 0.5, r, comp: comp[i] })
+      else if (r > near.r) Object.assign(near, { x: x + 0.5, y: y + 0.5, r })
+    }
+  return out
+}
+
+/** The same disc through the edge points around it. */
+function onEdge(k: Knob, e: EdgePoints, W: number): Knob {
+  let { x, y, r } = k
+  for (let round = 0; round < 4; round++) {
+    const sys = new System()
+    for (let i = 0; i < e.n; i++) {
+      const [dx, dy] = [e.x[i] - x, e.y[i] - y]
+      const d = Math.hypot(dx, dy)
+      if (Math.abs(d - r) > (round ? 0.06 : 0.12) * W) continue
+      sys.add(
+        [
+          [0, dx / d],
+          [1, dy / d],
+          [2, 1],
+        ],
+        d - r,
+      )
+    }
+    const s = sys.solve(3, 0.1)
+    x += s[0]
+    y += s[1]
+    r += s[2]
+  }
+  return Math.hypot(x - k.x, y - k.y) < 0.2 * W && Math.abs(r - k.r) < 0.2 * W ? { x, y, r } : k
 }
 
 /** Flat ends taken for round ones, their caps' centres half a width back. False when there are none. */
@@ -469,6 +651,7 @@ export function solvePicture(
   { comp, count }: InkComponents,
   skip: Uint8Array | null,
   W: number,
+  dt: Float32Array,
 ): { paths: StrokePath[]; off: Float64Array } {
   const off = new Float64Array(count)
   if (W < SOLVE_MIN_WIDTH || given.length === 0) return { paths: given, off }
@@ -486,8 +669,10 @@ export function solvePicture(
       pts[c].push(i)
       break
     }
+  const round = knobsOf(dt, comp, width, height, W, skip)
   const out: (StrokePath | null)[] = given.slice()
-  const read = given.map(() => 0)
+  // By the width the assembly read: the solved strokes of every component that had it.
+  const groups = new Map<number, { k: number; n: number }[]>()
   for (let c = 0; c < count; c++) {
     const mine = given.map((_, k) => k).filter((k) => owner[k] === c)
     if (mine.length === 0 || pts[c].length < 8) continue
@@ -504,31 +689,57 @@ export function solvePicture(
         const i = (y + y0) * width + x + x0
         patch.want[y * w + x] = skip?.[i] ? NaN : comp[i] === c || comp[i] < 0 ? cov[i] : 0
       }
-    const solved = solveStrokes(
-      mine.map((k) => given[k]),
-      e,
-      W,
-      (paths) => paintError(paths, patch),
-    )
-    off[c] = spot(
-      solved.filter((p) => p !== null),
-      patch,
-      W,
-    )
-    mine.forEach((k, i) => {
-      out[k] = solved[i]
-      read[k] = e.n
+    const err = (paths: StrokePath[]): number => paintError(paths, patch)
+    const look = (paths: StrokePath[]): Map<number, number> => tilesOf(paths, patch, W)
+    const balls = round.filter((k) => k.comp === c).map((k) => onEdge(k, e, W))
+    const from = mine.map((k) => given[k])
+    let solved = solveStrokes(from, e, W, err, look, balls, CHORD_PULL)
+    let kept = solved.filter((p) => p !== null)
+    let worst = most(look(kept))
+    if (worst > AGAIN_SPOT || folds(kept) > 0) {
+      const again = solveStrokes(from, e, W, err, look, balls, CHORD_PULL_MORE)
+      const paths = again.filter((p) => p !== null)
+      const then = most(look(paths))
+      const all = (ps: StrokePath[], at: number): number => err(ps) + drawing(ps, W) + SPOT_PRICE * W * W * at
+      if (all(paths, then) < all(kept, worst)) [solved, kept, worst] = [again, paths, then]
+    }
+    off[c] = Math.max(spot(kept, patch, W), SPOT_SHARE * worst)
+    // Joined another way there may be more strokes, or fewer.
+    for (const k of mine) out[k] = null
+    solved.forEach((p, i) => {
+      if (!p) return
+      const k = i < mine.length ? mine[i] : out.length
+      out[k] = p
+      const was = mine
+        .map((q) => given[q].width)
+        .reduce((a, b) => (Math.abs(b - p.width) < Math.abs(a - p.width) ? b : a))
+      groups.set(was, [...(groups.get(was) ?? []), { k, n: e.n }])
     })
   }
   // One width where the assembly read one: the components' readings, each by its edge.
-  const groups = new Map<number, { p: StrokePath; n: number; k: number }[]>()
-  out.forEach((p, k) => {
-    if (p && read[k]) groups.set(given[k].width, [...(groups.get(given[k].width) ?? []), { p, n: read[k], k }])
-  })
   for (const ks of groups.values()) {
     const sum = ks.reduce((s, q) => s + q.n, 0)
-    const mean = Math.round((100 * ks.reduce((s, q) => s + q.n * q.p.width, 0)) / sum) / 100
-    for (const { p, k } of ks) if (Math.abs(p.width - mean) < Math.max(0.5, 0.02 * mean)) out[k] = { ...p, width: mean }
+    const mean = Math.round((100 * ks.reduce((s, q) => s + q.n * out[q.k]!.width, 0)) / sum) / 100
+    for (const { k } of ks) {
+      const p = out[k]!
+      if (Math.abs(p.width - mean) < Math.max(0.5, 0.02 * mean)) out[k] = { ...p, width: mean }
+    }
   }
-  return { paths: out.filter((p) => p !== null), off }
+  const paths = out.filter((p) => p !== null)
+  // A handle of next to no length can point back along its own curve. One that points ahead stays:
+  // on a tiny rounded corner it is what makes the corner round.
+  for (const p of paths) {
+    const { nodes, closed } = p.subPath
+    const least = STUB_HANDLE_W * p.width
+    const back = (n: PathNode, h: Vec | null, to: PathNode | undefined): boolean =>
+      !!h &&
+      !!to &&
+      Math.hypot(h.x - n.x, h.y - n.y) < least &&
+      (h.x - n.x) * (to.x - n.x) + (h.y - n.y) * (to.y - n.y) < 0
+    nodes.forEach((n, i) => {
+      if (back(n, n.hIn, nodes[i - 1] ?? (closed ? nodes[nodes.length - 1] : undefined))) n.hIn = null
+      if (back(n, n.hOut, nodes[i + 1] ?? (closed ? nodes[0] : undefined))) n.hOut = null
+    })
+  }
+  return { paths, off }
 }

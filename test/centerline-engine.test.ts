@@ -528,3 +528,58 @@ for (const px of [512, 2048])
     assert.equal(score.turns, 0, 'no stroke leaves the board for the clip')
     assert.ok(score.deltaE < 0.3, `dE ${score.deltaE.toFixed(2)}`)
   })
+
+for (const [name, bar] of [
+  ['rounded', 'M9 13v-.5a.5.5 0 0 1 .5 -.5h5a.5.5 0 0 1 .5 .5v.5'],
+  ['square', 'M9 13v-1h6v1'],
+])
+  test(`a small T with ${name} serifs is three strokes, and none runs back over itself`, () => {
+    // lucide file-type: the stem was joined to one arm of the bar, and the solve folded it to fit.
+    const { report, nodes, score } = traceIcon(bar, 'M12 12v6', 'M11 18h2')
+    assert.equal(report.strokes, 3)
+    assert.equal(report.fills, 0)
+    assert.ok(nodes.length <= 8, `${nodes.length} nodes`)
+    assert.ok(score.wiggle < 60, `${score.wiggle.toFixed(0)}° more turning than was drawn`)
+    assert.ok(score.spot < 0.15, `spot ${score.spot.toFixed(2)}`)
+  })
+
+test('a thick line that runs on as a thin one past a crossing is two strokes', () => {
+  // la-cup: one width for both is wrong for both, and the solve waved the line to make up for it.
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="#000" stroke-linecap="round"><path d="M12 22V12M4 12h16" stroke-width="2"/><path d="M12 12C12 6 15 3 20 4" stroke-width="1.4"/></g></svg>`
+  const { doc, score } = traceSvgAt(512, svg)
+  const widths = doc.items.flatMap((p) => (p.kind === 'path' && p.stroke ? p.subPaths.map(() => p.stroke!.width) : []))
+  widths.sort((a, b) => a - b)
+  assert.equal(widths.length, 3)
+  assert.ok(Math.abs(widths[0] - 29.87) < 1 && Math.abs(widths[2] - 42.67) < 1, `widths ${widths}`)
+  assert.ok(score.wiggle < 60, `${score.wiggle.toFixed(0)}° more turning than was drawn`)
+  assert.ok(score.spot < 0.15, `spot ${score.spot.toFixed(2)}`)
+})
+
+test('a line that ends in a ball is a line and a dot', () => {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 12h12" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round"/><circle cx="17" cy="12" r="2"/></svg>`
+  const { doc, score } = traceSvgAt(512, svg)
+  assert.ok(score.spot < 0.15, `spot ${score.spot.toFixed(2)}`)
+  const strokes = doc.items.flatMap((p) => (p.kind === 'path' && p.stroke ? p.subPaths.map((s) => s.nodes.length) : []))
+  assert.ok(
+    strokes.every((n) => n <= 2),
+    `nodes ${strokes}`,
+  )
+})
+
+test('the points of a polyline stay in one stroke', () => {
+  const { report, nodes } = traceIcon('M4 20l4 -14l4 10l4 -10l4 14')
+  assert.equal(report.strokes, 1)
+  assert.equal(nodes.length, 5)
+})
+
+test('a line whose width steps at a plain corner is cut there', () => {
+  // la-score: a staff line turns into the thicker bar line, and no junction marks the corner.
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="#000"><path d="M5 5h15" stroke-width="1"/><path d="M5 5v15" stroke-width="1.5"/></g></svg>`
+  const { doc, report, score } = traceSvgAt(1024, svg)
+  const widths = doc.items.flatMap((p) => (p.kind === 'path' && p.stroke ? p.subPaths.map(() => p.stroke!.width) : []))
+  widths.sort((a, b) => a - b)
+  assert.equal(report.fills, 0)
+  assert.equal(widths.length, 2)
+  assert.ok(Math.abs(widths[0] - 42.67) < 1 && Math.abs(widths[1] - 64) < 1, `widths ${widths}`)
+  assert.ok(score.spot < 0.5, `spot ${score.spot.toFixed(2)}`)
+})

@@ -9203,7 +9203,61 @@ a bell's foot, nodes in a folder's outline that no one drew, and 58 of 822 icons
 - **In colour** a node goes where the ink changes (`cutAtInkChange`), a pixel under two strokes has no
   say in either's colour, and an outline tied to another ink at its corner is closed there (`closeLoop`).
 
-### 51.5 Numbers
+### 51.5 Good on average, wrong in one place
+
+The first version of the solve was better than main on 1197 of 1213 icons at 512 px and had notches in the small T of
+`lucide-file-type`, waves in the loop of `la-cup` and a dent in a corner of `la-score`. Mean ΔE showed none
+of it: the T is 1% of the picture. All three had the same cause. The assembly had joined the wrong arms or given two lines one
+width, and the solve met the edge anyway, by running out along a line and back or by waving.
+
+- **Other joins are tried** (`reknit.ts`): a hook is dropped or its end cut off, two strokes swap their
+  halves, a loop is taken out, a knob becomes a dot, a stroke is cut at a sharp point. Two round ends that
+  meet with no third there become one stroke with a corner again (`whole`).
+- **A drawing has a price**: turning, folds and strokes count next to the painted error. Without it
+  the line that runs out and back has the smaller error.
+- **Every tile is held against itself** (`noWorse`): half a width across, none may get worse. Judged by
+  the worst tile alone, a corner that was right paid for one that was wrong.
+- **A width step ends a stroke** (`widthSteps`, `isStep`): a thick line that runs on as a thin one is two
+  strokes, at a junction and at a plain corner. Both stretches must have a steady width, or the point of a
+  wedge is split off.
+- **Handles are held to their chord**, lightly. Strokes that still fold or leave a bad spot are solved again
+  held five times as hard, and the cheaper of the two is kept. The hard value for every stroke broke
+  shapes that were right (a shield's corner, a pencil).
+
+The scorer has two new gates for this. `spot` is the share of wrong paint in the worst square, 1/48 of the
+picture wide (limit 0.3). `wiggle` is how far the traced strokes turn beyond the authored ones, with the places left
+out where authored strokes meet end to end (limit 180°). Three cases fail them and are in KNOWN_DEFECTS:
+`la-caps` @2048 (spot), `la-score` and `la-cup` @2048 (wiggle).
+
+### 51.6 Numbers
+
+The final code against main. "In view" are 1241 icons: Feather, Lucide, Tabler, Phosphor and the fixtures, most of them
+looked at while this was written. "Unused" are 270 Tabler, Lucide and Feather icons drawn at random from
+those whose name was in no list. "Other styles" are 135 more unused ones with the width set to 1 to 3 units (they are
+drawn with 2), butt, round or square ends, miter, round or bevel corners, half of them turned by 5 to 85°. Nothing
+was tuned on the last two. "Bad spot" counts icons with a square, 1/48 of the picture wide, that is more than 20% wrong.
+
+| | icons | ΔE median | ΔE better / worse by 0.01 | bad spot | nodes | kinks | fills | over a gate limit |
+|---|---|---|---|---|---|---|---|---|
+| in view @2048 | 1241 | 0.486 → 0.013 | 1227 / 0 | 904 → 18 | 46155 → 22802 | 3274 → 257 | 591 → 345 | 943 → 289 |
+| in view @512 | 1241 | 0.523 → 0.049 | 1222 / 1 | 931 → 29 | 26131 → 20545 | 2007 → 221 | 606 → 332 | 965 → 287 |
+| unused @2048 | 270 | 0.499 → 0.015 | 268 / 0 | 196 → 7 | 9435 → 4401 | 609 → 17 | 94 → 66 | 193 → 48 |
+| unused @512 | 270 | 0.490 → 0.057 | 262 / 2 | 200 → 8 | 5164 → 4154 | 429 → 11 | 96 → 67 | 201 → 47 |
+| other styles @2048 | 135 | 0.232 → 0.029 | 129 / 0 | 103 → 34 | 4612 → 2849 | 344 → 13 | 69 → 70 | 105 → 76 |
+| other styles @512 | 135 | 0.372 → 0.064 | 133 / 1 | 101 → 41 | 2664 → 2366 | 273 → 12 | 45 → 47 | 98 → 70 |
+
+So the constants carry over to new icons of the usual style and only partly to other ones. What decides is the end and the width: at 512 px
+a bad spot is left on 4 of 32 icons with round ends, 20 of 71 with butt and 17 of 32 with square ones, on 4 of 32 at width 1 and 12 of 20 at
+width 3. Turning the icon makes no difference (22 of 68 against 19 of 67).
+
+Against the first version of the solve, at 512 px: 217 icons better and 54 worse, bad spots 46 → 29, nodes
+21337 → 20545. At 2048 (1213 icons): 65 better and 40 worse, nodes 22800 → 21882. The largest losses one can see
+are the crossbar of `lucide-faucet` @2048 (0.08 → 0.26), which bows, and the W of `tabler-square-letter-w` @512.
+
+Time, 12 unused icons one after the other, median: 0.17 s on main, 0.49 in the first version, 0.9 now at 512;
+3.2, 5.9 and 7.0 s at 2048.
+
+The tables below were measured on the first version of the solve, before §51.5.
 
 1213 icons (all lists below, the clipboards and the ones drawn for the two reviews; 18 are synthetic
 envelopes), scored against the authored paths. "Before" is this branch without the solve:
@@ -9280,18 +9334,19 @@ The line-art gate: `la-y-corner` and `la-caps` leave KNOWN_DEFECTS at both sizes
 with the solve. New cases: `lucide-mail-open`, `lucide-file-text`, `la-fold`, `la-nubs`,
 `la-mid-corner`, `lucide-clipboard`.
 
-### 51.6 What is left
+### 51.7 What is left
 
-- Beads wider than the stroke they sit on (lucide `brain-circuit`, 0.821 at 2048): a stroke has one width, and
-  the bead is not split off as a fill. This is the one icon above 0.3.
+- **Thick lines with square or butt ends** (§51.6): an arrowhead's arm stops short, two letters that touch are guessed.
+  Why has not been looked into.
+- A miter corner over its limit, or any sharp corner beside a tight curve, comes back round (`la-caps`, `timeline`).
 - Small stars and other tight points beside each other (tabler `camera-star`, `device-tablet-star`, lucide
   `astroid`): 3 to 6 kinks where a fill had none.
 - The tip of lucide `radical` at 2048 is a little lumpy: a 10 px corner arc under a 171 px stroke.
 - `brand-livewire`, `flower-off`, `html`: petals and letters that share their ink are still partly guessed.
 - The three pink rings over a fourth (`cl-loops`) keep some 20 nodes around two crossings.
-- A stroke trace at 2048 takes 2.5 s longer than before.
+- A stroke trace at 2048 takes about 4 s longer than on main.
 
-Gate: `test/centerline-gate.test.ts` (KNOWN_DEFECTS is empty) and the tests of `test/centerline-engine.test.ts` and
+Gate: `test/centerline-gate.test.ts` (KNOWN_DEFECTS: the three of §51.5) and the tests of `test/centerline-engine.test.ts` and
 `test/colour-strokes.test.ts`. Pair: `before-stroke-junctions` ⇄ `after-stroke-junctions`; only
 the `line` and `cline` lanes can move.
 

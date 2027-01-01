@@ -56,6 +56,13 @@ export const TIP_SPUR_DEG = 25
 export const STUB_WIDTH_K = 0.4
 /** …and no longer than this many of their widths is a stub of texture, not a stroke. */
 export const STUB_LEN_K = 3
+/** Two runs are one stroke when their widths differ by no more than this (share of the wider, px). */
+const WIDTH_STEP = 0.12
+const WIDTH_STEP_PX = 1.2
+/** …read on runs of one width only: four fifths of it this close together. */
+const WIDTH_STEADY = 0.06
+/** …and, along one line, over stretches this long (widths) on both sides of the step. */
+const STEP_RUN_W = 1.5
 
 export interface StrokePath {
   subPath: SubPath
@@ -693,6 +700,43 @@ function endsInInk(
   const by = A.dir.y + B.dir.y
   const along = Math.abs((p.x - node.x) * bx + (p.y - node.y) * by) / (len * (Math.hypot(bx, by) || 1))
   return along < Math.cos((TIP_SPUR_DEG * Math.PI) / 180)
+}
+
+/** The one width of a stretch; 0 when it grows all along, as the point of a wedge does. */
+function steadyWidth(widths: number[]): number {
+  const ws = widths.slice().sort((a, b) => a - b)
+  const mid = ws[ws.length >> 1]
+  const spread = ws[Math.floor(0.8 * ws.length)] - ws[Math.floor(0.2 * ws.length)]
+  return spread <= Math.max(1, WIDTH_STEADY * mid) ? mid : 0
+}
+
+const isStep = (a: number, b: number): boolean => Math.abs(a - b) > Math.max(WIDTH_STEP_PX, WIDTH_STEP * Math.max(a, b))
+
+/** Where along a line its width steps from one to another: a staff line that turns into a bar line
+ *  has no junction at the corner. Two stretches as long as it takes to tell, one width each. */
+function widthSteps(ws: number[], W: number, closed: boolean): number[] {
+  const at = ws.map((_, i) => i).filter((i) => Number.isFinite(ws[i]) && ws[i] > 0)
+  const n = at.length
+  const m = Math.max(8, Math.ceil(STEP_RUN_W * W))
+  const cuts: number[] = []
+  if (n < 2 * m) return cuts
+  const w = (i: number): number => ws[at[((i % n) + n) % n]]
+  const gap = (k: number): number => {
+    if (!isStep(w(k - 1 - (m >> 1)), w(k + (m >> 1)))) return 0
+    const [a, b] = [-m, 0].map((from) => steadyWidth(Array.from({ length: m }, (_, i) => w(k + from + i))))
+    return a && b && isStep(a, b) ? Math.abs(a - b) : 0
+  }
+  for (let k = closed ? 0 : m; k <= (closed ? n - 1 : n - m); k++) {
+    if (gap(k) === 0) continue
+    // The windows see the step for a while: the middle of that while.
+    let to = k
+    while (to + 1 <= (closed ? n - 1 : n - m) && gap(to + 1) > 0) to++
+    const mid = (k + to + 1) >> 1
+    const [a, b] = [at[(mid - 1 + n) % n], at[mid % n]]
+    cuts.push(a < b ? (a + b) >> 1 : b)
+    k = to + 1
+  }
+  return cuts
 }
 
 /** Median readable width of a run, or `W`. */
@@ -1498,6 +1542,30 @@ export function assembleStrokes(
 
   const emit = (pts: Vec[], ws: number[], closed: boolean, capA: CapKind, capB: CapKind): void => {
     if (pts.length < 2) return
+    const cuts = widthSteps(ws, W, closed)
+    if (cuts.length > 0) {
+      // Each part with the point it was cut at, and round there: the solve reads the ends again.
+      const [p, w] = closed
+        ? [
+            [...pts.slice(cuts[0]), ...pts.slice(0, cuts[0] + 1)],
+            [...ws.slice(cuts[0]), ...ws.slice(0, cuts[0] + 1)],
+          ]
+        : [pts, ws]
+      const at = closed ? [...cuts.map((k) => k - cuts[0]), pts.length] : [0, ...cuts, pts.length - 1]
+      for (let k = 0; k + 1 < at.length; k++)
+        one(
+          p.slice(at[k], at[k + 1] + 1),
+          w.slice(at[k], at[k + 1] + 1),
+          false,
+          closed || k > 0 ? 'round' : capA,
+          closed || k + 2 < at.length ? 'round' : capB,
+        )
+      return
+    }
+    one(pts, ws, closed, capA, capB)
+  }
+  const one = (pts: Vec[], ws: number[], closed: boolean, capA: CapKind, capB: CapKind): void => {
+    if (pts.length < 2) return
     const width = Math.round(widthOf(ws) * 100) / 100
     if (!(width > 0)) return
     // Smooth the staircase residue (±0.5 px) at a scale well below the stroke width;
@@ -1531,6 +1599,19 @@ export function assembleStrokes(
       pts.push(seqP[k])
       ws.push(seqW[k])
     }
+  }
+
+  // One stroke has one width: where a thick line runs on as a thin one, the two are two strokes.
+  // Read at the end that meets the other: round a plain corner the same run may be another line.
+  const ownAt = (key: string): number => {
+    const ws = Array.from(runs[Number.parseInt(key, 10)].w).filter((w) => Number.isFinite(w) && w > 0)
+    const m = Math.max(8, Math.ceil(STEP_RUN_W * W))
+    return ws.length >= Math.max(8, W) ? steadyWidth(key.endsWith('a') ? ws.slice(0, m) : ws.slice(-m)) : 0
+  }
+  for (const [key, other] of [...partner]) {
+    const [a, b] = [ownAt(key), ownAt(other)]
+    if (!a || !b || ringOf.has(key) || !isStep(a, b)) continue
+    partner.delete(key)
   }
 
   // Nodes some paired stroke passes THROUGH (both of the pair's ends on that node).

@@ -103,23 +103,18 @@ function tipsOf(paths: StrokePath[]): { x: number; y: number; r: number; arms: V
   })
 }
 
-/**
- * The worst spot: error over a tile half a width wide, as a share of the tile. The tip of a sharp
- * corner and the corners of a flat end stand out of a round join or cap and are no misreading.
- */
-export function spot(paths: StrokePath[], q: Patch, W: number): number {
+/** Error over tiles half a width wide that overlap by half, each as a share of its tile. */
+function tiles(
+  paths: StrokePath[],
+  q: Patch,
+  W: number,
+  leave?: (x: number, y: number, missed: boolean) => boolean,
+): Map<number, number> {
   const a = Math.max(W / 2, SPOT_MIN)
   const n = Math.ceil((2 * q.w) / a) + 2
   const sum = new Map<number, number>()
-  const tips = tipsOf(paths)
   paintError(paths, q, (x, y, e, missed) => {
-    if (e < 0.02) return
-    const past = (t: (typeof tips)[number]): boolean => {
-      const [dx, dy] = [x + 0.5 + q.x0 - t.x, y + 0.5 + q.y0 - t.y]
-      const reach = TIP_REACH_R * t.r
-      return dx * dx + dy * dy < reach * reach && t.arms.every((u) => dx * u.x + dy * u.y <= 0)
-    }
-    if (missed && tips.some(past)) return
+    if (e < 0.02 || leave?.(x, y, missed)) return
     const [i, j] = [Math.floor((2 * x) / a), Math.floor((2 * y) / a)]
     for (const [k, l] of [
       [i, j],
@@ -127,9 +122,46 @@ export function spot(paths: StrokePath[], q: Patch, W: number): number {
       [i, j + 1],
       [i + 1, j + 1],
     ])
-      sum.set(l * n + k, (sum.get(l * n + k) ?? 0) + e)
+      sum.set(l * n + k, (sum.get(l * n + k) ?? 0) + e / (a * a))
   })
+  return sum
+}
+
+/** What the picture looks like, tile by tile, to hold another drawing against. */
+export const tilesOf = (paths: StrokePath[], q: Patch, W: number): Map<number, number> => tiles(paths, q, W)
+
+/** A tile this far off (a share of it) is as good as met… */
+const TILE_MET = 0.04
+/** …and one that was off already may be off by this much more. */
+const TILE_MORE = 0.02
+
+/** The lower of two readings of every tile. */
+export function lower(a: Map<number, number>, b: Map<number, number>): Map<number, number> {
+  const out = new Map<number, number>()
+  for (const [k, v] of a) out.set(k, Math.min(v, b.get(k) ?? 0))
+  return out
+}
+
+/** No tile of `now` is worse than it was. */
+export function noWorse(now: Map<number, number>, was: Map<number, number>): boolean {
+  for (const [k, v] of now) if (v > TILE_MET && v > (was.get(k) ?? 0) + TILE_MORE) return false
+  return true
+}
+
+/**
+ * The worst spot: error over a tile half a width wide, as a share of the tile. The tip of a sharp
+ * corner and the corners of a flat end stand out of a round join or cap and are no misreading.
+ */
+export function spot(paths: StrokePath[], q: Patch, W: number): number {
+  const tips = tipsOf(paths)
+  const past = (x: number, y: number, missed: boolean): boolean =>
+    missed &&
+    tips.some((t) => {
+      const [dx, dy] = [x + 0.5 + q.x0 - t.x, y + 0.5 + q.y0 - t.y]
+      const reach = TIP_REACH_R * t.r
+      return dx * dx + dy * dy < reach * reach && t.arms.every((u) => dx * u.x + dy * u.y <= 0)
+    })
   let most = 0
-  for (const v of sum.values()) most = Math.max(most, v)
-  return most / (a * a)
+  for (const v of tiles(paths, q, W, past).values()) most = Math.max(most, v)
+  return most
 }

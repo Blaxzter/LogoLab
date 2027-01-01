@@ -34,6 +34,14 @@
 //                           samples, so the instant at a crossing where the nearest
 //                           authored stroke is the other one does not count.
 //   fillIoU                 authored fills vs traced fills, as rasters; NaN when neither.
+//   spot                    the worst PLACE: the coverage error over a square a 48th of the
+//                           picture wide, as a share of it. Every number above is a sum or
+//                           a mean, and a notch in one letter is nothing to a mean: la-cup
+//                           traced with its outline in waves passed them all.
+//   wiggle                  the turning of the traced strokes past the authored ones' (every
+//                           corner and bend added up, degrees): a line that runs out and
+//                           back under its own ink, or waves to fill ink wider than it is. Where
+//                           two authored strokes meet end to end the trace may turn.
 //   deltaE                  the trace RENDERED (rasterizeDoc, strokes included) against
 //                           the source raster — the one number blind to how the ink was
 //                           represented, so a fill-for-stroke swap that looks right
@@ -60,6 +68,10 @@ export interface CenterlineScore {
   pathsDelta: number
   turns: number
   fillIoU: number
+  spot: number
+  /** Where the worst place is, in px. */
+  spotAt: { x: number; y: number }
+  wiggle: number
   deltaE: number
   /** Stroke samples on each side. */
   tracedSamples: number
@@ -82,6 +94,8 @@ export interface CenterlineTol {
   pathsDelta: number
   turns: number
   fillIoU: number
+  spot: number
+  wiggle: number
   deltaE: number
 }
 
@@ -95,6 +109,8 @@ export const CENTERLINE_TOL: CenterlineTol = {
   pathsDelta: 2,
   turns: 0,
   fillIoU: 0.8,
+  spot: 0.3,
+  wiggle: 180,
   deltaE: 3.0,
 }
 
@@ -161,9 +177,14 @@ function sampleSubPaths(
  * endpoints coincide (within half the wider stroke) are one stroke that turns a
  * corner — a barline drawn as its own element still meets the staff's first line end
  * to end, and the tracer, which has only the ink, rightly joins them. Each endpoint
- * pairs with at most one other; a chain closing on itself is a ring.
+ * pairs with at most one other; a chain closing on itself is a ring. Two widths are two
+ * strokes, wherever they meet: a stroke has one.
  */
-export function mergedTopology(gt: LineArtGround): { paths: number; ends: number } {
+export function mergedTopology(gt: LineArtGround): {
+  paths: number
+  ends: number
+  joins: { x: number; y: number; r: number }[]
+} {
   interface EndPt {
     id: number
     x: number
@@ -187,7 +208,7 @@ export function mergedTopology(gt: LineArtGround): { paths: number; ends: number
   const parent = Array.from({ length: id }, (_, i) => i)
   const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])))
   const taken = new Uint8Array(ends.length)
-  let joins = 0
+  const joins: { x: number; y: number; r: number }[] = []
   let closed = 0
   for (let i = 0; i < ends.length; i++) {
     if (taken[i]) continue
@@ -195,6 +216,7 @@ export function mergedTopology(gt: LineArtGround): { paths: number; ends: number
     let bd = Infinity
     for (let j = i + 1; j < ends.length; j++) {
       if (taken[j] || ends[j].id === ends[i].id) continue
+      if (Math.abs(ends[i].w - ends[j].w) > Math.max(1.2, 0.12 * Math.max(ends[i].w, ends[j].w))) continue
       const d = Math.hypot(ends[i].x - ends[j].x, ends[i].y - ends[j].y)
       if (d <= 0.5 * Math.max(ends[i].w, ends[j].w) && d < bd) {
         bd = d
@@ -207,9 +229,10 @@ export function mergedTopology(gt: LineArtGround): { paths: number; ends: number
     const rb = find(ends[best].id)
     if (ra === rb) closed++
     else parent[ra] = rb
-    joins++
+    const [p, q] = [ends[i], ends[best]]
+    joins.push({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2, r: Math.max(p.w, q.w) })
   }
-  return { paths: paths - joins, ends: (id - joins) * 2 - closed * 2 }
+  return { paths: paths - joins.length, ends: (id - joins.length) * 2 - closed * 2, joins }
 }
 
 /** Open subpaths with both ends pushed `by` px along their end tangents. */
@@ -293,6 +316,57 @@ const fillDoc = (sets: SubPath[][], w: number, h: number): EditableDoc => ({
   })),
 })
 
+/** All the turning a subpath does, corners and bends, in degrees, but for what it does at `joins`. */
+function turning(sp: SubPath, joins: { x: number; y: number; r: number }[]): number {
+  const all = flattenSubPath(sp)
+  if (sp.closed && all.length > 2) all.push(all[0], all[1])
+  const pts = all.filter((p, i) => i === 0 || Math.hypot(p.x - all[i - 1].x, p.y - all[i - 1].y) > 1e-3)
+  let sum = 0
+  for (let i = 1; i + 1 < pts.length; i++) {
+    if (joins.some((j) => Math.hypot(pts[i].x - j.x, pts[i].y - j.y) < j.r)) continue
+    const [ax, ay] = [pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y]
+    const [bx, by] = [pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y]
+    sum += Math.abs(Math.atan2(ax * by - ay * bx, ax * bx + ay * by))
+  }
+  return (sum * 180) / Math.PI
+}
+
+/** The square, a 48th of the picture wide, where two pictures of one ink differ most. */
+function worstSpot(
+  a: Uint8ClampedArray,
+  b: Uint8ClampedArray,
+  w: number,
+  h: number,
+): { v: number; x: number; y: number } {
+  // Coverage, so an ink that is not quite black is no error everywhere.
+  const cover = (px: Uint8ClampedArray): Float32Array => {
+    const out = new Float32Array(w * h)
+    let dark = 255
+    for (let i = 0; i < w * h; i++) dark = Math.min(dark, px[i * 4 + 1])
+    for (let i = 0; i < w * h; i++) out[i] = (255 - px[i * 4 + 1]) / Math.max(1, 255 - dark)
+    return out
+  }
+  const [ca, cb] = [cover(a), cover(b)]
+  const T = Math.max(6, Math.round(w / 48))
+  const sum = new Float64Array((w + 1) * (h + 1))
+  for (let y = 0; y < h; y++) {
+    let row = 0
+    for (let x = 0; x < w; x++) {
+      row += Math.abs(ca[y * w + x] - cb[y * w + x])
+      sum[(y + 1) * (w + 1) + x + 1] = sum[y * (w + 1) + x + 1] + row
+    }
+  }
+  const out = { v: 0, x: 0, y: 0 }
+  const step = Math.max(1, T >> 2)
+  for (let y = 0; y + T <= h; y += step)
+    for (let x = 0; x + T <= w; x += step) {
+      const [p, q] = [y * (w + 1) + x, (y + T) * (w + 1) + x]
+      const v = (sum[q + T] - sum[p + T] - sum[q] + sum[p]) / (T * T)
+      if (v > out.v) Object.assign(out, { v, x: x + T / 2, y: y + T / 2 })
+    }
+  return out
+}
+
 function inkMask(px: Uint8ClampedArray, n: number): Uint8Array {
   const m = new Uint8Array(n)
   for (let i = 0; i < n; i++) m[i] = px[i * 4] < 128 ? 1 : 0
@@ -325,13 +399,14 @@ export function scoreCenterline(
       authored,
       authoredKeys,
     )
-  const { paths: authoredPaths, ends: authoredEnds } = mergedTopology(gt)
+  const { paths: authoredPaths, ends: authoredEnds, joins } = mergedTopology(gt)
   const traced: Sample[] = []
   const tracedKeys: SampleKeys = { next: 0, ends: [] }
   let tracedEnds = 0
   let tracedPaths = 0
   const tracedFills: SubPath[][] = []
   const tracedWidths: number[] = []
+  let turned = 0
   for (const it of doc.items) {
     // The paper is the ground the ink was cut from, not ink (path/paper.ts).
     if (it.kind !== 'path' || !it.visible || isPaper(it)) continue
@@ -340,6 +415,7 @@ export function scoreCenterline(
       tracedWidths.push(it.stroke.width)
       for (const sp of it.subPaths) {
         tracedPaths++
+        turned += turning(sp, joins)
         if (!sp.closed) tracedEnds += 2
       }
     } else if (it.fill !== 'none') tracedFills.push(it.subPaths)
@@ -489,6 +565,7 @@ export function scoreCenterline(
     missedPts.push({ x: s.x, y: s.y, d })
   }
 
+  const spot = worstSpot(source.data, render, W, H)
   const score: CenterlineScore = {
     centreMean: mean(centre),
     centreP95: p95(centre),
@@ -500,6 +577,9 @@ export function scoreCenterline(
     pathsDelta: tracedPaths - authoredPaths,
     turns: turnPts.length,
     fillIoU,
+    spot: spot.v,
+    spotAt: { x: spot.x, y: spot.y },
+    wiggle: turned - gt.strokes.reduce((t, st) => t + st.subPaths.reduce((u, sp) => u + turning(sp, joins), 0), 0),
     deltaE: fid.meanDeltaE,
     tracedSamples: traced.length,
     authoredSamples: authored.length,
@@ -517,6 +597,8 @@ export function scoreCenterline(
   if (Math.abs(score.pathsDelta) > tol.pathsDelta) f.push('paths')
   if (score.turns > tol.turns) f.push('turns')
   if (Number.isFinite(fillIoU) && fillIoU < tol.fillIoU) f.push('fills')
+  if (!(score.spot <= tol.spot)) f.push('spot')
+  if (authored.length > 0 && !(score.wiggle <= tol.wiggle)) f.push('wiggle')
   if (!(score.deltaE <= tol.deltaE)) f.push('ΔE')
   score.failures = f
   return score

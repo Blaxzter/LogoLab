@@ -149,7 +149,7 @@ export function traceCenterline(input: CenterlineInput): { doc: EditableDoc; rep
   const nubs = lostInk(ink, dt, asm.paths, split.blobMask, split.W, width, height).nubs
   const comps = inkComponents(ink, width, height)
   asm.paths.push(...nubs)
-  const solved = solve === false ? null : solvePicture(asm.paths, f, comps, split.blobMask, split.W)
+  const solved = solve === false ? null : solvePicture(asm.paths, f, comps, split.blobMask, split.W, dt)
   if (solved) asm.paths = solved.paths
   if (split.blobMask) tuckUnderFills(asm.paths, split.blobMask, width, height)
   const lost = lostInk(ink, dt, asm.paths, split.blobMask, split.W, width, height)

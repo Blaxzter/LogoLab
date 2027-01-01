@@ -39,7 +39,12 @@ const RESOLUTIONS = [512, 2048]
  * measured in docs/vectorization-benchmarks.md §39 — not a fault in the answer sheet.
  * Delete an entry the moment its case passes; the test will tell you when.
  */
-const KNOWN_DEFECTS: Record<string, string> = {}
+const KNOWN_DEFECTS: Record<string, string> = {
+  // All three came with the `spot` and `wiggle` gates (§51.5), which nothing had been held to before.
+  'la-caps@2048': 'spot: a bevelled point (a miter past its limit) comes back round, half a width short of its corners',
+  'la-score@2048': 'wiggle: 1–2 px hooks where a thin staff line starts on the corner of a thicker bar line',
+  'la-cup@2048': 'wiggle: the two sides of the straw are one line that turns back at its tip',
+}
 
 for (const RES of RESOLUTIONS)
   for (const c of AB_LINE_ART_CASES) {
@@ -57,7 +62,7 @@ for (const RES of RESOLUTIONS)
         invert: plan.invert,
       })
       const s = scoreCenterline(svg, doc, img, centerlineTol(RES))
-      const line = `centre ${s.centreMean.toFixed(2)}/${s.centreP95.toFixed(2)} missed ${s.missedMean.toFixed(2)} width ${(s.widthErr * 100).toFixed(0)}% ends ${s.endsDelta} paths ${s.pathsDelta} turns ${s.turns} fills ${Number.isFinite(s.fillIoU) ? s.fillIoU.toFixed(2) : '—'} ΔE ${s.deltaE.toFixed(2)}`
+      const line = `centre ${s.centreMean.toFixed(2)}/${s.centreP95.toFixed(2)} missed ${s.missedMean.toFixed(2)} width ${(s.widthErr * 100).toFixed(0)}% ends ${s.endsDelta} paths ${s.pathsDelta} turns ${s.turns} fills ${Number.isFinite(s.fillIoU) ? s.fillIoU.toFixed(2) : '—'} spot ${s.spot.toFixed(2)} at ${Math.round(s.spotAt.x)},${Math.round(s.spotAt.y)} wiggle ${s.wiggle.toFixed(0)}° ΔE ${s.deltaE.toFixed(2)}`
       const known = KNOWN_DEFECTS[`${c.id}@${RES}`]
       if (known) {
         assert.ok(

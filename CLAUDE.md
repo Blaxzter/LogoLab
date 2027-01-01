@@ -677,7 +677,7 @@ fail only the gates its prefix names.
 
 `centerline/solve.ts` (benchmarks §51.4) runs after the assembly: every node, handle and width
 of one ink component moves at once until the painted strokes meet the ink's edge
-(Gauss-Newton on the edge points of `edge.ts`). Eight things that are easy to undo:
+(Gauss-Newton on the edge points of `edge.ts`). Twelve things that are easy to undo:
 
 * **One ink component at a time.** Solved together, a stroke was pulled to the edge of a mark
   it does not touch.
@@ -696,6 +696,18 @@ of one ink component moves at once until the painted strokes meet the ink's edge
   3 px of width: a hairline's own centre can lie on pixels less than half covered.
 * **`thin.ts` keeps the ends in its first cleanup pass**: a stroke at exactly 45° was eaten whole
   by the scan order.
+* **A small error can hide a nonsense drawing** (`reknit.ts`). Given two arms joined wrongly at a
+  crossing, the solve meets the edge by running out along a line and back. So strokes are also tried
+  joined the other ways, and turning, folds and strokes have a price (`TURN_PX`). `noWorse` holds
+  every half-width tile against itself: judged by the worst spot alone, a good corner paid for a bad one.
+* **One stroke, one width** (`widthSteps`, `isStep`): where a line's width steps, at a junction or at a
+  plain corner, it is two strokes. One width for both is wrong for both, and the solve waved
+  the line to make up for it (la-cup, la-score). Only between stretches of STEADY width, or the
+  point of every wedge is split off.
+* **Handles are held to their chord only as hard as `CHORD_PULL`**, and five times that on the second
+  try for strokes that came out folded. The harder value for all of them broke shapes that were right.
+* **A mean hides local damage.** The first version had ΔE better on 1197 of 1213 icons and a
+  T with notches. Look at `spot` and `wiggle` (`bench/centerlineScore.ts`, both gated) before the mean.
 
 In colour, `cutAtInkChange` puts a node where the ink changes, votes count only pixels no other
 stroke covers, and a run that comes back to its own CORNER is closed there (`closeLoop`: a kite with
