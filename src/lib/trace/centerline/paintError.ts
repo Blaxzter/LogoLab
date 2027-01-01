@@ -14,7 +14,13 @@ export interface Patch {
   h: number
   /** The coverage to paint; NaN where a fill does. */
   want: Float32Array
+  /** Only every `step`-th pixel of a row is looked at, one further along on each next row, so no edge
+   *  direction falls between them; what they say counts for all. */
+  step: number
 }
+
+/** A stroke this many px wide for each pixel left out, up to three in four. */
+export const stepOf = (W: number): number => clamp(Math.floor(W / 40), 1, 4)
 
 /** Ink the strokes miss plus paint they lay beside it, in pixels. */
 export function paintError(
@@ -23,6 +29,7 @@ export function paintError(
   each?: (x: number, y: number, err: number, missed: boolean) => void,
 ): number {
   const sd = new Float32Array(q.w * q.h).fill(1)
+  const { step } = q
   for (const p of paths) {
     const pts = drawnLine(p).filter((q, k, all) => k === 0 || q.x !== all[k - 1].x || q.y !== all[k - 1].y)
     if (pts.length === 1) pts.push(pts[0])
@@ -45,7 +52,7 @@ export function paintError(
       const y1 = Math.min(q.h - 1, Math.ceil(Math.max(a.y, b.y) + r + 1 - q.y0))
       const [cut0, cut1] = [flat && run[k - 1] <= r, flat && run[N - 1] - run[k] <= r]
       for (let y = y0; y <= y1; y++)
-        for (let x = x0; x <= x1; x++) {
+        for (let x = x0 + ((((-x0 - y) % step) + step) % step); x <= x1; x += step) {
           const i = y * q.w + x
           if (sd[i] <= -1) continue
           const [dx, dy] = [x + 0.5 + q.x0 - a.x, y + 0.5 + q.y0 - a.y]
@@ -63,13 +70,16 @@ export function paintError(
     }
   }
   let err = 0
-  for (let i = 0; i < sd.length; i++) {
-    const v = q.want[i]
-    if (Number.isNaN(v)) continue
-    const drawn = clamp(0.5 - sd[i], 0, 1)
-    err += Math.abs(drawn - v)
-    each?.(i % q.w, (i / q.w) | 0, Math.abs(drawn - v), drawn < v)
-  }
+  for (let y = 0; y < q.h; y++)
+    for (let x = (step - (y % step)) % step; x < q.w; x += step) {
+      const i = y * q.w + x
+      const v = q.want[i]
+      if (Number.isNaN(v)) continue
+      const drawn = clamp(0.5 - sd[i], 0, 1)
+      const off = step * Math.abs(drawn - v)
+      err += off
+      each?.(x, y, off, drawn < v)
+    }
   return err
 }
 

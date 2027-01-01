@@ -9210,14 +9210,15 @@ envelopes), scored against the authored paths. "Before" is this branch without t
 
 | | ΔE median | ΔE mean | better / worse by 0.01 | nodes | kinks | fills | over a gate limit |
 |---|---|---|---|---|---|---|---|
-| @2048, from main | 0.498 → 0.016 | 0.722 → 0.021 | 1199 / 0 | 44943 → 22803 | 3212 → 321 | 538 → 297 | 732 → 298 |
-| @2048, from before | 0.094 → 0.016 | 0.144 → 0.021 | 1139 / 9 | 33063 → 22803 | 1243 → 321 | 613 → 297 | 492 → 298 |
+| @2048, from main | 0.498 → 0.016 | 0.722 → 0.021 | 1199 / 0 | 44943 → 22800 | 3212 → 320 | 538 → 297 | 732 → 298 |
+| @2048, from before | 0.094 → 0.016 | 0.144 → 0.021 | 1139 / 9 | 33063 → 22800 | 1243 → 320 | 613 → 297 | 492 → 298 |
 | @512, from main | 0.533 → 0.054 | 0.759 → 0.061 | 1197 / 0 | 25267 → 20508 | 1982 → 276 | 553 → 293 | 745 → 313 |
 | @512, from before | 0.290 → 0.054 | 0.321 → 0.061 | 1189 / 2 | 23964 → 20508 | 990 → 276 | 536 → 293 | 506 → 313 |
 
 8 of the 9 and both of the 2 had a fill where they have strokes now; the largest loss is 0.043. Nine icons at
-2048 and twelve at 512 fail a limit they met on main. A trace takes 1.9 times as long as on main at 2048 (median of the
-ratios, many at once), and 5.6 times at 512, where it is a fraction of a second either way.
+2048 and twelve at 512 fail a limit they met on main. On 12 icons, one at a time, the median trace goes from 3.0 to
+5.5 s at 2048 and from 0.14 to 0.44 s at 512. The judge looks at every fourth pixel under a 171 px stroke (`stepOf`),
+which changed no icon by 0.01; solving on every fourth edge point as well saved little more and made 128 worse.
 
 The colour cases, ΔE this branch before → after the solve @2048: `cl-loops` 0.134 → 0.074; every other one is
 at 0.033 or below. The studio's doodle goes 0.319 → 0.125 and sketch 1.52 → 1.36.
@@ -9288,7 +9289,7 @@ with the solve. New cases: `lucide-mail-open`, `lucide-file-text`, `la-fold`, `l
 - The tip of lucide `radical` at 2048 is a little lumpy: a 10 px corner arc under a 171 px stroke.
 - `brand-livewire`, `flower-off`, `html`: petals and letters that share their ink are still partly guessed.
 - The three pink rings over a fourth (`cl-loops`) keep some 20 nodes around two crossings.
-- A page of strokes at 2048 takes several seconds. Most of it is finding the stroke each edge point belongs to.
+- A stroke trace at 2048 takes 2.5 s longer than before.
 
 Gate: `test/centerline-gate.test.ts` (KNOWN_DEFECTS is empty) and the tests of `test/centerline-engine.test.ts` and
 `test/colour-strokes.test.ts`. Pair: `before-stroke-junctions` ⇄ `after-stroke-junctions`; only

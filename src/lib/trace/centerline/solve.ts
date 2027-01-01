@@ -19,7 +19,7 @@ import type { StrokePath } from './assemble.ts'
 import { type InkComponents, pathComponents } from './confidence.ts'
 import { type EdgePoints, edgePoints } from './edge.ts'
 import { System } from './leastSquares.ts'
-import { type Patch, paintError, spot } from './paintError.ts'
+import { type Patch, paintError, spot, stepOf } from './paintError.ts'
 import type { CoverageField } from './profile.ts'
 import { SOLVE_MIN_WIDTH, addNodes, dropNodes, spare, trimHooks, unclumped, uncrowd } from './solveNodes.ts'
 import {
@@ -498,7 +498,7 @@ export function solvePicture(
     const y0 = Math.max(0, Math.floor(e.y.reduce((a, b) => Math.min(a, b))) - m)
     const w = Math.min(width, Math.ceil(e.x.reduce((a, b) => Math.max(a, b))) + m) - x0
     const h = Math.min(height, Math.ceil(e.y.reduce((a, b) => Math.max(a, b))) + m) - y0
-    const patch: Patch = { x0, y0, w, h, want: new Float32Array(w * h) }
+    const patch: Patch = { x0, y0, w, h, want: new Float32Array(w * h), step: stepOf(W) }
     for (let y = 0; y < h; y++)
       for (let x = 0; x < w; x++) {
         const i = (y + y0) * width + x + x0
