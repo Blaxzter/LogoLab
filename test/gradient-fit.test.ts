@@ -160,6 +160,43 @@ test('fitBestGradient fits a linear ramp with low Oklab residual', () => {
   assert.ok(fit!.oklabResidual < 0.03, `clean ramp should fit well, oklabResidual ${fit!.oklabResidual}`)
 })
 
+/** A radial around (cx, cy): flat out to `plateau`, then an eased fall over 90 px. */
+const glow =
+  (cx: number, cy: number, plateau: number): ColorFn =>
+  (x, y) => {
+    const t = Math.min(1, Math.max(0, dist(x, y, cx, cy) - plateau) / 90) ** 0.7
+    return [Math.round(255 - 200 * t), Math.round(240 - 120 * t), Math.round(120 + 100 * t)]
+  }
+
+test('a radial whose centre lies outside the region is found there', () => {
+  // The frame cuts the rings off: no sample is near the centre, so none of the guessed centres
+  // (centroid, box centre, the extreme-luma pixels) is, and the fit used to answer "linear".
+  const f = fitBestGradient(grid(64, 64, glow(90, 20, 0)))
+  assert.ok(f && f.gradient.type === 'radial', `radial, got ${f?.gradient.type}`)
+  const g = f.gradient
+  assert.ok(g.type === 'radial' && dist(g.cx, g.cy, 90, 20) < 3, `centre near (90, 20), got (${g.cx}, ${g.cy})`)
+  assert.ok(f.oklabResidual < 0.005, `residual ${f.oklabResidual}`)
+})
+
+test('a radial with a flat core is centred on the core, not on its first bright pixel', () => {
+  // Every pixel of the plateau is "the brightest": the extreme-luma guess lands on its rim.
+  const f = fitBestGradient(grid(64, 64, glow(44, 40, 14)))
+  assert.ok(f && f.gradient.type === 'radial', `radial, got ${f?.gradient.type}`)
+  const g = f.gradient
+  assert.ok(g.type === 'radial' && dist(g.cx, g.cy, 44, 40) < 3, `centre near (44, 40), got (${g.cx}, ${g.cy})`)
+  assert.ok(f.oklabResidual < 0.008, `residual ${f.oklabResidual}`)
+})
+
+test('a merge test a guessed centre already settles is not made worse by stopping there', () => {
+  // `settles` is the merge tolerance: a union a guessed centre already explains under it is
+  // one gradient whatever a search would add.
+  const s = grid(64, 64, glow(31.5, 31.5, 0))
+  const a = fitBestGradient(s)
+  const b = fitBestGradient(s, 0.015)
+  assert.ok(a && b && b.oklabResidual <= 0.015, 'the centred glow is settled by its own guesses')
+  assert.ok(a.oklabResidual <= b.oklabResidual + 1e-12, 'searching on can only fit closer')
+})
+
 test('too few samples → solid (never gradient)', () => {
   const r = fitRegionFill(grid(4, 4, (x) => [x * 60, 0, 0])) // 16 < minSamples
   assert.equal(r.kind, 'solid')
