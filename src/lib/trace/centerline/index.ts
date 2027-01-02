@@ -47,7 +47,7 @@ import { inkComponents, pathComponents, readComponents, type ComponentReading } 
 import { distanceTransform } from './distance.ts'
 import { growInto, lostInk } from './lostInk.ts'
 import { roundHoles } from './holes.ts'
-import { cutOffInk, tuckUnderFills } from './offInk.ts'
+import { cutOffInk, straightUnderFills, tuckUnderFills } from './offInk.ts'
 import { solvePicture } from './solve.ts'
 import { stubInk } from './stubInk.ts'
 import { contractClusterLinks, pruneSpurs, skeletonGraph, weldCrossings, type SkeletonGraph } from './graph.ts'
@@ -151,7 +151,10 @@ export function traceCenterline(input: CenterlineInput): { doc: EditableDoc; rep
   asm.paths.push(...nubs)
   const solved = solve === false ? null : solvePicture(asm.paths, f, comps, split.blobMask, split.W, dt)
   if (solved) asm.paths = solved.paths
-  if (split.blobMask) tuckUnderFills(asm.paths, split.blobMask, width, height)
+  if (split.blobMask) {
+    straightUnderFills(asm.paths, split.blobMask, width, height)
+    tuckUnderFills(asm.paths, split.blobMask, width, height)
+  }
   const lost = lostInk(ink, dt, asm.paths, split.blobMask, split.W, width, height)
   // Strokes where the reading is confident, fills for the rest (confidence.ts): a QR
   // block, a caption, a mark the strokes mangle goes to the fills whole. Read before the nubs

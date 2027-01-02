@@ -9224,10 +9224,31 @@ width, and the solve met the edge anyway, by running out along a line and back o
   held five times as hard, and the cheaper of the two is kept. The hard value for every stroke broke
   shapes that were right (a shield's corner, a pencil).
 
+Zoomed in, the corners of `la-score` were still wrong after that: an 8 px staff line meets a 12 px bar line, and each
+came back with a hook of 1 to 2 px onto the other. It was listed as a known defect. 60 drawings of frames, angles,
+bows and charts with two widths each (`la-rules` is one in the corpus) showed how common it is, and four things came of them:
+
+- **Strokes of different widths that end at one corner are set onto it** (`corners`, `squared` in `reknit.ts`): the short
+  tails go, each arm runs straight to where the lines cross, with one cap for both. A whole frame is tried at once
+  first. A line has one cap for its two ends, so a corner put right alone makes the line's other corner worse.
+- **A width step has a stretch in between that counts for neither side** (`widthSteps`). Round a corner the reading climbs
+  over half a width, both sides came out unsteady, and a thin line was drawn as wide as the thick one it turns into.
+- **An end that turns back on itself** is cut where it turns, and a flat one goes on by half a width (`unfolded`,
+  `further`). The round join at the turn had stood in for the last of the ink.
+- **Under a fill a stroke goes straight on** (`straightUnderFills`): a stem bent off to the middle of its note head.
+
+| 60 drawings with two widths | ΔE mean | nodes | fills | over a gate limit |
+|---|---|---|---|---|
+| @512, before this → with it | 0.135 → 0.070 | 916 → 660 | 66 → 10 | 32 → 17 |
+
+The app's own renderer was wrong about these too (`raster.ts`): it drew a whole disc at every vertex of a flattened curve, and the
+one next to a flat end stuck out past it. The ΔE in the studio and `spot` here reported an error that is not in the
+file. A round join is the arc on the outer side now (`test/raster-stroke.test.ts` holds it against resvg).
+
 The scorer has two new gates for this. `spot` is the share of wrong paint in the worst square, 1/48 of the
 picture wide (limit 0.3). `wiggle` is how far the traced strokes turn beyond the authored ones, with the places left
-out where authored strokes meet end to end (limit 180°). Three cases fail them and are in KNOWN_DEFECTS:
-`la-caps` @2048 (spot), `la-score` and `la-cup` @2048 (wiggle).
+out where authored strokes meet end to end (limit 180°). Two cases fail them and are in KNOWN_DEFECTS:
+`la-caps` (spot) and `la-cup` (wiggle), both @2048.
 
 ### 51.6 Numbers
 
@@ -9338,6 +9359,8 @@ with the solve. New cases: `lucide-mail-open`, `lucide-file-text`, `la-fold`, `l
 
 - **Thick lines with square or butt ends** (§51.6): an arrowhead's arm stops short, two letters that touch are guessed.
   Why has not been looked into.
+- Two widths at one corner when the one is more than about 2.5 times the other, or when the ends are square: 17 of
+  the 60 drawings still miss a limit. Under 3 px of width no corner is set (the app enlarges such art first).
 - A miter corner over its limit, or any sharp corner beside a tight curve, comes back round (`la-caps`, `timeline`).
 - Small stars and other tight points beside each other (tabler `camera-star`, `device-tablet-star`, lucide
   `astroid`): 3 to 6 kinks where a fill had none.
@@ -9346,7 +9369,7 @@ with the solve. New cases: `lucide-mail-open`, `lucide-file-text`, `la-fold`, `l
 - The three pink rings over a fourth (`cl-loops`) keep some 20 nodes around two crossings.
 - A stroke trace at 2048 takes about 4 s longer than on main.
 
-Gate: `test/centerline-gate.test.ts` (KNOWN_DEFECTS: the three of §51.5) and the tests of `test/centerline-engine.test.ts` and
+Gate: `test/centerline-gate.test.ts` (KNOWN_DEFECTS: the two of §51.5) and the tests of `test/centerline-engine.test.ts` and
 `test/colour-strokes.test.ts`. Pair: `before-stroke-junctions` ⇄ `after-stroke-junctions`; only
 the `line` and `cline` lanes can move.
 

@@ -228,6 +228,17 @@ const SYNTHETIC: Case[] = [
     },
   },
   {
+    name: 'la-rules',
+    note: 'strokes of two widths that end at one corner: a table of 1.5 u lines between 3 u rules, and a 2 u stem into a 3.5 u bow',
+    make: () =>
+      svg(
+        strokes(1.5, 'butt', 'miter', path('M20,40 H120 M20,86 H120 M20,132 H120 M20,178 H120 M20,224 H120')) +
+          strokes(3, 'butt', 'miter', path('M20,40 V224 M70,40 V224 M120,40 V224')) +
+          strokes(2, 'butt', 'miter', path('M156,224 V56')) +
+          strokes(3.5, 'butt', 'miter', path('M156,56 C204,72 230,104 206,148')),
+      ),
+  },
+  {
     name: 'la-hairline',
     note: '0.5–1.25 u strokes (1–2.5 px @512): at and below the sub-pixel floor, plus a 0.75 u circle',
     make: () =>

@@ -42,7 +42,6 @@ const RESOLUTIONS = [512, 2048]
 const KNOWN_DEFECTS: Record<string, string> = {
   // All three came with the `spot` and `wiggle` gates (§51.5), which nothing had been held to before.
   'la-caps@2048': 'spot: a bevelled point (a miter past its limit) comes back round, half a width short of its corners',
-  'la-score@2048': 'wiggle: 1–2 px hooks where a thin staff line starts on the corner of a thicker bar line',
   'la-cup@2048': 'wiggle: the two sides of the straw are one line that turns back at its tip',
 }
 

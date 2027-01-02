@@ -713,6 +713,17 @@ of one ink component moves at once until the painted strokes meet the ink's edge
   plain corner, it is two strokes. One width for both is wrong for both, and the solve waved
   the line to make up for it (la-cup, la-score). Only between stretches of STEADY width, or the
   point of every wedge is split off.
+* **Strokes of DIFFERENT widths that end at one corner are set onto it together** (`corners`, `squared`):
+  the short tails go, each arm runs straight to where the lines cross, with one cap for both. Tried for a
+  whole frame first, because a line has one cap for both its ends and a corner fixed alone makes its
+  other corner worse. The gate for it is `la-rules`; `la-score` had passed on the mean with every corner hooked.
+* **A width step has a stretch in between that counts for neither side** (`widthSteps`): round a corner the
+  reading climbs for half a width, and read up to the step both sides came out unsteady and nothing was cut.
+* **A flat end that stands out of a corner is not tied to the stroke it meets** (`facesOut`), but never to its
+  OWN stroke: without that a closed letter B comes back open (feather-framer, the bitcoin sign).
+* **A round join is an ARC, not a disc** (`strokePolygons` in `src/lib/render/raster.ts`): a curve is flattened
+  into short pieces, and a disc at the last one sticks out past a flat end. The studio's ΔE then shows an
+  error the SVG does not have.
 * **Handles are held to their chord only as hard as `CHORD_PULL`**, and five times that on the second
   try for strokes that came out folded. The harder value for all of them broke shapes that were right.
 * **A mean hides local damage.** The first version had ΔE better on 1197 of 1213 icons and a

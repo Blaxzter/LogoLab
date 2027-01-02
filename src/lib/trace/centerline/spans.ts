@@ -181,6 +181,22 @@ export const after = (j: Joint): Vec => (j.next.line ? j.next.b : j.next.a.hOut!
  *  stands further out shows, a flat one is hidden to the far edge. */
 const ATTACH_W = 0.3
 const ATTACH_BUTT_W = 0.6
+/** …unless both are flat and it stands this far past the other's centre, at the other's end (the
+ *  other's half-widths): then its face is part of the corner's outline. */
+const PAST_R = 0.8
+const PAST_END_R = 1.2
+
+/** Does an end facing along `u` at `n` stand out of the corner `host` ends at? */
+function facesOut(n: Vec, u: Vec, host: StrokePath): boolean {
+  const { nodes, closed } = host.subPath
+  if (closed || host.cap !== 'butt') return false
+  const r = host.width / 2
+  return [nodes[0], nodes[nodes.length - 1]].some((e) => {
+    const [dx, dy] = [n.x - e.x, n.y - e.y]
+    const past = dx * u.x + dy * u.y
+    return past > PAST_R * r && Math.hypot(dx - past * u.x, dy - past * u.y) < PAST_END_R * r
+  })
+}
 
 /** An open end that stops on another stroke, or on its own, and where. */
 interface Tie {
@@ -213,6 +229,8 @@ export function tiesOf(paths: StrokePath[], spans: Span[]): Tie[] {
           on = j
         }
       })
+      const host = on < 0 || spans[on].path === s.path ? null : paths[spans[on].path]
+      if (host && paths[s.path].cap === 'butt' && facesOut(n, endDir(s, last), host)) continue
       if (on >= 0) out.push({ n, span: spans[on], at: k, on })
     }
   })

@@ -345,6 +345,7 @@ export const AB_LINE_ART_CASES: AbCorpusCase[] = [
   lineArt('la-widths', '⌇ la-widths — one S at 2–18 px, a lollipop and a stroke leaving a filled square'),
   lineArt('la-caps', '⌇ la-caps — butt / round / square caps; miter / round / bevel joins; an over-limit miter'),
   lineArt('la-score', '⌇ la-score — sheet music: 2 px staff, stems into FILLED note heads, a slur'),
+  lineArt('la-rules', '⌇ la-rules — strokes of two widths that end at one corner: a ruled table, a stem into a bow'),
   lineArt('la-hairline', '⌇ la-hairline — 1–2.5 px strokes at and below the sub-pixel floor'),
   lineArt('la-hub', '⌇ la-hub — a windmill hub: four sails meet a small ring in V pairs ON the ring'),
   lineArt('la-cup', '⌇ la-cup — a trophy crossed by a putter: crossings beside a junction and a curve'),

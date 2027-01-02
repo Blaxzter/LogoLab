@@ -7,11 +7,14 @@
 // every place a path comes back to, folds at, or ends beside is tried the other ways it can be
 // joined, and the one that turns least wins where the picture is no worse for it.
 
+import { splitSegmentAt } from '../../path/geometry.ts'
 import type { PathNode, SubPath, Vec } from '../../path/types'
 import type { StrokePath } from './assemble.ts'
 import { SOLVE_MIN_WIDTH } from './solveNodes.ts'
 import { copy, isCircle, turnAt } from './spans.ts'
 
+/** A curve that turns back on itself is found in this many steps. */
+const FOLD_STEPS = 64
 /** Two places of a path this near to each other (widths) are one a detour starts and ends at. */
 const MEET_W = 0.6
 /** A path runs straight on past a detour when it turns by no more than this there (degrees). */
@@ -25,6 +28,13 @@ const CUT_DEG = 75
 const WELD_W = 0.35
 /** Two ends this near (widths), with no third, are one corner. */
 const CORNER_W = 0.04
+
+/** Ends of strokes of different widths this near (the wider one's width) meet at one corner… */
+const MEET_ENDS_W = 1
+/** …where a last bit shorter than this (the wider one's width) is the way the skeleton went there. */
+const TAIL_W = 1.6
+/** …unless they run along one line (degrees). */
+const CROSS_DEG = 20
 
 export interface Trial {
   paths: StrokePath[]
@@ -97,16 +107,161 @@ function dot(c: Knob, like: StrokePath): StrokePath {
 const isDot = (p: StrokePath): boolean =>
   !p.subPath.closed && p.subPath.nodes.every((n) => far(n, p.subPath.nodes[0]) < 0.1 * p.width)
 
+interface End {
+  k: number
+  last: boolean
+  n: PathNode
+}
+
+/**
+ * Strokes of different widths that end at one corner, each straight on to where their lines cross.
+ * One stroke turns a corner by itself; two of different widths stay two, and the skeleton leads each
+ * off its own line to a point between them. `past` runs flat ends on to the corner's outer edge, as
+ * square caps are. Null when the ends do not cross there.
+ */
+function squared(paths: StrokePath[], corner: End[], cap: 'butt' | 'past' | 'round' | null): StrokePath[] | null {
+  const w = Math.max(...corner.map((a) => paths[a.k].width))
+  const out = paths.map(copy)
+  const arms = corner.map(({ k, last }) => {
+    const all = out[k].subPath.nodes
+    const ns = last ? all.map(clone) : turned(all)
+    const tip = ns[ns.length - 1]
+    while (ns.length > 2 && far(ns[ns.length - 2], tip) < TAIL_W * w) ns.pop()
+    const n = ns[ns.length - 1]
+    const from = into(ns, ns.length - 1)
+    const l = far(from, n) || 1
+    return { k, last, ns: end(ns), tip, n, u: { x: (n.x - from.x) / l, y: (n.y - from.y) / l } }
+  })
+  // The point nearest all their lines.
+  let [xx, xy, yy, bx, by] = [0, 0, 0, 0, 0]
+  for (const { n, u } of arms) {
+    const c = u.x * n.y - u.y * n.x
+    xx += u.y * u.y
+    xy -= u.x * u.y
+    yy += u.x * u.x
+    bx -= u.y * c
+    by += u.x * c
+  }
+  const det = xx * yy - xy * xy
+  if (det < Math.sin((CROSS_DEG * Math.PI) / 180) ** 2) return null
+  const x = { x: (yy * bx - xy * by) / det, y: (xx * by - xy * bx) / det }
+  for (const { k, last, ns, tip, n, u } of arms) {
+    if (far(x, tip) > 1.5 * w) return null
+    const t = (x.x - n.x) * u.x + (x.y - n.y) * u.y + (cap === 'past' ? out[k].width / 2 : 0)
+    const to = { x: n.x + t * u.x, y: n.y + t * u.y }
+    const e = ns[ns.length - 1]
+    if (e.hIn && Math.abs(t) > 0.5 * w) {
+      if (t < 0) return null
+      ns.push({ ...to, hIn: null, hOut: null, kind: 'corner' })
+    } else {
+      if (e.hIn) e.hIn = { x: e.hIn.x + to.x - e.x, y: e.hIn.y + to.y - e.y }
+      Object.assign(e, to)
+    }
+    out[k] = {
+      ...out[k],
+      cap: cap === 'past' ? 'butt' : (cap ?? out[k].cap),
+      subPath: { nodes: last ? ns : turned(ns), closed: false },
+    }
+  }
+  return out
+}
+
+/** The corners where strokes of different widths end. */
+function corners(paths: StrokePath[]): End[][] {
+  const ends = paths.flatMap((p, k): End[] => {
+    const { nodes, closed } = p.subPath
+    if (closed || nodes.length < 2 || p.width < SOLVE_MIN_WIDTH || stub(p)) return []
+    return [false, true].map((last) => ({ k, last, n: last ? nodes[nodes.length - 1] : nodes[0] }))
+  })
+  const taken = new Set<End>()
+  return ends.flatMap((a) => {
+    if (taken.has(a)) return []
+    const near = ends.filter(
+      (b) => b === a || (b.k !== a.k && far(a.n, b.n) < MEET_ENDS_W * Math.max(paths[a.k].width, paths[b.k].width)),
+    )
+    const ws = near.map((b) => paths[b.k].width)
+    if (near.length < 2 || near.some((b) => taken.has(b)) || Math.max(...ws) < 1.02 * Math.min(...ws)) return []
+    for (const b of near) taken.add(b)
+    return [near]
+  })
+}
+
+/** The nodes up to where the last curve turns back on itself, or null where it does not. */
+function unfolded(ns: PathNode[]): PathNode[] | null {
+  const [a, b] = [ns[ns.length - 2], ns[ns.length - 1]]
+  if (!b.hIn || far(b.hIn, b) < 0.5 || turnAt(b.hIn, b, a) > CUT_DEG) return null
+  const pts = Array.from({ length: FOLD_STEPS + 1 }, (_, k) => splitSegmentAt(a, b, k / FOLD_STEPS).mid)
+  for (let k = 4; k < FOLD_STEPS; k++) {
+    const [p, q, r, s] = [pts[k - 4], pts[k - 3], pts[k], pts[k + 1]]
+    if ((q.x - p.x) * (s.x - r.x) + (q.y - p.y) * (s.y - r.y) >= 0) continue
+    const cut = splitSegmentAt(a, b, (k - 2) / FOLD_STEPS)
+    return [...ns.slice(0, -2), { ...a, hOut: cut.aHOut }, { ...cut.mid, hOut: null }]
+  }
+  return null
+}
+
+/** The nodes with the last one this much further on, the way it was going. */
+function further(ns: PathNode[], by: number): PathNode[] {
+  const out = ns.map(clone)
+  const [a, b] = [out[out.length - 2], out[out.length - 1]]
+  const back = b.hIn && far(b.hIn, b) > 1e-6 ? b.hIn : (a.hOut ?? a)
+  const l = far(back, b)
+  if (l < 1e-6) return out
+  const [dx, dy] = [((b.x - back.x) / l) * by, ((b.y - back.y) / l) * by]
+  if (b.hIn) b.hIn = { x: b.hIn.x + dx, y: b.hIn.y + dy }
+  b.x += dx
+  b.y += dy
+  return out
+}
+
+/** The corners in sets that strokes connect. */
+function chained(sharp: End[][]): End[][][] {
+  const left = new Set(sharp)
+  return sharp.flatMap((first) => {
+    if (!left.delete(first)) return []
+    const set = [first]
+    for (const c of set)
+      for (const o of [...left])
+        if (o.some((a) => c.some((b) => a.k === b.k))) {
+          left.delete(o)
+          set.push(o)
+        }
+    return [set]
+  })
+}
+
+/** A place, as coarse as a key has to be to tell it from others and not from itself. */
+const at = (v: Vec): string => `${Math.round(v.x / 2)} ${Math.round(v.y / 2)}`
+const keyOf = (c: End[]): string => c.map((a) => at(a.n)).join(' ')
+
+/** A stroke shorter than it is wide: what fills the corner the others were led away from. */
+const stub = (p: StrokePath): boolean =>
+  !p.subPath.closed && p.subPath.nodes.every((n) => far(n, p.subPath.nodes[0]) < 0.8 * p.width)
+
 /** Every other way the strokes could be joined where one comes back on itself, turns off sharply or
  *  ends at another's end. */
 export function reknit(paths: StrokePath[], W: number, knobs: Knob[]): Trial[] {
   const out: Trial[] = []
-  const at = (v: Vec): string => `${Math.round(v.x / 2)} ${Math.round(v.y / 2)}`
   const open = (nodes: PathNode[]): SubPath => ({ nodes, closed: false })
   /** The paths with `gone` replaced by `put`. */
   const put = (gone: number[], more: StrokePath[], key: string): void => {
     if (more.some((p) => p.subPath.nodes.length < 2)) return
     out.push({ paths: [...paths.filter((_, k) => !gone.includes(k)).map(copy), ...more], key })
+  }
+  // Corners between strokes of different widths: all of them at once, those that strokes lead from
+  // one to the next (a stroke has one cap for both its ends), then each.
+  const sharp = corners(paths)
+  const sets = new Map([sharp, ...chained(sharp), ...sharp.map((c) => [c])].map((cs) => [cs.map(keyOf).join(' '), cs]))
+  for (const [key, cs] of sharp.length ? sets : []) {
+    const caps = new Set(cs.flat().map((a) => paths[a.k].cap))
+    for (const cap of ['butt', 'past', 'round', ...(caps.size > 1 ? [null] : [])] as const) {
+      let made: StrokePath[] | null = paths
+      for (const c of cs) made = made && squared(made, c, cap)
+      if (!made) continue
+      const near = cs.map((c) => ({ n: c[0].n, r: 1.5 * paths[c[0].k].width }))
+      const rest = made.filter((p) => !stub(p) || !near.some((c) => far(p.subPath.nodes[0], c.n) < c.r))
+      out.push({ paths: rest, key: `corners ${key} ${cap}` })
+    }
   }
   paths.forEach((p, k) => {
     const { nodes, closed } = p.subPath
@@ -185,16 +340,20 @@ export function reknit(paths: StrokePath[], W: number, knobs: Knob[]): Trial[] {
       ns.splice(i, 1)
       put([k], [{ ...p, subPath: { nodes: ns, closed } }], `drop ${at(n)} ${at(b)} ${at(o)}`)
     }
-    // An end that hooks along the stroke it stops at.
-    if (!closed && m > 2)
-      for (const last of [false, true]) {
-        const [e, n] = last ? [nodes[m - 1], nodes[m - 2]] : [nodes[0], nodes[1]]
-        if (far(e, n) > 1.5 * W) continue
-        const less = as(last ? nodes.slice(0, -1) : nodes.slice(1))
-        // A flat end on the way back may be a round one where it turned.
-        for (const cap of p.cap === 'butt' ? (['round', 'butt'] as const) : [p.cap])
-          put([k], [{ ...less, cap }], `end ${at(e)} ${at(n)} ${cap}`)
-      }
+    // An end that hooks along the stroke it stops at, or runs back on itself.
+    for (const last of closed ? [] : [false, true]) {
+      const ns = last ? nodes : turned(nodes)
+      const [e, n] = [ns[m - 1], ns[m - 2]]
+      const hook = m > 2 && far(e, n) <= 1.5 * W
+      const less = hook ? ns.slice(0, -1) : unfolded(ns)
+      if (!less) continue
+      const ended = (to: PathNode[], cap: StrokePath['cap'], key: string): void =>
+        put([k], [{ ...as(last ? to : turned(to)), cap }], `end ${at(e)} ${at(n)} ${key}`)
+      // A flat end on the way back may be a round one where it turned.
+      for (const cap of p.cap === 'butt' ? (['round', 'butt'] as const) : [p.cap]) ended(less, cap, cap)
+      // The round join where it turns can stand in for a flat end half a width further on.
+      if (p.cap === 'butt') ended(further(less, p.width / 2), 'butt', 'past')
+    }
   })
   // Two ends that are one stroke going on.
   const ends = paths.flatMap((p, k) =>

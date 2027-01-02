@@ -23,6 +23,8 @@ import {
 import { coverageField, refineChain } from '../src/lib/trace/centerline/profile.ts'
 import { splitBlobs, strokeRuns } from '../src/lib/trace/centerline/blobs.ts'
 import { applyEnd, dropEndHook, readEnd } from '../src/lib/trace/centerline/ends.ts'
+import { straightUnderFills } from '../src/lib/trace/centerline/offInk.ts'
+import type { StrokePath } from '../src/lib/trace/centerline/assemble.ts'
 import { monoLabels, MONO_INK } from '../src/lib/trace/mono.ts'
 import { traceCenterline } from '../src/lib/trace/centerline/index.ts'
 import { DEFAULT_PLANAR_FIT } from '../src/lib/trace/planarFit.ts'
@@ -582,4 +584,84 @@ test('a line whose width steps at a plain corner is cut there', () => {
   assert.equal(widths.length, 2)
   assert.ok(Math.abs(widths[0] - 42.67) < 1 && Math.abs(widths[1] - 64) < 1, `widths ${widths}`)
   assert.ok(score.spot < 0.5, `spot ${score.spot.toFixed(2)}`)
+})
+
+/** The strokes of a trace as [width, cap, points], the numbers to a tenth. */
+const drawn = (doc: ReturnType<typeof traceSvgAt>['doc']): string[] =>
+  doc.items
+    .flatMap((p) =>
+      p.kind === 'path' && p.stroke
+        ? p.subPaths.map((s) => {
+            const pts = s.nodes.map((n) => `${n.x.toFixed(0)},${n.y.toFixed(0)}`)
+            return `${p.stroke!.width.toFixed(0)} ${p.stroke!.cap} ${(pts[0] < pts[pts.length - 1] ? pts : pts.reverse()).join(' ')}`
+          })
+        : [],
+    )
+    .sort()
+
+test('flat strokes of two widths meet in a square corner, each run to its own end', () => {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><g fill="none" stroke="#000"><path d="M16 32H112M16 96H112" stroke-width="2"/><path d="M16 32V96M112 32V96" stroke-width="3"/></g></svg>`
+  for (const res of [512, 1024]) {
+    const k = res / 128
+    const { doc, report } = traceSvgAt(res, svg)
+    assert.equal(report.fills, 0)
+    const at = (x: number, y: number): string => `${x * k},${y * k}`
+    const line = (w: number, a: string, b: string): string => `${w * k} butt ${a < b ? `${a} ${b}` : `${b} ${a}`}`
+    assert.deepEqual(
+      drawn(doc),
+      [
+        line(2, at(16, 32), at(112, 32)),
+        line(2, at(16, 96), at(112, 96)),
+        line(3, at(16, 32), at(16, 96)),
+        line(3, at(112, 32), at(112, 96)),
+      ].sort(),
+      `@${res}`,
+    )
+  }
+})
+
+test('a stem runs straight on under the fill it ends in', () => {
+  const at = (x: number, y: number) => ({ x, y, hIn: null, hOut: null, kind: 'corner' as const })
+  const stem = (x: number): StrokePath => ({
+    subPath: { nodes: [at(50, 10), at(50, 80), at(x, 90)], closed: false },
+    width: 8,
+    polyline: [],
+    cap: 'butt',
+  })
+  const fills = new Uint8Array(100 * 100)
+  for (let y = 70; y < 100; y++) for (let x = 20; x < 80; x++) fills[y * 100 + x] = 1
+  const led = stem(44)
+  straightUnderFills([led], fills, 100, 100)
+  assert.deepEqual(
+    led.subPath.nodes.map((n) => [n.x, n.y]),
+    [
+      [50, 10],
+      [50, 90],
+    ],
+  )
+  const seen = stem(44)
+  straightUnderFills([seen], new Uint8Array(100 * 100), 100, 100)
+  assert.equal(seen.subPath.nodes.length, 3, 'a bend that shows stays')
+})
+
+test('a flat stroke that ends on itself stays closed', () => {
+  // feather-framer and the bitcoin sign lost a corner to the rule for flat ends at a corner.
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 16V9h14V2H5l14 14h-7m-7 0 7 7v-7m-7 0h7" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+  const { score } = traceSvgAt(512, svg)
+  assert.ok(score.spot < 0.1, `spot ${score.spot.toFixed(2)}`)
+})
+
+test('a flat end that turned back on itself goes on to where the ink ends', () => {
+  // The round join where the line turned stood in for the last half width of ink.
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><g fill="none" stroke="#000"><path d="M60 216V60" stroke-width="4"/><path d="M60 60C100 80 100 130 70 150" stroke-width="10"/></g></svg>`
+  const { doc, score } = traceSvgAt(512, svg)
+  const bow = drawn(doc).find((s) => s.startsWith('20 butt'))
+  assert.ok(bow, 'the bow is one flat stroke')
+  const ends = bow
+    .split(' ')
+    .slice(2)
+    .map((s) => s.split(',').map(Number))
+  const near = Math.min(...[ends[0], ends[ends.length - 1]].map(([x, y]) => Math.hypot(x - 140, y - 300)))
+  assert.ok(near < 2, `its end is ${near.toFixed(1)} px off`)
+  assert.ok(score.spot < 0.3, `spot ${score.spot.toFixed(2)}`)
 })

@@ -110,6 +110,56 @@ function asPath(p: StrokePath, subPath: SubPath): StrokePath {
 const length = (pts: Vec[]): number =>
   pts.reduce((s, q, k) => s + (k ? Math.hypot(q.x - pts[k - 1].x, q.y - pts[k - 1].y) : 0), 0)
 
+/** An end is led off its line when it ends this far beside it (widths). */
+const LED_OFF_W = 0.05
+
+/**
+ * Where a stroke goes under a fill nothing says how it runs on, and the skeleton leads it to the
+ * fill's middle: a stem that bends off inside its note head. Hidden, but there when the fill is
+ * moved. It goes straight on instead, as far as the fill covers it. Changes the paths in place.
+ */
+export function straightUnderFills(paths: StrokePath[], fills: Uint8Array, width: number, height: number): void {
+  const inFill = (x: number, y: number): boolean => {
+    const [i, j] = [Math.floor(x), Math.floor(y)]
+    return i >= 0 && j >= 0 && i < width && j < height && fills[j * width + i] === 1
+  }
+  for (const p of paths) {
+    const { nodes, closed } = p.subPath
+    if (closed || p.width < SOLVE_MIN_WIDTH) continue
+    for (const last of [false, true]) {
+      const m = nodes.length
+      if (m < 3) break
+      const [e, o, b] = last ? [nodes[m - 1], nodes[m - 2], nodes[m - 3]] : [nodes[0], nodes[1], nodes[2]]
+      const inner = (last ? o.hIn : o.hOut) ?? b
+      const l = Math.hypot(o.x - inner.x, o.y - inner.y)
+      if (l < 1e-6) continue
+      const u = { x: (o.x - inner.x) / l, y: (o.y - inner.y) / l }
+      const aside = (q: Vec): number => Math.abs((q.x - o.x) * u.y - (q.y - o.y) * u.x)
+      const curve: Curve = [o, (last ? o.hOut : o.hIn) ?? o, (last ? e.hIn : e.hOut) ?? e, e]
+      const bent = Array.from({ length: 33 }, (_, k) => at(curve, k / 32)).filter((q) => aside(q) > LED_OFF_W * p.width)
+      if (bent.length === 0 || !bent.every((q) => inFill(q.x, q.y))) continue
+      const reach = (e.x - o.x) * u.x + (e.y - o.y) * u.y
+      const r = p.width / 2
+      const face = (d: number): boolean =>
+        [-FACE_R, 0, FACE_R].every((k) => inFill(o.x + d * u.x - k * r * u.y, o.y + d * u.y + k * r * u.x))
+      let d = reach
+      while (d > 0 && !face(d)) d--
+      if (d <= 0) continue
+      const to = { x: o.x + d * u.x, y: o.y + d * u.y }
+      const stop = end(to, null, null)
+      const rest = last ? nodes.slice(0, -1) : nodes.slice(1)
+      if (last ? o.hIn : o.hOut) {
+        // A curve up to there, a line from there on.
+        const on: PathNode = last ? { ...o, hOut: null } : { ...o, hIn: null }
+        rest[last ? rest.length - 1 : 0] = on
+        if (last) rest.push(stop)
+        else rest.unshift(stop)
+      } else rest[last ? rest.length - 1 : 0] = stop
+      nodes.splice(0, m, ...rest)
+    }
+  }
+}
+
 /** How far across its face an end is looked at (half-widths). */
 const FACE_R = 0.85
 

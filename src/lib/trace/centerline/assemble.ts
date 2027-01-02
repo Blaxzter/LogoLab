@@ -713,7 +713,9 @@ function steadyWidth(widths: number[]): number {
 const isStep = (a: number, b: number): boolean => Math.abs(a - b) > Math.max(WIDTH_STEP_PX, WIDTH_STEP * Math.max(a, b))
 
 /** Where along a line its width steps from one to another: a staff line that turns into a bar line
- *  has no junction at the corner. Two stretches as long as it takes to tell, one width each. */
+ *  has no junction at the corner. Two stretches as long as it takes to tell, one width each. Round a
+ *  corner the reading climbs from the one to the other, so up to half the wider width on either side
+ *  of the step has no say. */
 function widthSteps(ws: number[], W: number, closed: boolean): number[] {
   const at = ws.map((_, i) => i).filter((i) => Number.isFinite(ws[i]) && ws[i] > 0)
   const n = at.length
@@ -721,10 +723,21 @@ function widthSteps(ws: number[], W: number, closed: boolean): number[] {
   const cuts: number[] = []
   if (n < 2 * m) return cuts
   const w = (i: number): number => ws[at[((i % n) + n) % n]]
+  const inside = (k: number, z: number): boolean => closed || (k - z - m >= 0 && k + z + m <= n)
+  const step = (k: number, z: number): number => {
+    if (!inside(k, z) || !isStep(w(k - z - 1 - (m >> 1)), w(k + z + (m >> 1)))) return 0
+    const [a, b] = [k - z - m, k + z].map((from) => steadyWidth(Array.from({ length: m }, (_, i) => w(from + i))))
+    return a && b && isStep(a, b) && z <= Math.ceil(Math.max(a, b) / 2) ? Math.abs(a - b) : 0
+  }
   const gap = (k: number): number => {
-    if (!isStep(w(k - 1 - (m >> 1)), w(k + (m >> 1)))) return 0
-    const [a, b] = [-m, 0].map((from) => steadyWidth(Array.from({ length: m }, (_, i) => w(k + from + i))))
-    return a && b && isStep(a, b) ? Math.abs(a - b) : 0
+    const near = step(k, 0)
+    if (near) return near
+    for (const r of [4, 2]) {
+      const z = Math.ceil(Math.max(w(k - m), w(k + m - 1)) / r)
+      const wide = step(k, z)
+      if (wide) return wide
+    }
+    return 0
   }
   for (let k = closed ? 0 : m; k <= (closed ? n - 1 : n - m); k++) {
     if (gap(k) === 0) continue
