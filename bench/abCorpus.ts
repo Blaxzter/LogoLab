@@ -40,6 +40,31 @@ export interface AbCorpusCase {
    *  (`DEFAULT_CASE_LANES`). The ⌇ line-art cases run mono + line only: a stroked
    *  fixture through the gradient lane is a stamp's slowest minute for nothing. */
   lanes?: AbLaneKey[]
+  /** Trace at this many px instead of each lane's own size (a listed icon, see AbListedCase). */
+  res?: number
+}
+
+/**
+ * One entry of a LIST: cases that are in no corpus, stamped with `--list <file.json>`. What a
+ * change does to the icon somebody reported, or to twenty nobody tuned on, belongs in the lab
+ * with its zoom and heat, but not in the corpus every stamp traces. The stamp carries all the lab
+ * needs, so the files can lie anywhere on this machine.
+ */
+export interface AbListedCase {
+  id: string
+  /** Absolute, or relative to the repo. */
+  file: string
+  name?: string
+  /** Rows of one group stand under one heading, in list order. */
+  group?: string
+  note?: string
+  /** Trace size in px (default: each lane's own). */
+  res?: number
+  /** Default: the centreline lane alone. */
+  lanes?: AbLaneKey[]
+  /** Where "Zoom to change" looks, as [x, y, size] in shares of the width; default: where the two
+   *  traces differ most. */
+  focus?: [number, number, number]
 }
 
 export const AB_CORPUS: AbCorpusCase[] = [
@@ -547,6 +572,8 @@ export function pairSlug(name: string): string {
 export interface AbSnapshotCase {
   id: string
   name: string
+  /** From the list this case was stamped from (AbListedCase); absent for a corpus case. */
+  listed?: Pick<AbListedCase, 'group' | 'note' | 'focus'>
   /** The revision THIS case was traced at, when it is not the stamp's: a case folded into an
    *  existing stamp later (`pnpm gen:absnapshot <name> --only <id>`). Absent otherwise. */
   rev?: string
@@ -647,7 +674,46 @@ export interface AbSnapshotManifest {
    *  `before-x`/`after-x` naming convention (see `conventionalPartner`) is detected without
    *  it, so this field is only needed for names outside that convention. */
   pair?: string
+  /** Stamped from a list (`--list`): the stamp is that list and nothing of the corpus, so the lab
+   *  does not offer the corpus beside it. */
+  list?: string
   cases: AbSnapshotCase[]
+}
+
+/** The cases of these stamps that no corpus has, in stamp order: what `--list` wrote, and the
+ *  gallery marks of a stamp taken with `--logos all`. */
+export function casesOutside(manifests: AbSnapshotManifest[], known: ReadonlySet<string>): AbSnapshotCase[] {
+  const seen = new Set<string>()
+  return manifests
+    .flatMap((m) => m.cases)
+    .filter((c) => {
+      if (known.has(c.id) || seen.has(c.id)) return false
+      seen.add(c.id)
+      return true
+    })
+}
+
+/** A list file's entries as cases, or what is wrong with it. */
+export function readCaseList(text: string): (AbCorpusCase & Required<Pick<AbSnapshotCase, 'listed'>>)[] {
+  const list = JSON.parse(text) as AbListedCase[]
+  if (!Array.isArray(list) || list.length === 0) throw new Error('a list is a JSON array of { id, file, … }')
+  const ids = new Set<string>()
+  return list.map((e, i) => {
+    if (!e?.id || !e.file) throw new Error(`entry ${i} has no id or no file`)
+    const id = e.id.replace(/[^a-zA-Z0-9._-]+/g, '-')
+    if (ids.has(id)) throw new Error(`two entries are called ${id}`)
+    ids.add(id)
+    return {
+      id,
+      name: e.name ?? e.id,
+      path: e.file,
+      kind: /\.svg$/i.test(e.file) ? 'svg' : 'png',
+      background: 'white',
+      lanes: e.lanes ?? ['line'],
+      res: e.res,
+      listed: { group: e.group, note: e.note, focus: e.focus },
+    }
+  })
 }
 
 /** Repo-relative public/ path → the URL the dev server AND a build serve. */

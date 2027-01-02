@@ -41,15 +41,18 @@ import {
   AB_LOGO_CASES,
   abUrl,
   caseLanes,
+  casesOutside,
   conventionalPartner,
   laneFiles,
   pairSlug,
   type AbLane,
   type AbLaneKey,
+  type AbSnapshotCase,
   type AbSnapshotManifest,
 } from '../../../bench/abCorpus'
 import { LOGO_CORPUS } from '../../../bench/logoCorpus'
 import { snapOptionsKey } from './abCacheKey'
+import { whereDifferent, type Focus } from './abFocus'
 import {
   byWorstShift,
   deltaENote,
@@ -240,6 +243,9 @@ interface AbCase {
   background?: string
   /** Which trace lanes this case runs (abCorpus `lanes`); absent ⇒ the default three. */
   lanes?: AbLaneKey[]
+  /** A listed case (`gen:absnapshot --list`): the heading it stands under, and what to look for. */
+  group?: string
+  note?: string
 }
 
 // The case list is OWNED by bench/abCorpus.ts — the same list the snapshot
@@ -276,6 +282,16 @@ const GALLERY: AbCase[] = AB_LOGO_CASES.flatMap((c) => {
   return [{ id: c.id, name: c.name, kind: 'svg' as const, src: svgBlobUrl(text), text, background: c.background }]
 })
 
+/** What the page lists by itself. A stamp can hold more: see `listedCases`. */
+const KNOWN_IDS = new Set([...FIXTURES, ...GALLERY, ...LINE_ART].map((c) => c.id!))
+
+/** The cases only these stamps know, shown from what the stamps carry. */
+const listedCases = (snaps: SnapEntry[]): AbCase[] =>
+  casesOutside(
+    snaps.map((s) => s.manifest),
+    KNOWN_IDS,
+  ).map((c) => ({ id: c.id, name: c.name, src: '', kind: 'png', group: c.listed?.group, note: c.listed?.note }))
+
 /** Bundled markup → an object URL the <img> panels can show. */
 function svgBlobUrl(text: string): string {
   return URL.createObjectURL(new Blob([text], { type: 'image/svg+xml' }))
@@ -288,6 +304,7 @@ const LANES = [
   { value: 'fixtures', label: 'Fixtures only' },
   { value: 'gallery', label: 'Gallery only' },
   { value: 'lineart', label: 'Line art only' },
+  { value: 'listed', label: 'Listed cases only' },
 ]
 
 /** Which corpusIndex places this lane IS, so "…also in" never offers a lane already on screen.
@@ -297,6 +314,7 @@ const LANE_PLACES: Record<string, readonly string[]> = {
   fixtures: ['ab:fixtures'],
   gallery: ['ab:gallery'],
   lineart: ['ab:lineart'],
+  listed: [],
 }
 
 /** Rasterization sizes offered by the raster switch (SVG cases re-render at each; raster
@@ -328,10 +346,12 @@ interface AbAnalysis {
   /** Snapshot mode, changed cases only: a per-pixel heat of WHERE the two traces disagree.
    *  Lets a change be located, not just counted — one per lane on screen, drawn right after
    *  that lane's pair (matched by `lane`), so the heat sits beside the two pictures it diffs. */
-  heats?: { label: string; url: string; lane: AbLaneKey }[]
+  heats?: { label: string; url: string; lane: AbLaneKey; place?: Focus | null }[]
   /** Snapshot modes, changed lanes only: both sides scored against the input they traced
    *  (abSource.ts). The heat says where they differ; this says which one is nearer the art. */
   vsSource?: SourceScore[]
+  /** Snapshot modes: where to look (the list's own `focus`, else where the traces differ most). */
+  focus?: Focus | null
   /** Pair mode only: the two stamps did not trace the same INPUT for this case (the source
    *  art or AB_SNAPSHOT_RES changed between them), so their traces are not comparable and
    *  the row is excluded from the changed/unchanged counts. */
@@ -491,6 +511,12 @@ async function scoreVsSource(
   return base == null || head == null ? null : { lane: lane.key, label: lane.label, base, head }
 }
 
+/** The place a list file names for its case: [x, y, size] of a square from its corner. */
+function listedFocus(c: AbSnapshotCase): Focus | null {
+  const at = c.listed?.focus
+  return at ? { x: at[0] + at[2] / 2, y: at[1] + at[2] / 2, size: at[2] } : null
+}
+
 /** Fetch a snapshot's stored input PNG as bytes, for the pair-mode input check. */
 async function snapPngBytes(url: string): Promise<Uint8Array> {
   return new Uint8Array(await (await fetch(url)).arrayBuffer())
@@ -624,6 +650,7 @@ async function analyzeSnapshotPair(c: AbCase, base: SnapEntry, head: SnapEntry):
               label: `diff heat${label(v)}`,
               url: rgbaToUrl(diffHeatBuffer(bImg, hImg), bImg.width, bImg.height),
               lane: v.lane.key,
+              place: whereDifferent(bImg, hImg),
             }
           }),
         )
@@ -642,6 +669,7 @@ async function analyzeSnapshotPair(c: AbCase, base: SnapEntry, head: SnapEntry):
     shownLanes: views.map((v) => v.lane.key),
     heats,
     vsSource,
+    focus: listedFocus(he) ?? listedFocus(be) ?? heats[0]?.place,
     inputDiffers,
     variants,
   }
@@ -772,6 +800,7 @@ async function analyzeSnapshot(c: AbCase, snap: SnapEntry): Promise<AbAnalysis> 
           label: `diff heat${label(v)}`,
           url: rgbaToUrl(diffHeatBuffer(snapImg, liveImg), snapImg.width, snapImg.height),
           lane: v.lane.key,
+          place: whereDifferent(snapImg, liveImg),
         }
       }),
     )
@@ -787,6 +816,7 @@ async function analyzeSnapshot(c: AbCase, snap: SnapEntry): Promise<AbAnalysis> 
     shownLanes: views.map((v) => v.lane.key),
     heats,
     vsSource,
+    focus: listedFocus(entry) ?? heats[0]?.place,
     variants,
   }
 }
@@ -927,6 +957,8 @@ export default function AbLab() {
     /** 'worst' = the rows whose trace moved furthest from the source first (abSource.ts). */
     order: 'corpus',
     lane: 'all',
+    /** Every row opens on the place its two traces differ most. */
+    zoomed: false,
   })
   // Dropped images live for the session only — their object URLs die on reload.
   const [extras, setExtras] = useState<AbCase[]>([])
@@ -954,6 +986,29 @@ export default function AbLab() {
   useEffect(() => {
     if (laneParam && LANES.some((l) => l.value === laneParam)) setUi({ lane: laneParam })
   }, [laneParam, setUi])
+  // `?base=…&vs=…` opens a pair (or one stamp against the working tree) from a link, like `?lane=`.
+  const baseParam = params.get('base')
+  const vsParam = params.get('vs')
+  useEffect(() => {
+    if (baseParam !== null && (baseParam === '' || SNAPSHOTS.some((s) => s.name === baseParam)))
+      setUi({ snapName: baseParam, vsName: vsParam ?? '' })
+  }, [baseParam, vsParam, setUi])
+  const selectStamps = (snapName: string, vsName: string) => {
+    setUi({ snapName, vsName })
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        for (const [key, name] of [
+          ['base', snapName],
+          ['vs', vsName],
+        ])
+          if (name) next.set(key, name)
+          else next.delete(key)
+        return next
+      },
+      { replace: true },
+    )
+  }
   const selectLane = (lane: string) => {
     setUi({ lane })
     setParams(
@@ -966,14 +1021,20 @@ export default function AbLab() {
     )
   }
 
+  const listed = useMemo(() => listedCases([selectedSnap, vsSnap].filter((s) => s !== null)), [selectedSnap, vsSnap])
+  // A stamp made from a list holds nothing of the corpus: whatever lane was picked last, the page
+  // is that list.
+  const listOnly = [selectedSnap, vsSnap].some((s) => s?.manifest.list !== undefined)
+  const shownLane = listOnly ? 'listed' : ui.lane === 'listed' && listed.length === 0 ? 'all' : ui.lane
   const lane = useMemo(
     () => [
-      ...(ui.lane === 'all' || ui.lane === 'fixtures' ? FIXTURES : []),
-      ...(ui.lane === 'all' || ui.lane === 'gallery' ? GALLERY : []),
-      ...(ui.lane === 'all' || ui.lane === 'lineart' ? LINE_ART : []),
+      ...(shownLane === 'all' || shownLane === 'listed' ? listed : []),
+      ...(shownLane === 'all' || shownLane === 'fixtures' ? FIXTURES : []),
+      ...(shownLane === 'all' || shownLane === 'gallery' ? GALLERY : []),
+      ...(shownLane === 'all' || shownLane === 'lineart' ? LINE_ART : []),
       ...extras,
     ],
-    [extras, ui.lane],
+    [extras, shownLane, listed],
   )
   // The search filters the CORPUS, not the rows on screen — in variants mode every case costs
   // VARIANTS.length traces, so narrowing to `gear` has to mean tracing gear, not tracing all of
@@ -1087,7 +1148,7 @@ export default function AbLab() {
         box={ui.box}
         onBox={(box) => setUi({ box })}
         wires={ui.wire}
-        search={{ state: search, matched: found.length, total: lane.length, here: LANE_PLACES[ui.lane] }}
+        search={{ state: search, matched: found.length, total: lane.length, here: LANE_PLACES[shownLane] }}
         controls={
           <>
             {SNAPSHOTS.length > 0 && (
@@ -1098,12 +1159,12 @@ export default function AbLab() {
                 label="Baseline"
                 value={ui.snapName === '' ? '' : `s:${ui.snapName}`}
                 onChange={(v) => {
-                  if (v === '') return setUi({ snapName: '', vsName: '' })
+                  if (v === '') return selectStamps('', '')
                   if (v.startsWith('p:')) {
                     const p = SNAP_PAIRS[Number(v.slice(2))]
-                    return setUi({ snapName: p.base.name, vsName: p.head.name })
+                    return selectStamps(p.base.name, p.head.name)
                   }
-                  setUi({ snapName: v.slice(2), vsName: '' })
+                  selectStamps(v.slice(2), '')
                 }}
                 options={[
                   { value: '', label: 'Live variants' },
@@ -1129,7 +1190,7 @@ export default function AbLab() {
               <LabSelect
                 label="Compare with"
                 value={ui.vsName}
-                onChange={(vsName) => setUi({ vsName })}
+                onChange={(vsName) => selectStamps(ui.snapName, vsName)}
                 options={[
                   { value: '', label: 'Working tree' },
                   ...SNAPSHOTS.filter((s) => s.name !== selectedSnap!.name).map((s) => ({
@@ -1149,6 +1210,9 @@ export default function AbLab() {
               />
             )}
             {snapMode && (
+              <LabCheck label="Zoom to change" checked={ui.zoomed} onChange={(zoomed) => setUi({ zoomed })} />
+            )}
+            {snapMode && (
               <LabSelect
                 label="Order"
                 value={ui.order}
@@ -1161,9 +1225,11 @@ export default function AbLab() {
             )}
             <LabSelect
               label="Cases"
-              value={ui.lane}
+              value={shownLane}
               onChange={selectLane}
-              options={LANES.map((l) => ({
+              options={LANES.filter((l) =>
+                listOnly ? l.value === 'listed' : l.value !== 'listed' || listed.length > 0,
+              ).map((l) => ({
                 value: l.value,
                 // An unfetched logo corpus is a fact worth showing, not an empty list.
                 label:
@@ -1260,138 +1326,151 @@ export default function AbLab() {
             )}
           </div>
         )}
-        {shown.map(({ case: c, value: a, error }) => {
+        {shown.map(({ case: c, value: a, error }, row) => {
+          // The list's own headings, while the rows are in its order.
+          const heading =
+            c.group && ui.order === 'corpus' && c.group !== shown[row - 1]?.case.group ? (
+              <h2 className="px-4 pt-6 text-base font-semibold text-ink">{c.group}</h2>
+            ) : null
           if (!a) {
             return (
-              <CaseRow key={c.name} title={c.name}>
-                <NoteBox tone="bad">Failed to trace: {error}</NoteBox>
-              </CaseRow>
+              <Fragment key={c.name}>
+                {heading}
+                <CaseRow title={c.name} note={c.note}>
+                  <NoteBox tone="bad">Failed to trace: {error}</NoteBox>
+                </CaseRow>
+              </Fragment>
             )
           }
           return (
-            <CaseRow
-              key={c.name}
-              title={c.name}
-              badges={
-                <>
-                  {a.inputDiffers && (
-                    // The one verdict this view must never fake: two stamps that traced
-                    // different pixels cannot say anything about the CODE between them.
-                    <span className="rounded bg-bad/20 px-1 py-0.5 text-[0.6rem] text-bad">
-                      input differs · {a.inputDiffers}
-                    </span>
-                  )}
-                  {a.onlyIn && (
-                    // No verdict: nothing on the other side to diff against. Say which
-                    // side has it and which lanes are on screen.
-                    <span className="rounded bg-surface-3 px-1 py-0.5 text-[0.6rem] text-muted">
-                      only in {a.onlyIn} · showing {laneLabels(a.shownLanes)}
-                    </span>
-                  )}
-                  {snapMode && a.changed != null && (
-                    // WHICH settings moved, not "did the one on screen move" — and, always,
-                    // which lane the panels below are. For a changed case those are the same
-                    // set; for an UNCHANGED one the view falls back to the flat pair, and
-                    // saying so is what stops a silent lane switch between two baselines from
-                    // reading as a regression (see AbAnalysis.shownLanes).
-                    <span
-                      className={`rounded px-1 py-0.5 text-[0.6rem] ${a.changed ? 'bg-warn/20 text-warn' : 'text-faint'}`}
-                    >
-                      {a.changed
-                        ? `changed · ${laneLabels(a.changedIn)}`
-                        : `unchanged · showing ${laneLabels(a.shownLanes) || 'gradients off'}`}
-                    </span>
-                  )}
-                  {a.vsSource && a.vsSource.length > 0 && (
-                    // The change in ΔE against the source, per changed lane: red if any lane
-                    // moved away from the art, green if every one moved toward it.
-                    <span
-                      className={`rounded px-1 py-0.5 text-[0.6rem] ${
-                        a.vsSource.some((s) => sourceVerdict(s) === 'further')
-                          ? 'bg-bad/20 text-bad'
-                          : a.vsSource.every((s) => sourceVerdict(s) === 'closer')
-                            ? 'bg-good/20 text-good'
-                            : 'text-faint'
-                      }`}
-                    >
-                      vs source · {a.vsSource.map((s) => `${s.label} ${signedDelta(s.head - s.base)}`).join(' · ')}
-                    </span>
-                  )}
-                  {c.file && (
-                    <button
-                      type="button"
-                      onClick={() => setExtras((prev) => prev.filter((e) => e !== c))}
-                      className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[0.6rem] text-faint transition-colors hover:bg-surface-3 hover:text-bad"
-                    >
-                      <X size={10} />
-                      remove
-                    </button>
-                  )}
-                </>
-              }
-              right={`${a.width}×${a.height}`}
-            >
-              <Panel
-                label="source"
-                note={a.srcOverride ? `snapshot input · ${a.width}×${a.height}` : `${a.width}×${a.height}`}
-                aspect={a.width / a.height}
-                // Raster sources zoom as their ACTUAL pixels (the traces are vectors and stay
-                // crisp regardless): browser bilinear upscale would show a soft blur that reads
-                // as detail the tracer never saw. In snapshot mode the source is ALWAYS the
-                // stored input PNG — the very pixels both revisions traced.
-                pixelated={a.srcOverride != null || c.kind === 'png'}
-                grid={{ w: a.width, h: a.height }}
+            <Fragment key={c.name}>
+              {heading}
+              <CaseRow
+                title={c.name}
+                note={c.note}
+                focus={snapMode ? a.focus : null}
+                focused={snapMode && ui.zoomed}
+                badges={
+                  <>
+                    {a.inputDiffers && (
+                      // The one verdict this view must never fake: two stamps that traced
+                      // different pixels cannot say anything about the CODE between them.
+                      <span className="rounded bg-bad/20 px-1 py-0.5 text-[0.6rem] text-bad">
+                        input differs · {a.inputDiffers}
+                      </span>
+                    )}
+                    {a.onlyIn && (
+                      // No verdict: nothing on the other side to diff against. Say which
+                      // side has it and which lanes are on screen.
+                      <span className="rounded bg-surface-3 px-1 py-0.5 text-[0.6rem] text-muted">
+                        only in {a.onlyIn} · showing {laneLabels(a.shownLanes)}
+                      </span>
+                    )}
+                    {snapMode && a.changed != null && (
+                      // WHICH settings moved, not "did the one on screen move" — and, always,
+                      // which lane the panels below are. For a changed case those are the same
+                      // set; for an UNCHANGED one the view falls back to the flat pair, and
+                      // saying so is what stops a silent lane switch between two baselines from
+                      // reading as a regression (see AbAnalysis.shownLanes).
+                      <span
+                        className={`rounded px-1 py-0.5 text-[0.6rem] ${a.changed ? 'bg-warn/20 text-warn' : 'text-faint'}`}
+                      >
+                        {a.changed
+                          ? `changed · ${laneLabels(a.changedIn)}`
+                          : `unchanged · showing ${laneLabels(a.shownLanes) || 'gradients off'}`}
+                      </span>
+                    )}
+                    {a.vsSource && a.vsSource.length > 0 && (
+                      // The change in ΔE against the source, per changed lane: red if any lane
+                      // moved away from the art, green if every one moved toward it.
+                      <span
+                        className={`rounded px-1 py-0.5 text-[0.6rem] ${
+                          a.vsSource.some((s) => sourceVerdict(s) === 'further')
+                            ? 'bg-bad/20 text-bad'
+                            : a.vsSource.every((s) => sourceVerdict(s) === 'closer')
+                              ? 'bg-good/20 text-good'
+                              : 'text-faint'
+                        }`}
+                      >
+                        vs source · {a.vsSource.map((s) => `${s.label} ${signedDelta(s.head - s.base)}`).join(' · ')}
+                      </span>
+                    )}
+                    {c.file && (
+                      <button
+                        type="button"
+                        onClick={() => setExtras((prev) => prev.filter((e) => e !== c))}
+                        className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[0.6rem] text-faint transition-colors hover:bg-surface-3 hover:text-bad"
+                      >
+                        <X size={10} />
+                        remove
+                      </button>
+                    )}
+                  </>
+                }
+                right={`${a.width}×${a.height}`}
               >
-                <img src={a.srcOverride ?? c.src} alt="" />
-              </Panel>
-              {laneGroups(a.variants).map(({ lane, items }) => {
-                // A lane's heat goes right after its pair, so the diff sits beside the two
-                // pictures it compares instead of at the end of the row.
-                const heat = snapMode && lane ? a.heats?.find((h) => h.lane === lane) : undefined
-                const panels = items.map(({ v, vi }) => (
-                  <Panel
-                    key={v.name}
-                    label={<span className={v.tone ? TONE[v.tone] : undefined}>{v.name}</span>}
-                    note={
-                      (v.stats
-                        ? `${v.stats.paths}p · ${v.stats.nodes}n · ${v.stats.edges}e · ${v.stats.junctions}j`
-                        : (v.note ?? `frozen ${selectedSnap?.manifest.date ?? ''}`)) +
-                      inventedNote(a.variants, vi) +
-                      deltaENote(v.deltaE, vi % 2 === 1 ? a.variants[vi - 1]?.deltaE : undefined)
-                    }
-                    aspect={a.width / a.height}
-                    grid={{ w: a.width, h: a.height }}
-                  >
-                    <RawArt html={v.svg} />
-                  </Panel>
-                ))
-                if (heat)
-                  panels.push(
+                <Panel
+                  label="source"
+                  note={a.srcOverride ? `snapshot input · ${a.width}×${a.height}` : `${a.width}×${a.height}`}
+                  aspect={a.width / a.height}
+                  // Raster sources zoom as their ACTUAL pixels (the traces are vectors and stay
+                  // crisp regardless): browser bilinear upscale would show a soft blur that reads
+                  // as detail the tracer never saw. In snapshot mode the source is ALWAYS the
+                  // stored input PNG — the very pixels both revisions traced.
+                  pixelated={a.srcOverride != null || c.kind === 'png'}
+                  grid={{ w: a.width, h: a.height }}
+                >
+                  <img src={a.srcOverride ?? c.src} alt="" />
+                </Panel>
+                {laneGroups(a.variants).map(({ lane, items }) => {
+                  // A lane's heat goes right after its pair, so the diff sits beside the two
+                  // pictures it compares instead of at the end of the row.
+                  const heat = snapMode && lane ? a.heats?.find((h) => h.lane === lane) : undefined
+                  const panels = items.map(({ v, vi }) => (
                     <Panel
-                      key={heat.label}
-                      label={<span className="text-warn">{heat.label}</span>}
+                      key={v.name}
+                      label={<span className={v.tone ? TONE[v.tone] : undefined}>{v.name}</span>}
                       note={
-                        pairMode ? `hot = ${selectedSnap!.name} ≠ ${vsSnap!.name}` : 'hot = snapshot ≠ working tree'
+                        (v.stats
+                          ? `${v.stats.paths}p · ${v.stats.nodes}n · ${v.stats.edges}e · ${v.stats.junctions}j`
+                          : (v.note ?? `frozen ${selectedSnap?.manifest.date ?? ''}`)) +
+                        inventedNote(a.variants, vi) +
+                        deltaENote(v.deltaE, vi % 2 === 1 ? a.variants[vi - 1]?.deltaE : undefined)
                       }
                       aspect={a.width / a.height}
-                      pixelated
                       grid={{ w: a.width, h: a.height }}
                     >
-                      <img src={heat.url} alt="" style={{ background: HEAT_BG }} />
-                    </Panel>,
+                      <RawArt html={v.svg} />
+                    </Panel>
+                  ))
+                  if (heat)
+                    panels.push(
+                      <Panel
+                        key={heat.label}
+                        label={<span className="text-warn">{heat.label}</span>}
+                        note={
+                          pairMode ? `hot = ${selectedSnap!.name} ≠ ${vsSnap!.name}` : 'hot = snapshot ≠ working tree'
+                        }
+                        aspect={a.width / a.height}
+                        pixelated
+                        grid={{ w: a.width, h: a.height }}
+                      >
+                        <img src={heat.url} alt="" style={{ background: HEAT_BG }} />
+                      </Panel>,
+                    )
+                  // A lane's panels wrap as ONE unit, so a pair and its heat never split across
+                  // lines; its own flex-wrap lets the group break up on a screen too narrow for it.
+                  // Variants mode has no lanes: those panels flow loose in the row as before.
+                  return lane ? (
+                    <div key={lane} className="flex flex-wrap items-stretch gap-3">
+                      {panels}
+                    </div>
+                  ) : (
+                    <Fragment key={items[0].v.name}>{panels}</Fragment>
                   )
-                // A lane's panels wrap as ONE unit, so a pair and its heat never split across
-                // lines; its own flex-wrap lets the group break up on a screen too narrow for it.
-                // Variants mode has no lanes: those panels flow loose in the row as before.
-                return lane ? (
-                  <div key={lane} className="flex flex-wrap items-stretch gap-3">
-                    {panels}
-                  </div>
-                ) : (
-                  <Fragment key={items[0].v.name}>{panels}</Fragment>
-                )
-              })}
-            </CaseRow>
+                })}
+              </CaseRow>
+            </Fragment>
           )
         })}
         {run.pending && <PendingRow title={run.pending.name} />}
@@ -1482,6 +1561,15 @@ function AbAbout() {
         bench/abCorpus.ts to change which marks it carries, or pass <code>--logos all</code> / <code>--logos a,b</code>{' '}
         to the snapshot writer for a one-off. Snapshots are <b>never committed</b> — they are local working artifacts,
         and this lane traces art that must not be redistributed.
+      </p>
+      <p className="mb-2 max-w-[96ch]">
+        <b>Zoom to change</b> opens every row on the place its two traces differ most; the crosshair in a row&apos;s
+        header does it for that row alone. Cases that are in no corpus come from a list:{' '}
+        <code>pnpm gen:absnapshot before-x --list icons.json --engine main</code> stamps the entries of that file (
+        <code>{'{ id, file, name?, group?, note?, res?, lanes?, focus? }'}</code>) instead of the corpus, and{' '}
+        <code>--engine</code> traces them with another revision&apos;s tracer, so the before half can be made after the
+        change. Such a stamp shows its list alone, under its own headings. The address carries the two stamps (
+        <code>?base=…&amp;vs=…</code>), so a comparison can be sent as a link.
       </p>
       <p className="max-w-[96ch]">
         Drop an image anywhere on the page (or use <b>Add image</b>) to run your own logo through every variant. Dropped

@@ -1,6 +1,7 @@
 // Freeze the tracer's current output for the /labs/ab "Vs snapshot" comparison.
 //
 //   pnpm gen:absnapshot [name] [--logos all|a,b,c|none] [--pair <base>] [--only a,b]
+//                       [--list <file.json>] [--engine <git rev | folder>]
 //
 // `name` is optional and defaults to the git short rev; pass one to keep a labelled
 // baseline (e.g. `before-checker`). Each snapshot is its OWN subdir so several coexist
@@ -19,6 +20,15 @@
 // fixture for the defect, add it with `--only` BEFORE touching the tracer, and the pair shows
 // the case on both sides instead of one-sided. A case folded in at another revision than the
 // stamp's records its own (`AbSnapshotCase.rev`).
+//
+// `--list file.json` stamps the cases of that list INSTEAD of the corpus (AbListedCase: id, file,
+// and if wanted name, group, note, res, lanes, focus): icons from any folder, shown in the lab
+// under their group with their note.
+//
+// `--engine <git rev>` traces with the tracer of another revision (`--engine main`), read out of
+// git into a temp folder, or with the one under a folder. So a `before-` stamp can be made after
+// the change, and on a case list that did not exist before it. Only the tracer is the other
+// revision's: cases, lanes and rasterizer are this tree's, as both halves of a pair need.
 //
 // FIVE TRACE LANES (AB_LANES in abCorpus.ts), each at the resolution PRODUCTION uses for
 // that kind of art rather than one convenient number: flat art at the flat cap,
@@ -57,16 +67,15 @@
 // /labs/ab (Changed only + Diff heat show exactly what moved, and where). Regenerate to
 // re-bless after a change is accepted.
 
-import { execSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { execFileSync, execSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { dirname } from 'node:path'
 import { Resvg } from '@resvg/resvg-js'
 import { decodePng } from '../src/lib/png/decode.ts'
 import { ensureImageData } from './nodeHarness.ts'
-import { traceImage, DEFAULT_VECTORIZE_OPTIONS } from '../src/lib/trace/index.ts'
-import { serializeDoc } from '../src/lib/path/model.ts'
 import {
   AB_CORPUS,
   AB_LANES,
@@ -78,6 +87,7 @@ import {
   caseLanes,
   conventionalPartner,
   lanePngName,
+  readCaseList,
   snapshotDirName,
   type AbCorpusCase,
   type AbLaneKey,
@@ -88,16 +98,44 @@ import {
 ensureImageData()
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 
-const git = (cmd: string): string => execSync(cmd, { cwd: root }).toString().trim()
-const rev = git('git rev-parse --short HEAD')
-let dirty = false
-try {
-  execSync('git diff HEAD --quiet', { cwd: root })
-} catch {
-  dirty = true
-}
-
 const argv = process.argv.slice(2)
+const argOf = (flag: string): string | null => (argv.includes(flag) ? (argv[argv.indexOf(flag) + 1] ?? '') : null)
+
+/** The tracer to stamp with: this tree's, a folder's, or another revision's out of git. */
+const engineArg = argOf('--engine')
+const fromFolder = engineArg !== null && existsSync(join(resolve(root, engineArg), 'src', 'lib', 'trace'))
+let engineRoot = fromFolder ? resolve(root, engineArg) : root
+const git = (...args: string[]): string => execFileSync('git', args, { cwd: engineRoot }).toString().trim()
+let rev: string
+let dirty = false
+if (engineArg !== null && !fromFolder) {
+  rev = git('rev-parse', '--short', `${engineArg}^{commit}`)
+  const tmp = mkdtempSync(join(tmpdir(), 'ab-engine-'))
+  process.on('exit', () => rmSync(tmp, { recursive: true, force: true }))
+  execFileSync('git', ['archive', '--format=tar', '-o', join(tmp, 'src.tar'), rev, 'src', 'package.json'], {
+    cwd: root,
+  })
+  execFileSync('tar', ['-xf', 'src.tar'], { cwd: tmp })
+  // Its bare imports (none in the tracer today) would not resolve from a temp folder.
+  engineRoot = tmp
+} else {
+  try {
+    rev = git('rev-parse', '--short', 'HEAD')
+  } catch {
+    rev = 'unknown'
+  }
+  try {
+    execSync('git diff HEAD --quiet', { cwd: engineRoot, stdio: 'ignore' })
+  } catch {
+    dirty = true
+  }
+}
+const fromEngine = (path: string) => import(pathToFileURL(join(engineRoot, path)).href)
+const { traceImage, DEFAULT_VECTORIZE_OPTIONS } = (await fromEngine(
+  'src/lib/trace/index.ts',
+)) as typeof import('../src/lib/trace/index.ts')
+const { serializeDoc } = (await fromEngine('src/lib/path/model.ts')) as typeof import('../src/lib/path/model.ts')
+
 const flagAt = argv.findIndex((a) => a.startsWith('--'))
 // Snapshot NAME: an optional CLI arg (`pnpm gen:absnapshot before-checker`), else the git rev.
 // It is the subdir name AND the A/B dropdown label, so several baselines can coexist.
@@ -156,7 +194,15 @@ function galleryCases(): AbCorpusCase[] {
   return wanted.filter((c) => have.has(c.path.split('/').pop()!))
 }
 
-const corpus: AbCorpusCase[] = [...AB_CORPUS, ...galleryCases(), ...AB_LINE_ART_CASES, ...AB_COLOUR_LINE_CASES]
+const listArg = argOf('--list')
+const listed = listArg === null ? null : readCaseList(readFileSync(resolve(listArg), 'utf8'))
+const notes = new Map(listed?.map((c) => [c.id, c.listed]))
+const corpus: AbCorpusCase[] = listed ?? [
+  ...AB_CORPUS,
+  ...galleryCases(),
+  ...AB_LINE_ART_CASES,
+  ...AB_COLOUR_LINE_CASES,
+]
 const cases = onlyArg ? corpus.filter((c) => onlyArg.has(c.id)) : corpus
 // `--only` folds into a stamp that exists; with nothing to fold into, or a name the corpus
 // does not have, it stops instead of writing a stamp of three cases that looks whole.
@@ -185,6 +231,7 @@ const manifest: AbSnapshotManifest = {
   createdAt: new Date().toISOString(),
   res: AB_SNAPSHOT_RES,
   ...(pairArg ? { pair: pairArg } : {}),
+  ...(listArg ? { list: listArg.split(/[\\/]/).pop() } : {}),
   cases: [],
 }
 
@@ -198,7 +245,7 @@ interface Raster {
 
 const totalT0 = performance.now()
 for (const c of cases) {
-  const src = readFileSync(join(root, c.path))
+  const src = readFileSync(resolve(root, c.path))
 
   // The input pixels, ONE RASTER PER DISTINCT LANE RESOLUTION: rasterize SVG cases with
   // resvg (transparent background — the same policy the app's own canvas rasterization
@@ -237,8 +284,9 @@ for (const c of cases) {
   const svgOf: Partial<Record<AbLaneKey, string>> = {}
   const timings: string[] = []
   const lanes = caseLanes(c)
+  const sizeOf = (lane: { res: number }): number => c.res ?? lane.res
   for (const lane of lanes) {
-    const r = rasterAt(lane.res)
+    const r = rasterAt(sizeOf(lane))
     const lt0 = performance.now()
     svgOf[lane.key] = serializeDoc(
       await traceImage(r.img as unknown as ImageData, {
@@ -252,13 +300,13 @@ for (const c of cases) {
       2,
       { pathForm: 'absolute' },
     )
-    timings.push(`${lane.key} @${lane.res} ${((performance.now() - lt0) / 1000).toFixed(1)}s`)
+    timings.push(`${lane.key} @${sizeOf(lane)} ${((performance.now() - lt0) / 1000).toFixed(1)}s`)
   }
 
   // `png`/`width`/`height` describe the PRIMARY raster; a lane that traced something else
   // records its own, and a reader resolves both through `laneFiles`. A case only records
   // the lanes it ran — `laneFiles` answers null for the rest.
-  const primary = rasterAt(AB_SNAPSHOT_RES)
+  const primary = rasterAt(c.res ?? AB_SNAPSHOT_RES)
   for (const r of rasters.values()) writeFileSync(join(outDir, r.file), r.bytes)
   for (const lane of lanes) writeFileSync(join(outDir, `${c.id}.${lane.key}.svg`), svgOf[lane.key]!)
   const entry: AbSnapshotCase = {
@@ -267,9 +315,10 @@ for (const c of cases) {
     png: primary.file,
     width: primary.img.width,
     height: primary.img.height,
+    ...(notes.has(c.id) ? { listed: notes.get(c.id) } : {}),
   }
   for (const lane of lanes) {
-    const r = rasterAt(lane.res)
+    const r = rasterAt(sizeOf(lane))
     const svg = `${c.id}.${lane.key}.svg`
     if (lane.key === 'flat') entry.flat = svg
     else if (lane.key === 'mono') entry.mono = svg

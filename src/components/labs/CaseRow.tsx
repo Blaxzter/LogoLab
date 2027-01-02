@@ -1,9 +1,11 @@
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
-import { Loader2 } from '../ui/icons'
+import { Crosshair, Loader2 } from '../ui/icons'
 import { usePanZoom } from '../../hooks/usePanZoom'
 import { ZoomControls } from '../ui/ZoomControls'
+import { Tooltip } from '../ui/Tooltip'
 import { LabZoomContext } from './LabPage'
+import type { Focus } from './abFocus'
 
 /** One corpus case: a heading with badges, a horizontal strip of panels, and whatever
  *  the page hangs underneath (a gate table, a paint-model list, a diagnostic note).
@@ -20,6 +22,8 @@ export function CaseRow({
   right,
   children,
   footer,
+  focus,
+  focused = false,
 }: {
   title: string
   note?: ReactNode
@@ -27,9 +31,31 @@ export function CaseRow({
   right?: ReactNode
   children: ReactNode
   footer?: ReactNode
+  /** The place worth looking at: the header gets a button that zooms there. */
+  focus?: Focus | null
+  /** Open there, and follow when this is switched on or off. */
+  focused?: boolean
 }) {
   const pz = usePanZoom({ maxScale: MAX_ZOOM })
   const claimed = useRef(false)
+  const { frame, reset } = pz
+  const [fx, fy, fs] = [focus?.x, focus?.y, focus?.size]
+  const wasFocused = useRef(false)
+  useEffect(() => {
+    if (!focused || fx === undefined || fy === undefined || fs === undefined) {
+      if (wasFocused.current) reset()
+      wasFocused.current = false
+      return undefined
+    }
+    wasFocused.current = true
+    // The row's first panel registers the box a render after this one.
+    let timer = 0
+    const go = (left: number): void => {
+      if (!frame(fx, fy, fs) && left > 0) timer = window.setTimeout(() => go(left - 1), 30)
+    }
+    go(20)
+    return () => window.clearTimeout(timer)
+  }, [focused, fx, fy, fs, frame, reset])
   return (
     <section className="border-b border-line px-4 py-4">
       <div className="mb-2.5 flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -38,6 +64,18 @@ export function CaseRow({
         {badges}
         <span className="ml-auto flex items-center gap-2">
           {right && <span className="text-[0.7rem] text-faint">{right}</span>}
+          {focus && (
+            <Tooltip label="Zoom to where the two traces differ most">
+              <button
+                type="button"
+                aria-label="Zoom to change"
+                onClick={() => frame(focus.x, focus.y, focus.size)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-line-strong bg-surface/90 text-ink-2 shadow-xs transition-colors hover:bg-surface-3 hover:text-ink"
+              >
+                <Crosshair size={15} />
+              </button>
+            </Tooltip>
+          )}
           <ZoomControls pz={pz} />
         </span>
       </div>

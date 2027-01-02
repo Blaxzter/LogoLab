@@ -41,6 +41,15 @@ exactly as that page does. The gallery lane needs `npm run fetch:logos`; without
 is empty and everything else still works. `--logos all|a,b|none` overrides the slice for one
 run. Judge a tracer change on BOTH — the defects get reported on the marks.
 
+**Review icons that are in no corpus in the lab too, not on a page of your own.** `pnpm gen:absnapshot
+before-x --list icons.json --engine main` stamps the cases of a list INSTEAD of the corpus (`AbListedCase`:
+`id`, `file`, and if wanted `name`, `group`, `note`, `res`, `lanes`, `focus`; default lane `line`, white
+paper), and `--engine <rev | folder>` traces them with another revision's tracer, so the before half can
+be made after the change. The lab shows such a stamp alone, under the list's headings and with its
+notes. **Zoom to change** opens every row on the place its two traces differ most (or the list's `focus`),
+and `/labs/ab?base=<stamp>&vs=<stamp>` is a link to the pair. The list travels in the manifest, so a stamp
+needs nothing else. Gate: `test/ab-listed-cases.test.ts`.
+
 Snapshots live in `test/ab-snapshots/<name>/`, several coexist, and they are **gitignored**:
 a stamp is a local working artifact (regenerable from any revision), and the gallery lane
 traces trademarked art that is not redistributed. Re-bless (`pnpm gen:absnapshot <name>`)

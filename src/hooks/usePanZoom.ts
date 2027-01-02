@@ -119,6 +119,26 @@ export function usePanZoom(opts: PanZoomOptions = {}) {
     viewportRef.current = el
   }, [])
 
+  /** Show the square `size` wide around (x, y), all in shares of the box's width. False while there
+   *  is no box to fill yet. */
+  const frame = useCallback(
+    (x: number, y: number, size: number): boolean => {
+      const box = viewportRef.current?.getBoundingClientRect()
+      if (!box || box.width < 1) return false
+      const scale = clamp(Math.min(box.width, box.height) / (size * box.width), minScale, maxScale)
+      const at = clampXY(
+        scale,
+        box.width / 2 - x * box.width * scale,
+        box.height / 2 - y * box.width * scale,
+        box.width,
+        box.height,
+      )
+      setTransform({ scale, ...at })
+      return true
+    },
+    [minScale, maxScale],
+  )
+
   const contentStyle = {
     transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.scale})`,
     transformOrigin: '0 0',
@@ -140,6 +160,7 @@ export function usePanZoom(opts: PanZoomOptions = {}) {
     zoomAround,
     panBy,
     refit,
+    frame,
     zoomIn,
     zoomOut,
     reset,
@@ -149,4 +170,5 @@ export function usePanZoom(opts: PanZoomOptions = {}) {
   }
 }
 
-export type PanZoom = ReturnType<typeof usePanZoom>
+/** What the surfaces and the zoom pill need; other cameras (the editor's board) provide it too. */
+export type PanZoom = Omit<ReturnType<typeof usePanZoom>, 'frame'>
