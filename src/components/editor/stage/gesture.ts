@@ -38,7 +38,7 @@ export type Gesture =
       from: Vec
       whole: boolean
     }
-  | { kind: 'draw'; start: Vec; current: Vec }
+  | { kind: 'draw'; start: Vec; current: Vec; shift: boolean }
   | { kind: 'pen-handle'; start: Vec; base: EditableDoc; itemId: string; sub: number; idx: number }
   /** Drag-selecting characters in the open text. */
   | { kind: 'text-select'; anchor: number }

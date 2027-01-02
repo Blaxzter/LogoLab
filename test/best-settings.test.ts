@@ -185,7 +185,7 @@ test('scoreLine quotes ΔE to one decimal and the node count', () => {
 test('winnerNote explains a simpler win, and says nothing when the closest match won', () => {
   assert.equal(
     winnerNote(pickWinner([s('gradients', 1.0, 90), s('mono', 1.2, 12)])),
-    `Mono is within ${SIMPLER_WINS_DE} ΔE of the closest match, and simpler.`,
+    `Looks the same as the closest match (within ${SIMPLER_WINS_DE} ΔE) and needs only one ink.`,
   )
   assert.equal(winnerNote(pickWinner([s('gradients', 1.0, 90), s('mono', 3, 12)])), null)
   assert.equal(winnerNote(pickWinner([s('flat', 1.0, 90)])), null)

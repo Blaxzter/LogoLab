@@ -94,7 +94,7 @@
                 "name": "Is the SVG real vector paths or an embedded image?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Real paths. LogoLab segments the image into regions and fits lines and curves to their edges. Neighbouring shapes share one edge, so there are no hairline gaps, and line art can come back as stroked centrelines."
+                  "text": "Real paths. LogoLab segments the image into regions and fits lines and curves to their edges. Neighboring shapes share one edge, so there are no hairline gaps, and line art can come back as stroked centerlines."
                 }
               },
               {
@@ -128,7 +128,7 @@
     </script>
   </head>
   <body>
-    <a class="skip" href="#main">Skip to content</a>
+    <a class="skip" href="#start">Skip to content</a>
 
     <header class="bar">
       <div class="bar__in">
@@ -155,13 +155,10 @@
     <main id="main">
       <section class="stage" id="wall" aria-labelledby="hero-h">
         <div class="stage__pin" id="stage-pin">
-          <div class="wall__view" id="wall-view" aria-label="Wall of traced icons">
-            <div class="wall__grid" id="wall-grid"></div>
-          </div>
           <div class="veil" aria-hidden="true"></div>
 
           <div class="hero">
-            <div class="hero__copy">
+            <div class="hero__copy" id="start" tabindex="-1">
               <h1 id="hero-h">
                 Turn a PNG logo into a clean
                 <span class="sel"
@@ -169,13 +166,13 @@
                 ></span>
               </h1>
               <p class="lede">
-                LogoLab traces the picture into real paths: one shared edge between two colours, sharp corners where the
+                LogoLab traces the picture into real paths: one shared edge between two colors, sharp corners where the
                 art has them and smooth curves where it doesn't. It runs in your browser, so the file stays on your
                 machine. When the vector looks right, it builds the favicon and the app icons too.
               </p>
               <div class="cta">
                 <a class="btn btn--accent" href="/vectorize">Vectorize an image</a>
-                <a class="btn btn--line" href="#wall">See <span data-count>644</span> traces first</a>
+                <a class="btn btn--line" href="#wall"><span>See <span data-count>644</span> traces first</span></a>
               </div>
               <ul class="facts" aria-label="At a glance">
                 <li>Free</li>
@@ -214,12 +211,20 @@
               <button type="button" class="ibtn ibtn--txt" data-zoom="fit">Fit</button>
             </div>
           </div>
+
+          <!-- Last, although it lies at the bottom (z-index): the hero comes first to read and to Tab. -->
+          <div class="wall__view" id="wall-view" role="group" aria-label="Wall of traced icons" aria-describedby="wall-keys">
+            <div class="wall__grid" id="wall-grid"></div>
+            <span id="wall-keys" hidden>Arrow keys move between the drawings, Enter opens one.</span>
+          </div>
         </div>
       </section>
       <p class="hint-chip" id="wall-chip" aria-hidden="true">
         <span class="hint-chip__desk"
           ><span class="hint-chip__k">Ctrl + scroll</span> zoom <span class="hint-chip__k">Drag</span> pan
           <span class="hint-chip__k">Click</span> inspect</span
+        ><span class="hint-chip__keys"
+          ><span class="hint-chip__k">Arrows</span> move <span class="hint-chip__k">Enter</span> inspect</span
         ><span class="hint-chip__touch"><span class="hint-chip__k">Tap</span> a tile to inspect it</span>
       </p>
 
@@ -237,7 +242,7 @@
             <li>
               <a href="/vectorize">
                 <span class="n">02</span><span class="t">Vectorize</span>
-                <span class="d">Flat colour, one-ink and gradient art become shapes. Line art can come back as strokes with a measured width.</span>
+                <span class="d">Flat color, one-ink and gradient art become shapes. Line art can come back as strokes with a measured width.</span>
               </a>
             </li>
             <li>
@@ -281,7 +286,7 @@
               <div><dt>In</dt><dd>PNG, JPG, WebP, GIF, BMP, SVG</dd></div>
               <div><dt>Out</dt><dd>SVG, PNG, ICO, web manifest</dd></div>
               <div><dt>Offline</dt><dd>Installable; works without a connection after the first visit.</dd></div>
-              <div><dt>Licence</dt><dd><a href="https://github.com/Blaxzter/LogoLab">MIT, source on GitHub</a></dd></div>
+              <div><dt>License</dt><dd><a href="https://github.com/Blaxzter/LogoLab">MIT, source on GitHub</a></dd></div>
             </dl>
           </div>
           <div class="faq">
@@ -303,7 +308,7 @@
               <summary>Real paths, or a PNG wrapped in an SVG?</summary>
               <p>
                 Real paths. LogoLab splits the image into regions and fits lines and curves to their edges.
-                Neighbouring shapes share one edge, so no hairline gaps open up when you scale it, and every node
+                Neighboring shapes share one edge, so no hairline gaps open up when you scale it, and every node
                 can be edited.
               </p>
             </details>
@@ -431,7 +436,7 @@
           <p class="small" id="insp-note"></p>
           <div class="cta cta--stack">
             <a class="btn btn--ink btn--sm" id="insp-dl" download>Download this SVG</a>
-            <a class="btn btn--line btn--sm" href="/labs/bench/cases">See it next to the other tracers</a>
+            <a class="btn btn--line btn--sm" id="insp-cases" href="/labs/bench/cases">See it next to the other tracers</a>
           </div>
           <p class="small" id="insp-credit"></p>
         </div>

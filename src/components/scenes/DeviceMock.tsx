@@ -34,7 +34,7 @@ const CONFIG: Record<DeviceId, DeviceConfig> = {
     frame: '/mockups/xiaomi_device.png',
     shot: '/mockups/android.png',
     shape: 'circle',
-    cornerPct: 6,
+    cornerPct: 2,
     cutout: { kind: 'hole', w: 0.055 },
     label: 'Android',
   },
@@ -85,13 +85,13 @@ async function processFrame(src: string): Promise<ProcessedFrame> {
   const cx = Math.floor(W / 2)
   const cy = Math.floor(H / 2)
   const at = (x: number, y: number) => (y * W + x) * 4
-  const centerOpaqueDark =
-    d[at(cx, cy) + 3] > 180 && d[at(cx, cy)] < 45 && d[at(cx, cy) + 1] < 45 && d[at(cx, cy) + 2] < 45
+  // Pure black only: the bezel around the screen is nearly black, and knocked out
+  // with it the metal behind showed as a wedge in every corner.
+  const isBlack = (i: number) => d[i + 3] > 180 && d[i] < 12 && d[i + 1] < 12 && d[i + 2] < 12
+  const centerOpaqueDark = isBlack(at(cx, cy))
 
   // The screen is either the opaque-black region (typical) or a transparent hole.
-  const isScreen = centerOpaqueDark
-    ? (i: number) => d[i + 3] > 180 && d[i] < 45 && d[i + 1] < 45 && d[i + 2] < 45
-    : (i: number) => d[i + 3] < 60
+  const isScreen = centerOpaqueDark ? isBlack : (i: number) => d[i + 3] < 60
 
   // Flood-fill the connected screen region from the center.
   const visited = new Uint8Array(W * H)
@@ -155,6 +155,7 @@ export function DeviceMock({ id }: { id: DeviceId }) {
   const [frame, setFrame] = useState<ProcessedFrame | null>(null)
   const [screenW, setScreenW] = useState(0)
   const [screenH, setScreenH] = useState(0)
+  const [shotError, setShotError] = useState(false)
 
   const screenRef = useRef<HTMLDivElement | null>(null)
   const draggingRef = useRef(false)
@@ -188,16 +189,23 @@ export function DeviceMock({ id }: { id: DeviceId }) {
   const iconPx = Math.max(8, Math.round(mock.size * screenW))
   const cornerRadius = (screenW * cfg.cornerPct) / 100
 
-  const onPointerMove = useCallback(
-    (e: React.PointerEvent) => {
-      if (!draggingRef.current || !screenRef.current) return
-      const r = screenRef.current.getBoundingClientRect()
-      const x = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width))
-      const y = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))
-      setMock(id, { x, y })
-    },
+  const place = useCallback(
+    (x: number, y: number) => setMock(id, { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) }),
     [id, setMock],
   )
+  const placeAt = (e: React.MouseEvent) => {
+    if (!screenRef.current) return
+    const r = screenRef.current.getBoundingClientRect()
+    place((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height)
+  }
+
+  const onArrowKey = (e: React.KeyboardEvent) => {
+    const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]
+    if (!dir) return
+    e.preventDefault()
+    const step = e.shiftKey ? 0.05 : 0.01
+    place(mock.x + dir[0] * step, mock.y + dir[1] * step)
+  }
 
   const startDrag = (e: React.PointerEvent) => {
     e.preventDefault()
@@ -217,9 +225,17 @@ export function DeviceMock({ id }: { id: DeviceId }) {
     }
   }
 
-  const onReplace = (file: File | undefined) => {
+  const onReplace = async (file: File | undefined) => {
     if (!file) return
-    setMock(id, { shot: URL.createObjectURL(file) })
+    const url = URL.createObjectURL(file)
+    try {
+      await loadImageElement(url)
+      setMock(id, { shot: url })
+      setShotError(false)
+    } catch {
+      URL.revokeObjectURL(url)
+      setShotError(true)
+    }
   }
 
   return (
@@ -230,6 +246,8 @@ export function DeviceMock({ id }: { id: DeviceId }) {
       >
         <div className="relative" style={{ height: 420, maxWidth: '100%', aspectRatio: String(aspect) }}>
           {/* Screenshot screen (behind the frame) */}
+          {/* biome-ignore lint/a11y/noStaticElementInteractions: a shortcut for the pointer; the icon itself takes the arrow keys */}
+          {/* biome-ignore lint/a11y/useKeyWithClickEvents: as above */}
           <div
             ref={screenRef}
             className="absolute select-none overflow-hidden"
@@ -241,19 +259,24 @@ export function DeviceMock({ id }: { id: DeviceId }) {
               borderRadius: cornerRadius,
               boxShadow: useFrame ? 'none' : '0 18px 50px -16px rgba(16,18,27,0.4)',
             }}
+            onClick={placeAt}
           >
             {/* object-fill maps the whole capture onto the screen (no crop), so the
                 status bar stays aligned to the top. */}
             <img src={shot} alt="" draggable={false} className="h-full w-full object-fill" />
 
-            <div
-              role="button"
-              aria-label="Drag to position the logo"
+            <button
+              type="button"
+              aria-label="Logo position. Drag it, or use the arrow keys."
+              onKeyDown={onArrowKey}
+              onClick={(e) => e.stopPropagation()}
               onPointerDown={startDrag}
-              onPointerMove={onPointerMove}
+              onPointerMove={(e) => draggingRef.current && placeAt(e)}
               onPointerUp={endDrag}
               onPointerCancel={endDrag}
-              className="absolute cursor-grab touch-none active:cursor-grabbing"
+              className={`absolute cursor-grab touch-none outline-white focus-visible:outline-2 focus-visible:ring-6 focus-visible:ring-accent active:cursor-grabbing ${
+                cfg.shape === 'circle' ? 'rounded-full' : 'rounded-[22.3%]'
+              }`}
               style={{
                 left: `${mock.x * 100}%`,
                 top: `${mock.y * 100}%`,
@@ -269,7 +292,7 @@ export function DeviceMock({ id }: { id: DeviceId }) {
                 radiusPct={cfg.radiusPct}
                 clip={cfg.shape === 'circle'}
               />
-            </div>
+            </button>
 
             {/* Synthetic notch / punch-hole (the real one can't be isolated from the frame) */}
             {useFrame && screenW > 0 && cfg.cutout.kind === 'notch' && (
@@ -308,8 +331,13 @@ export function DeviceMock({ id }: { id: DeviceId }) {
       </div>
 
       {/* Controls */}
-      <div className="flex items-center gap-2 border-t border-line bg-surface px-3 py-2">
-        <span className="shrink-0 text-xs text-muted">Drag the icon{isMobile ? '' : ' ·'}</span>
+      {shotError && (
+        <p role="alert" className="border-t border-line bg-surface px-3 pt-2 text-xs text-bad">
+          That file is not a readable image, so nothing changed.
+        </p>
+      )}
+      <div className={`flex items-center gap-2 bg-surface px-3 py-2 ${shotError ? '' : 'border-t border-line'}`}>
+        <span className="shrink-0 text-xs text-muted">{isMobile ? 'Drag the icon' : 'Icon size'}</span>
         {/* Desktop has room for an inline slider; mobile collapses it into a
             popover button so the action buttons keep their breathing room. */}
         {isMobile ? (
@@ -331,7 +359,7 @@ export function DeviceMock({ id }: { id: DeviceId }) {
             max={40}
             value={Math.round(mock.size * 100)}
             onChange={(e) => setMock(id, { size: Number(e.target.value) / 100 })}
-            className="h-2 min-w-0 flex-1 cursor-pointer appearance-none rounded-full bg-line-strong"
+            className="h-1 min-w-0 flex-1 cursor-pointer appearance-none rounded-full bg-control"
             aria-label="Icon size"
           />
         )}
@@ -339,7 +367,8 @@ export function DeviceMock({ id }: { id: DeviceId }) {
           <button
             type="button"
             onClick={() => setUseFrame((v) => !v)}
-            aria-label="Show or hide the device frame"
+            aria-label="Device frame"
+            aria-pressed={useFrame}
             className={`btn h-8 px-2 ${useFrame ? 'btn-primary' : 'btn-secondary'}`}
           >
             <Smartphone size={14} />
@@ -358,7 +387,10 @@ export function DeviceMock({ id }: { id: DeviceId }) {
         <Tooltip label="Reset position and screenshot">
           <button
             type="button"
-            onClick={() => resetMock(id)}
+            onClick={() => {
+              resetMock(id)
+              setShotError(false)
+            }}
             aria-label="Reset position and screenshot"
             className="btn btn-ghost h-8 px-2"
           >
@@ -374,7 +406,7 @@ export function DeviceMock({ id }: { id: DeviceId }) {
             const file = e.target.files?.[0]
             // Cleared so picking the SAME file again (a retry, a re-pick after Reset) still fires.
             e.target.value = ''
-            onReplace(file)
+            void onReplace(file)
           }}
         />
       </div>

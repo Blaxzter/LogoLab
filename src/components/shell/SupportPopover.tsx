@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { Coffee, Heart } from '../ui/icons'
 import { COFFEE_URL, SPONSOR_URL, GithubMark } from './navItems'
 import { Tooltip } from '../ui/Tooltip'
+import { useDialogFocus } from '../../hooks/useDialogFocus'
 
 const POPOVER_W = 256
 
@@ -17,6 +18,8 @@ export function SupportPopover() {
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
   const btnRef = useRef<HTMLButtonElement>(null)
   const popRef = useRef<HTMLDivElement>(null)
+  // Not before `pos`: until then there is no card to focus.
+  useDialogFocus(popRef, open && pos !== null, { modal: false })
 
   useLayoutEffect(() => {
     if (!open) return
@@ -75,9 +78,10 @@ export function SupportPopover() {
         createPortal(
           <div
             ref={popRef}
+            tabIndex={-1}
             role="dialog"
             aria-label="Support LogoLab"
-            className="fixed z-[55] rounded-xl border border-line bg-surface p-4 shadow-lg"
+            className="fixed z-[55] rounded-xl border border-line bg-surface p-4 shadow-lg outline-none"
             style={{ left: pos.left, top: pos.top, width: POPOVER_W }}
           >
             <div className="flex items-center gap-2 text-sm font-semibold text-ink">
@@ -85,8 +89,7 @@ export function SupportPopover() {
               Enjoying LogoLab?
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-muted">
-              It's free and runs entirely in your browser. If it saved you some time, you can chip in to keep the
-              project going.
+              It's free and runs entirely in your browser. If it saved you some time, you can chip in to keep it going.
             </p>
             <div className="mt-3 flex flex-col gap-2">
               <a

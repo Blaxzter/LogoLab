@@ -157,7 +157,7 @@ export const VECTOR_FORMATS = [
     note: 'PDF-compatible. Opens in Illustrator, Inkscape and Affinity.',
   },
   { id: 'pdf', label: 'PDF', ext: 'pdf', note: 'Vector, for printing or sending to people. Same file as the .ai.' },
-  { id: 'dxf', label: 'DXF', ext: 'dxf', note: 'Outlines for CAD, laser and vinyl cutters. One layer per colour.' },
+  { id: 'dxf', label: 'DXF', ext: 'dxf', note: 'Outlines for CAD, laser and vinyl cutters. One layer per color.' },
 ] as const
 
 export type VectorFormat = (typeof VECTOR_FORMATS)[number]['id']

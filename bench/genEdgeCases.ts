@@ -15,6 +15,7 @@
 import { writeFileSync, mkdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { Resvg } from '@resvg/resvg-js'
 
 const V = 256 // viewBox side; the file is resolution-independent, this is just the unit grid
 const rgb = (r: number, g: number, b: number): string => `rgb(${r},${g},${b})`
@@ -1445,6 +1446,138 @@ const CASES: { name: string; note: string; make: () => string }[] = [
       return svg(body.join(''))
     },
   },
+  {
+    // Issue #67: a polar chart's grid, after matplotlib's icon. The lines are 1.4 px wide at
+    // the 512 the PNG twin below is written at, grey on white in art that also has black, so
+    // to a palette segmenter their pixels are the anti-aliasing of a black edge. Some are
+    // dashed, some solid, and they stop at outlined wedges of flat colour. The other half of
+    // the report, the small blue wedge that comes back grey because the greys of the lines
+    // crowd its colour out of the palette, happens on the real mark only: here it keeps its
+    // blue with or without the lines (test/thin-ink.test.ts gates that rule on labels).
+    name: 'thin-grid',
+    note: '1.4px grey grid lines over flat wedges with black outlines -> lines a segmenter drops (#67)',
+    make: () => {
+      const C = 128
+      const at = (r: number, deg: number): [number, number] => {
+        const a = (deg * Math.PI) / 180
+        return [C + r * Math.cos(a), C - r * Math.sin(a)]
+      }
+      const f = (n: number): string => n.toFixed(2)
+      const GRID = rgb(129, 129, 133)
+      const W = 0.7
+      const line = (r0: number, r1: number, deg: number): string =>
+        `<polygon points="${thickLine(...at(r0, deg), ...at(r1, deg), W)}" fill="${GRID}"/>`
+      const dashedLine = (r0: number, r1: number, deg: number): string => {
+        const out: string[] = []
+        for (let r = r0; r < r1; r += 2.2) out.push(line(r, Math.min(r1, r + 1.3), deg))
+        return out.join('')
+      }
+      const dashedRing = (r: number): string => {
+        const n = Math.round((2 * Math.PI * r) / 2.2)
+        const span = (360 / n) * 0.59
+        const out: string[] = []
+        for (let i = 0; i < n; i++) {
+          const a = (360 * i) / n
+          out.push(`<polygon points="${thickLine(...at(r, a), ...at(r, a + span), W)}" fill="${GRID}"/>`)
+        }
+        return out.join('')
+      }
+      const sector = (r: number, a0: number, a1: number): string => {
+        const [x0, y0] = at(r, a0)
+        const [x1, y1] = at(r, a1)
+        return `M${C},${C} L${f(x0)},${f(y0)} A${f(r)},${f(r)} 0 0,0 ${f(x1)},${f(y1)} Z`
+      }
+      // An outlined wedge: the black sector, then the colour inset by the outline's width.
+      const wedge = (r: number, a0: number, a1: number, fill: string): string => {
+        const t = 1.3
+        const half = (((a1 - a0) / 2) * Math.PI) / 180
+        const [ox, oy] = [Math.cos((((a0 + a1) / 2) * Math.PI) / 180), -Math.sin((((a0 + a1) / 2) * Math.PI) / 180)]
+        const shift = t / Math.sin(half)
+        const [vx, vy] = [C + ox * shift, C + oy * shift]
+        // Where the inset sides meet the inset arc.
+        const reach = (deg: number): [number, number] => {
+          const a = (deg * Math.PI) / 180
+          const [dx, dy] = [Math.cos(a), -Math.sin(a)]
+          const [qx, qy] = [vx - C, vy - C]
+          const b = qx * dx + qy * dy
+          const s = -b + Math.sqrt(b * b - (qx * qx + qy * qy) + (r - t) ** 2)
+          return [vx + dx * s, vy + dy * s]
+        }
+        const [x0, y0] = reach(a0)
+        const [x1, y1] = reach(a1)
+        return (
+          `<path d="${sector(r, a0, a1)}" fill="${rgb(0, 0, 0)}"/>` +
+          `<path d="M${f(vx)},${f(vy)} L${f(x0)},${f(y0)} A${f(r - t)},${f(r - t)} 0 0,0 ${f(x1)},${f(y1)} Z" fill="${fill}"/>`
+        )
+      }
+      return svg(
+        `<rect width="${V}" height="${V}" fill="${rgb(255, 255, 255)}"/>` +
+          [0, 90, 180, 270].map((a) => dashedLine(0, 118, a)).join('') +
+          [45, 135, 225, 315].map((a) => line(0, 118, a)).join('') +
+          dashedRing(98) +
+          ring(C, C, 70, W, GRID) +
+          dashedRing(42) +
+          ring(C, C, 118, 4, rgb(17, 85, 124)) +
+          wedge(106, 102, 130, rgb(255, 170, 112)) +
+          wedge(90, 155, 190, rgb(255, 222, 112)) +
+          wedge(80, 52, 70, rgb(228, 255, 135)) +
+          wedge(66, 258, 281, rgb(182, 255, 180)) +
+          wedge(28, 0, 18, rgb(112, 155, 255)),
+      )
+    },
+  },
+  // Thin lines that lie ON the pixel grid, which is what a chart, a table or a screenshot has.
+  // Drawn at 512 px (half a unit is a pixel): a table in one-pixel #888 lines next to black, a
+  // bar chart over #ccc lines that fall BETWEEN two rows of pixels (two rows at half the ink),
+  // a cross with both diagonals (four lines through one point, 2.4 px, the axes' ink spread
+  // over four rows), and rows of small letters. The lines have to come back straight, in their
+  // colour; the letters are strokes too thin and too short to be read as lines, and three of
+  // them joined into one squiggle are worse than none.
+  {
+    name: 'thin-table',
+    note: 'one-pixel lines on the pixel grid: table, chart, cross with diagonals, small letters (#67)',
+    make: () => {
+      const GREY = rgb(136, 136, 136)
+      const PALE = rgb(204, 204, 204)
+      const bar = (x: number, y: number, w: number, h: number, fill: string): string =>
+        `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"/>`
+      const table = [0, 1, 2, 3, 4, 5]
+        .map((i) => bar(16, 16 + 16 * i, 96.5, 0.5, GREY) + (i < 5 ? bar(16 + 24 * i, 16, 0.5, 80.5, GREY) : ''))
+        .join('')
+      const chart = [0, 1, 2, 3, 4].map((i) => bar(136, 23.75 + 18 * i, 104, 0.5, PALE)).join('')
+      const cross = [0, 45, 90, 135]
+        .map((deg) => {
+          const a = (deg * Math.PI) / 180
+          const [dx, dy] = [48 * Math.cos(a), 48 * Math.sin(a)]
+          return `<polygon points="${thickLine(64 - dx, 184 - dy, 64 + dx, 184 + dy, 1.2)}" fill="${GREY}"/>`
+        })
+        .join('')
+      // n, o, l, i as strokes of a pixel: 14 px high at 512.
+      const letter = (k: number, x: number, y: number): string =>
+        k % 4 === 0
+          ? bar(x, y, 0.5, 5, GREY) + bar(x + 3, y + 1, 0.5, 4, GREY) + bar(x, y, 3, 0.5, GREY)
+          : k % 4 === 1
+            ? ring(x + 2, y + 2.5, 2.25, 0.5, GREY)
+            : bar(x + 1, k % 4 === 2 ? y - 2 : y, 0.5, k % 4 === 2 ? 7 : 5, GREY)
+      const words = [0, 1, 2]
+        .map((r) =>
+          Array.from({ length: 16 }, (_, k) => (k % 6 === 5 ? '' : letter(k + r, 144 + k * 6, 150 + r * 16))).join(''),
+        )
+        .join('')
+      return svg(
+        bar(0, 0, V, V, rgb(255, 255, 255)) +
+          table +
+          bar(16, 104, 96, 8, rgb(0, 0, 0)) +
+          chart +
+          bar(150, 42, 14, 54, rgb(17, 85, 124)) +
+          bar(180, 60, 14, 36, rgb(17, 85, 124)) +
+          bar(210, 30, 14, 66, rgb(255, 170, 112)) +
+          cross +
+          words +
+          bar(144, 210, 90, 24, rgb(0, 0, 0)),
+      )
+    },
+  },
 ]
 
 // --- emit -------------------------------------------------------------------
@@ -1454,5 +1587,13 @@ mkdirSync(dir, { recursive: true })
 for (const c of CASES) {
   writeFileSync(join(dir, `${c.name}.svg`), c.make())
   console.log(`  ${c.name}.svg  — ${c.note}`)
+}
+// These two are about lines a pixel or two wide, and the A/B lanes rasterize an SVG at 2048,
+// where they are four times that. So the A/B corpus takes 512px rasters, the size the defect
+// shows at.
+for (const name of ['thin-grid', 'thin-table']) {
+  const drawn = CASES.find((c) => c.name === name)!.make()
+  const png = new Resvg(drawn, { fitTo: { mode: 'width', value: 512 } }).render().asPng()
+  writeFileSync(join(dir, `${name}.png`), png)
 }
 console.log(`\n${CASES.length} edge-case SVGs written to public/examples/edge-cases/`)

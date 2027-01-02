@@ -162,7 +162,7 @@ export default function Workbench() {
           />
           <LabSelect
             label="Heat"
-            hint="Full-scale of the miss/invented boundary heat maps, in px (a hot dot is that far from the other side's boundary). Recolours only — no re-trace."
+            hint="Full-scale of the miss/invented boundary heat maps, in px (a hot dot is that far from the other side's boundary). Recolors only — no re-trace."
             value={ui.heat}
             onChange={(heat) => setUi({ heat })}
             options={HEAT_SCALES.map((s) => ({ value: s, label: `0 → ${s}px` }))}
@@ -232,21 +232,21 @@ function WorkbenchAbout({ blurb }: { blurb: string }) {
           <b className="text-ink">boundary overlay</b> — authored boundary in{' '}
           <span className="font-bold text-[#16a34a]">green</span>, traced in{' '}
           <span className="font-bold text-[#c026d3]">magenta</span>. Where the tracer is right they overprint; where it
-          is wrong you see one colour alone.
+          is wrong you see one color alone.
         </div>
         <div className="max-w-[32ch]">
-          <b className="text-ink">miss heat</b> — the VISIBLE authored boundary, coloured by how far the nearest traced
+          <b className="text-ink">miss heat</b> — the VISIBLE authored boundary, colored by how far the nearest traced
           boundary is. <span className="lab-ramp" /> Hot = the tracer <b>missed</b> that arc. Authored outline occluded
           behind later-painted shapes is excluded — no tracer can recover an edge that made no pixels.
         </div>
         <div className="max-w-[32ch]">
-          <b className="text-ink">invented heat</b> — the traced boundary, coloured by distance to the nearest authored
+          <b className="text-ink">invented heat</b> — the traced boundary, colored by distance to the nearest authored
           boundary. Hot = the tracer <b>invented</b> an edge the art does not have.
         </div>
         <div className="max-w-[32ch]">
           <b className="text-ink">dropped regions</b> — red marks a flat region the composited art contains and the
           trace does not. This is the failure raster fidelity is blind to: merging a small low-contrast region into its
-          neighbour barely moves ΔE or SSIM while destroying the topology.
+          neighbor barely moves ΔE or SSIM while destroying the topology.
         </div>
       </div>
       <div className="mt-2 max-w-[96ch] rounded-md border border-ok/30 bg-ok/8 px-2.5 py-1.5 text-ok">

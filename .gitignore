@@ -60,3 +60,6 @@ pnpm-debug.log*
 
 # howItWorks.ts staging folder (swapped into public/how-it-works when a run passes)
 public/how-it-works.next/
+
+# UI map recordings and builds (tools/uimap)
+/.uimap/

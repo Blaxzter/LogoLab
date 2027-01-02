@@ -7,6 +7,7 @@
 // background. Supports the paint the tracer emits: flat fills and
 // linear/radial gradients with optional focal point and per-stop opacity.
 
+import { dashRuns } from '../path/dash.ts'
 import type {
   EditableDoc,
   GradientFill,
@@ -135,8 +136,8 @@ export function flattenItem(item: PathItem, vbx: number, vby: number, scale = 1)
  * Joins: `round` is a disc; `bevel` the triangle across the outer corner; `miter` that
  * triangle extended to the miter point unless the miter limit (SVG's default 4) is
  * exceeded, where SVG itself falls back to bevel. Caps: `round` a disc, `square` a
- * half-width extension, `butt` nothing. Dashes are not modelled (the tracer never emits
- * them); a dashed stroke renders solid.
+ * half-width extension, `butt` nothing. A dash pattern is
+ * cut into its runs first, each with its own caps.
  */
 function strokePolygons(item: PathItem, vbx: number, vby: number, scale: number): Vec[][] {
   const s = item.stroke!
@@ -157,8 +158,7 @@ function strokePolygons(item: PathItem, vbx: number, vby: number, scale: number)
     }
     return out
   }
-  for (const sp of item.subPaths) {
-    if (sp.nodes.length < 2) continue
+  for (const sp of item.subPaths.flatMap((x) => (x.nodes.length < 2 ? [] : dashRuns(x, s.dash)))) {
     const raw = flattenSubPath(sp, tol)
     const pts: Vec[] = []
     for (const p of raw) {

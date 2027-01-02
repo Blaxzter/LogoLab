@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react'
 import { LogoMark } from './LogoMark'
+import { mockBrand } from './mock'
 import { useAppearance, useEnv } from '../../state/store'
 
 /**
@@ -68,8 +69,7 @@ export default function BrowserTabs() {
   const app = useAppearance()
   const env = useEnv()
   const c = env.theme === 'dark' ? DARK : LIGHT
-  const brand = env.brandName || 'Acme'
-  const host = `${brand.toLowerCase().replace(/[^a-z0-9]/g, '')}.com`
+  const { name: brand, slug } = mockBrand(env.brandName)
 
   // Slanted/rounded-top tab silhouette via individual top corners.
   const activeTabStyle: CSSProperties = {
@@ -79,25 +79,24 @@ export default function BrowserTabs() {
   }
 
   return (
-    <div className="flex w-full flex-col select-none" style={{ height: 300, backgroundColor: c.strip }}>
+    <div className="flex h-full w-full flex-col select-none" style={{ minHeight: 300, backgroundColor: c.strip }}>
       {/* Tab strip */}
       <div className="flex items-end gap-1 px-2 pt-2" style={{ height: 44 }}>
         {/* Pinned tab — favicon only, narrow */}
         <div
-          className="flex items-center justify-center"
+          className="flex shrink-0 items-center justify-center"
           style={{
             ...activeTabStyle,
             backgroundColor: env.theme === 'dark' ? '#2a2b2e' : '#eceef1',
             width: 36,
             height: 34,
           }}
-          title="Pinned"
         >
           <LogoMark size={16} showCard={app.cardInFlat} radiusPct={20} placeholder />
         </div>
 
         {/* Active tab — user favicon + brand title */}
-        <div className="flex items-center gap-2 px-3" style={{ ...activeTabStyle, width: 168, height: 34 }}>
+        <div className="flex shrink-0 items-center gap-2 px-3" style={{ ...activeTabStyle, width: 136, height: 34 }}>
           <LogoMark size={16} showCard={app.cardInFlat} radiusPct={20} placeholder />
           <span className="flex-1 truncate text-[12px] font-medium" style={{ color: c.text }}>
             {brand}
@@ -110,32 +109,35 @@ export default function BrowserTabs() {
           </span>
         </div>
 
-        {/* Inactive tabs — generic */}
-        {['Search', 'Docs'].map((label) => (
-          <div
-            key={label}
-            className="flex items-center gap-2 px-3"
-            style={{
-              width: 150,
-              height: 32,
-              borderTopLeftRadius: 10,
-              borderTopRightRadius: 10,
-              backgroundColor: env.theme === 'dark' ? '#2a2b2e' : '#eceef1',
-            }}
-          >
-            <GenericFavicon color={c.generic} />
-            <span className="flex-1 truncate text-[12px]" style={{ color: c.textMuted }}>
-              {label}
-            </span>
-            <span className="shrink-0 text-[11px] leading-none" style={{ color: c.textMuted }}>
-              ×
-            </span>
-          </div>
-        ))}
+        {/* Inactive tabs — generic. One that does not fit wraps out of sight. */}
+        <div className="flex min-w-0 flex-wrap gap-1 overflow-hidden" style={{ flex: '0 1 304px', height: 32 }}>
+          {['Search', 'Docs'].map((label) => (
+            <div
+              key={label}
+              className="flex min-w-0 items-center gap-2 px-3"
+              style={{
+                flex: '1 1 88px',
+                maxWidth: 150,
+                height: 32,
+                borderTopLeftRadius: 10,
+                borderTopRightRadius: 10,
+                backgroundColor: env.theme === 'dark' ? '#2a2b2e' : '#eceef1',
+              }}
+            >
+              <GenericFavicon color={c.generic} />
+              <span className="flex-1 truncate text-[12px]" style={{ color: c.textMuted }}>
+                {label}
+              </span>
+              <span className="shrink-0 text-[11px] leading-none" style={{ color: c.textMuted }}>
+                ×
+              </span>
+            </div>
+          ))}
+        </div>
 
         {/* New-tab button */}
         <div
-          className="grid place-items-center rounded-full text-[15px] leading-none"
+          className="grid shrink-0 place-items-center rounded-full text-[15px] leading-none"
           style={{ width: 26, height: 26, color: c.textMuted }}
         >
           +
@@ -149,10 +151,13 @@ export default function BrowserTabs() {
           <span className="text-[16px] leading-none">›</span>
           <span className="text-[15px] leading-none">⟳</span>
         </div>
-        <div className="flex h-8 flex-1 items-center gap-2 rounded-full px-3" style={{ backgroundColor: c.pill }}>
+        <div
+          className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-full px-3"
+          style={{ backgroundColor: c.pill }}
+        >
           <LogoMark size={16} showCard={app.cardInFlat} radiusPct={20} placeholder />
-          <span className="text-[12px]" style={{ color: c.hostStrong }}>
-            {host}
+          <span className="truncate text-[12px]" style={{ color: c.hostStrong }}>
+            {slug}.com
           </span>
           <span className="text-[12px]" style={{ color: c.textMuted }}>
             /pricing
@@ -162,7 +167,7 @@ export default function BrowserTabs() {
           </span>
         </div>
         <div
-          className="grid h-7 w-7 place-items-center rounded-full text-[13px]"
+          className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-[13px]"
           style={{ backgroundColor: c.generic, color: c.bar }}
         >
           {brand.charAt(0).toUpperCase()}
@@ -179,38 +184,46 @@ export default function BrowserTabs() {
         }}
       >
         {/* The one branded bookmark */}
-        <div className="flex items-center gap-1.5 rounded-md px-1.5 py-1">
+        <div className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1">
           <LogoMark size={16} showCard={app.cardInFlat} radiusPct={20} placeholder />
-          <span className="text-[12px]" style={{ color: c.text }}>
+          <span className="truncate text-[12px]" style={{ color: c.text }}>
             {brand}
           </span>
         </div>
-        {/* Generic bookmarks */}
-        {['Mail', 'Calendar', 'Drive', 'News'].map((label) => (
-          <div key={label} className="flex items-center gap-1.5 rounded-md px-1.5 py-1">
-            <GenericFavicon color={c.generic} />
-            <span className="text-[12px]" style={{ color: c.textMuted }}>
-              {label}
-            </span>
-          </div>
-        ))}
-        <div className="ml-auto flex items-center gap-1.5">
+        {/* Generic bookmarks; the ones that do not fit wrap out of sight too. */}
+        <div className="flex h-7 min-w-0 flex-1 flex-wrap gap-1 overflow-hidden">
+          {['Mail', 'Calendar', 'Drive', 'News'].map((label) => (
+            <div key={label} className="flex items-center gap-1.5 rounded-md px-1.5 py-1">
+              <GenericFavicon color={c.generic} />
+              <span className="text-[12px]" style={{ color: c.textMuted }}>
+                {label}
+              </span>
+            </div>
+          ))}
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
           <WindowDot color={c.generic} />
           <WindowDot color={c.generic} />
           <WindowDot color={c.generic} />
         </div>
       </div>
 
-      {/* Page peek — a hint of the rendered site below the chrome */}
+      {/* Page peek — a hint of the rendered site below the chrome. It fills the
+          card, however tall the neighbour makes it. */}
       <div
-        className="flex-1"
+        className="flex min-h-0 flex-1 flex-col gap-3 px-6 pt-7"
         style={{
           background:
             env.theme === 'dark'
               ? 'linear-gradient(180deg, #1b1c1f 0%, #161719 100%)'
-              : `linear-gradient(180deg, ${env.pageBg} 0%, #f5f6f8 100%)`,
+              : 'linear-gradient(180deg, #ffffff 0%, #f5f6f8 100%)',
         }}
-      />
+      >
+        <span className="h-4 w-1/2 rounded-full" style={{ backgroundColor: c.line }} />
+        <span className="h-2 w-4/5 rounded-full" style={{ backgroundColor: c.line }} />
+        <span className="h-2 w-2/3 rounded-full" style={{ backgroundColor: c.line }} />
+        <span className="mt-3 min-h-0 flex-1 rounded-t-xl" style={{ backgroundColor: c.line, opacity: 0.6 }} />
+      </div>
     </div>
   )
 }

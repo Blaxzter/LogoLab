@@ -8773,3 +8773,551 @@ answer "linear" without the search), `test/segment.test.ts` (a merged region's s
 order, even across the width) and `test/merge-step.test.ts` (the flag's six stripes, the tear;
 the second also traces with the ceiling lifted and expects the tear gone, so it fails if
 another rule starts doing the work).
+
+## 48. The same bits on Windows and Linux: a cube, not the colour curve (#73, 2026-12-27)
+
+The same image and options traced to a different SVG on Windows Node than on Linux Node. The
+issue measured it on a control preview (nebula, gradients off, up to 3 px), found that
+`Math.pow` and `**` return other last bits, and named the sRGB conversions as the source. The
+first half holds. The source is elsewhere.
+
+### 48.1 Where the bits differ
+
+One script over 400,000 inputs per function, Windows Node 24.22.1 against `node:24.22.3-bookworm`
+in Docker, hashing the raw doubles, in the JIT, without it (`--no-opt`) and in the interpreter
+(`--jitless`): `x ** 2.4` and `x ** 3` differ. `x ** 2` equals `x * x` on every input on both, and
+sin, cos, tan, atan, atan2, asin, acos, exp, log, log2, log10, log1p, expm1, sinh, cosh, tanh, cbrt,
+hypot and sqrt match. The differences are rare: 48 of 100,000 evenly spaced cubes, 1 of the 256
+byte levels of the sRGB curve.
+
+163 traces at full precision (every double of the document hashed; the A/B fixtures and marks at
+1024 px in flat, gradients and mono, plus stacked, solve-off and both stroke lanes):
+
+| | same document | same SVG at 2 decimals |
+|---|---|---|
+| before | 116 of 163 | 149 of 163 |
+| after | 163 of 163 | 163 of 163 |
+
+Which change does it, on 21 of those traces, 15 of which differed before:
+
+| changed | still different | moved against the old Windows output |
+|---|---|---|
+| the sRGB curve alone | 15 of 21 | 0 of 21 |
+| the cubes in `curveFit.ts` alone | 0 of 21 | 21 of 21 |
+
+The source is `(1 - u) ** 3` and `u ** 3` in `generateBezier`, the least-squares step of every
+cubic fit, evaluated for every point of every edge. That is why mono traces differed
+too (dot-ladder, corner-turns), and why three of the four traces with the solve off differed, by up
+to 1.7e-13 px. The solve then amplifies it, as the issue says.
+
+### 48.2 What replaced the powers
+
+- `curveFit.ts` writes the products out.
+- `src/lib/srgb.ts` is the one copy of the sRGB curve; `lab.ts`, `oklab.ts`, `colorUtils.ts`,
+  `mcp/logoProbe.ts` and `bench/color.ts` each had their own. It moved no trace here. It is on the
+  trace path with the same platform-dependent power, and one level in 256 already read differently.
+- **x^2.4 is (x · x^0.2)², the fifth root by Newton's method**, so it uses only + − × ÷, which
+  ECMAScript defines to the bit. The issue's `exp(2.4 · log(x))` matches between the two x64
+  builds but not on arm64 (§48.4). Against `Math.pow` it is at most 4.4e-16 off on a grid of a
+  million (3.3e-16 on the byte levels), exact at 0 and 1.
+- Whole levels are a lookup, so the scorer got faster: `deltaEField` at 512 px 65 to 78 ms before,
+  38 to 42 ms after, on a loaded machine.
+
+Nothing else on the path was found to depend on the platform: the sort comparators are consistent
+orders on a stable sort, there is no WASM, and the clock is read for timings only. Decoding WebP or
+JPEG in the MCP server goes through `sharp`, a native library per platform, and was not checked.
+
+### 48.3 What moved
+
+A product rounds differently from the library's cube in about a quarter of all inputs, so nearly
+every fit starts from other last bits, and where the solve's energy is flat it ends elsewhere. That
+sensitivity is still there: any later change in the last bits will move the same cases.
+
+`before-det-pow` ⇄ `after-det-pow` (84 cases, 260 lane files): 23 changed, 237 byte-identical. By
+lane: flat 8 of 58, gradients 4 of 46, mono 1 of 72, stacked 10 of 46, both stroke lanes 0 of 38.
+Against the input (`bench/abVsSource.ts`): 1 closer (IBM gradients, 0.011 → 0.004 ΔE), 0 further,
+22 ties, the largest rise +0.001. Path segments over all lanes 96,044 → 96,099. Looked at one by
+one, the movers are mostly boundaries inside a posterized ramp (`freeform-blend`, Firefox, Mercedes,
+nebula, `radial-glow`), where a curve sits up to a few pixels elsewhere and neither place is in the art.
+Five are worth naming:
+
+- `logo-mastercard`, `overlap` and `logo-firefox`, stacked: another shape is completed under its
+  neighbour. The two circles of Mastercard and of `overlap` hide equal areas, so the last bits pick
+  which one is whole (Mastercard: the yellow before, the red now). The light anti-aliasing line
+  moves with it: from one edge of Mastercard's lens to the other, onto a Firefox band edge that had
+  none, and off `overlap`'s lens.
+- `freeform-blend`, stacked: a white sliver between the ochre and the yellow band, where the page shows
+  through, is wider than in either old trace. At 2048 px, near-white pixels where the source has none:
+  23 (old, Windows), 24 (old, Linux), 57 (now). Mean ΔE 3.053 to 3.054.
+- `nebula`, stacked with gradients off: a gap of a few pixels that shows the page is wider (one
+  pixel is now fully white). It was there before on both platforms, and the Linux trace already
+  had it at this size. The gap itself is an open defect of the stacked output.
+- `dot-ladder` flat: a dot 16 px across that was cut flat on top is round.
+- `logo-ibm` gradients: a stripe edge that sat a fraction of a pixel off is on it.
+
+The control previews: Windows and Linux wrote different files before (the committed one was the
+Linux one) and write the same file now, byte for byte. Previews can be regenerated on either.
+The golden baseline was not re-blessed. Its default cases keep the hash they had before this
+change on both platforms (their mismatch against the file is older). `headphones-grad` moves (1216
+nodes on Windows and 1212 on Linux before, 1206 on both now); it runs only with `INCLUDE_SLOW=1`,
+where it failed on its node count before this change and still does.
+
+### 48.4 What is left
+
+- **arm64 is not covered.** Node's arm64 Linux build (run under QEMU) returns other last bits for
+  sin, cos, tan, atan, atan2, asin, acos, exp, log and their relatives. The curve in `srgb.ts` matches
+  there. Of six traces (nebula and petals in flat, gradients and mono) five hash the same as on x64
+  and nebula flat does not. macOS on Apple silicon was not run. Closing it means replacing the
+  trigonometry on the trace path too.
+- **Other engines.** Firefox and Safari have their own math libraries; not measured. Node 22, 24
+  and 26 on x64 Linux agree on the same six traces.
+
+Gate: `test/deterministic-math.test.ts`. The bits of the sRGB curve, one solved trace (nebula,
+gradients off) against a full-precision hash, and a walk of the import graph that fails on `pow` and
+on any `**` but a plain square (two exact integer powers are listed by name). The hash is a constant
+that every tracer change has to renew; CI then checks on Linux what a Windows checkout wrote.
+
+## 49. A snapped shape is put back after the solve (#79, 2026-12-28)
+
+`planarBeautify` snaps near-circles, near-lines and shared centres to exact shapes, within
+Fidelity (1.5 px by default). The boundary solve (§46) then moved every node of the result by
+itself, back onto the pixels the snap had moved it away from. At the default the two cancelled:
+switching Fidelity from Off to 1.5 px changed nothing anyone could see.
+
+A disc drawn by an unsteady hand (radius 0.36 of the picture, straying by the wobble). Spread is
+the largest minus the smallest radius of the traced outline, ΔE the mean against the input:
+
+| picture | wobble | Fidelity 0 | 1.5, before | 1.5, now | 6, before | 6, now |
+|---|---|---|---|---|---|---|
+| 64 px | 0.6 px | 0.96 px | 1.10 px, ΔE 0.14 | 0.01 px, ΔE 0.73 | | |
+| 128 px | 1 px | 1.67 px | 1.78 px, ΔE 0.13 | 0.01 px, ΔE 0.62 | | |
+| 256 px | 1.3 px | 2.29 px | 2.19 px, ΔE 0.10 | 0.03 px, ΔE 0.40 | | |
+| 256 px | 4 px | 7.41 px | 7.41 px, ΔE 0.09 | 7.41 px, ΔE 0.09 | 3.19 px, ΔE 0.69 | 0.03 px, ΔE 1.21 |
+
+(0.01 to 0.03 px is the four-node Bézier circle's own error.) The ΔE goes up on such a disc and
+has to: the source is not round and the output is. 4 px is more than the default allows.
+
+### 49.1 After the solve, not in it
+
+Three ways to keep a snap were built.
+
+- **Hold the snapped edges still.** The snap is a fit to the fitted outline and nothing corrects
+  it afterwards: mean ΔE over 300 logos-cc0 marks 0.510 → 0.525.
+- **Solve a snapped shape by its own unknowns** (centre, radii, a junction's place along the
+  ring). The mean came out even (0.5102 → 0.5098), but the solve has one accept/reject and one
+  damping for the whole picture. With other unknowns in it every edge takes another path, and
+  letters nowhere near a circle ended elsewhere: model-context-protocol 0.39 → 0.76, Instagram's
+  camera got a ripple, 52 of the 300 marks closer and 63 further.
+- **Put the shapes back afterwards** (`keepShapes`, `planarShapes.ts`), which is what ships. The
+  solve is the one of §46 and knows nothing of shapes. Then each snapped shape is fitted, by least
+  distance, to the outline the solve found, and drawn there. An edge that shares no junction with a
+  kept shape is byte for byte what the solve made of it.
+
+A ring its crossings cut into arcs is one circle through all of them. An edge that ends on it is cut
+back along its own curve (de Casteljau), or lengthened the way it ends, to where it meets the
+circle. Where two rings cross, the junction is their crossing. A shape that moves a junction by more
+than 1.5 × Fidelity, breaks an outline that ran smoothly through one by 3° more than before, or
+crosses an edge the solve had not crossed is left out, and the others are tried again from the
+solved graph.
+
+### 49.2 A snap the art contradicts
+
+Within 1.5 px of a circle is not the same as a circle. The solved outline is the evidence: on a
+crisp shape it lies about 0.1 px from the art. `bearsOut` keeps a shape when the outline lies on it
+to 0.1 px (rms), or strays from it the way an unsteady hand does, and each other rule was a wrong
+circle first:
+
+- **The same way on opposite sides**: a letter's o, a rounded square. (Correlation of the
+  deviations across the centre above 0.7.)
+- **Too far for its size**: more than 3 % of the radius for a circle, 1 % of the smaller radius for an
+  ellipse (never less than 0.25 px), however high Fidelity is. In pixels a wrong circle and an unsteady
+  one look alike: the counter of khan_academy's "d" is 1.27 px off its circle, the 128 px disc above
+  0.90 px. By size they do not: 16 % against 2 %. See the end of §49.4.
+- **Further than 2.5 × the rms in one place**: a disc with a flat cut, the one in Slack's mark.
+- **No far side to compare**, fewer than half the directions: only lying on the circle counts.
+  supertokens' rounded rectangle, half behind a cape, came out as two stacked circles.
+- **A side that bows to one side, or strays to each side once** is a curve or an S, not a line.
+- **An ellipse** also has to come within a third of Fidelity: most it comes within the whole of are
+  the counters of letters.
+- **A shared centre or radius** only within 0.1 px or the circles' own unsteadiness. A hole half a
+  pixel off centre in a 24 px icon was drawn there.
+
+Of the shapes beautify snapped, flat at 512 px:
+
+| | 300 logos-cc0 marks | 200 unseen marks |
+|---|---|---|
+| circles | 199 of 294 kept | 101 of 204 |
+| rings cut into arcs | 67 of 130 | 30 of 45 |
+| ellipses | 8 of 56 | 7 of 43 |
+| lines that are not lines any more | 225 of 3250 | 136 of 1901 |
+
+Most of the lines need nothing: the solve left them straight.
+
+**Rounded polygons (§42) are not put back.** There is no Fidelity in that fit, and the solve moves
+them closer to the art (measured on 67 loops: 44 closer, 4 further).
+
+### 49.3 The frame
+
+Beautify moves a ring's junctions onto its circle radially. For one on the raster's frame that is up
+to 1.5 px inside, and the page shows through beside it: a disc that fills its icon had a bite on
+each side. A kept ring's junction goes back onto the frame, to where the circle meets it or comes
+nearest. Only the frame's own stretch gives way for that: where the line between two colours of a
+disc ends at the frame, the junction stays at that line's end (Chrome's green and yellow parted 1.9 px
+beside the drawn place at 256 px, ΔE 0.234 → 0.321; 0.222 with the rule). A ring that is not kept is
+left as it was, strip and all; putting only its junctions back measured worse.
+
+Open: where the fitted circle ends a fraction of a pixel short of the frame, the piece of ring
+between the two frame junctions dips into the picture, a notch about 4 px wide and up to 0.3 px deep
+(asana and blossom at 200 px, fastapi at 512). About 1 file in 50 at 200 px and 1 in 100 at 512.
+
+A piece of ring a few pixels long at such a place once went the wrong way round and wiped out its
+disc (deepinfra-icon, with gradients). The way round comes from the sweep the piece had, and an arc
+whose sweep would change by a quarter turn is left out.
+
+### 49.4 Numbers
+
+512 px unless noted, closer / further by more than 0.005 mean ΔE against the input. The rules were
+set on the first two rows. The third group was drawn for the review of an earlier version and looked
+at while this one was built (the first two frame bugs above were found on it). The 200 "unseen" marks
+were traced only once the keep rules were set.
+
+| sample | lanes | changed | closer | further | mean ΔE, before → now |
+|---|---|---|---|---|---|
+| logos-cc0, 300 | flat | 154 | 21 | 20 | 0.5102 → 0.5097 |
+| svgemoji-v0, 100 | flat | 58 | 5 | 0 | 0.1460 → 0.1454 |
+| other logos, 150 | flat | 61 | 7 | 8 | 0.2905 → 0.2905 |
+| the same | gradients, stacked | 45 | 6 | 9 | 0.2044 → 0.2047 |
+| other logos, 120, at 160 px | stacked | 51 | 8 | 22 | 1.4132 → 1.4117 |
+| other logos, 60, at 1024 px | stacked | 28 | 4 | 1 | 0.5512 → 0.5509 |
+| other emoji, 100 | stacked | 51 | 2 | 0 | 0.1895 → 0.1892 |
+| gallery, 152, at 1024 px | gradients, stacked | 51 | 0 | 8 | 0.2171 → 0.2177 |
+| gallery, 152, at 256 px | stacked | 69 | 10 | 14 | 0.7509 → 0.7521 |
+| **unseen logos, 200** | flat | 100 | 13 | 12 | 0.4098 → 0.4096 |
+| **the same** | gradients, stacked | 70 | 4 | 12 | 0.2476 → 0.2485 |
+
+Solved as shapes (the second way above), the unseen marks read 0.4143 flat (27 closer, 45 further) and
+0.2533 with gradients. Corners invented stay as they were (logos-cc0 421, unseen 300; as shapes 445
+and 307), tangent breaks go from 1622 to 1603 and from 1238 to 1227, and there are fewer curves.
+Fidelity 0 is byte-identical to before: 60 pictures, in flat, gradients, mono and stacked.
+
+**The limit by size** came after these tables, from the review of the pair. Without it the counter of
+khan_academy's "d", drawn with a flat side, was a circle (0.273 → 0.326), codebase's "a" had an ellipse in
+it (0.343 → 0.368), one of netbeans' blobs was a disc, and at High (6 px) nightwatch's kite-shaped beak was a
+circle too (0.203 → 0.332). With it (0.274, 0.343, 0.245 and 0.202) they are as drawn, and little else moves:
+
+| sample, 512 px, flat | against the rules above | against main, closer / further |
+|---|---|---|
+| logos-cc0, 300 | 6 changed: 4 closer, 0 further | |
+| svgemoji-v0, 100 | 2 changed, both ties | |
+| 220 logos not used above | | 7 / 12 (7 / 14 without it) |
+| the same, gradients, stacked | | 1 / 9 (1 / 11) |
+| 110 of them at High | | 4 / 12 (4 / 17) |
+
+The unsteady discs of §49 stray by 1.2 to 2.4 % of their radius and are still made round. At a limit of 4 or 6 %
+pixijs' squarish dot was a circle again. A lower default was tried instead, 0.5 px: 29 of the 220
+closer and 52 further, julia's crisp dots no longer round (0.046 → 0.111), and an unsteady disc would
+have stayed unsteady.
+
+What is left further is large rings a fraction of a pixel off round, which the control is for: socket.io 0.161 → 0.222,
+webhint-icon 0.153 → 0.213, booqable 0.302 → 0.356, dojo-toolkit 0.090 → 0.125, at High groovehq 0.162 → 0.413.
+In a crop at four times the size they look the same.
+
+A shape drawn with three or five soft corners within Fidelity of round (a trefoil, a soft
+Reuleaux triangle, drawn for this) looks like an unsteady circle to every rule above and becomes one
+(0.05 → 0.58 at 96 px). Only an even number of corners repeats across the centre.
+
+At 20 px an icon is too small for it: eight discs with a hole, traced at that size, all end further
+(1.10 → 1.16 on average). From 24 px on that is over (24 px: 0.42 → 0.39).
+
+On a big crisp disc the four-node circle itself is the limit: it strays by up to 0.03 % of its
+radius, 0.27 px at 1000 px, and the solve's own nodes strayed less. That is most of `concentric` and
+`annulus` below, and nothing one can see.
+
+### 49.5 The A/B pair
+
+`before-fidelity-hold` ⇄ `after-fidelity-hold`, 84 cases, mean ΔE against the input:
+
+| lane | changed | identical | closer | further | mean ΔE over the changed |
+|---|---|---|---|---|---|
+| flat | 34 | 24 | 1 | 1 | 0.591 → 0.590 |
+| grad | 26 | 20 | 3 | 0 | 0.327 → 0.327 |
+| mono | 29 | 43 | 0 | 2 | 14.752 → 14.753 |
+| stack | 27 | 19 | 1 | 2 | 0.717 → 0.717 |
+| line, cline | 0 | 38 | | | |
+
+Closer: `ring-cross`, `concentric` and `shaded-ink` with gradients, the Olympic rings flat and stacked.
+Further: `concentric` stacked (0.020 → 0.040), `annulus` flat, stacked and mono (+0.005 to 0.007) and
+Chrome mono (+0.010 on 67), none of which can be seen in a crop. Instagram with gradients, which the
+second way gave a ripple (0.338), is at 0.320 against 0.319.
+
+The golden baseline was blessed again, on Linux. petals loses four nodes here, and nebula, headphones-grad
+and aurora-flat move by a hash; the larger differences in the file (nebula 3.08 → 1.18, headphones-grad
+880 → 1212 nodes, bloom-flat, schild-flat) are main's own, which the old baseline had not followed.
+
+Gate: `test/snapped-shapes.test.ts`. The Fidelity dialog shows Off, Default and High again, on a
+smaller scene in which the default makes two of three rings round.
+
+## 50. Thin lines in colour art: read from the raster before the regions (#67, 2026-12-27)
+
+`matplotlib-icon` in the v9 run at 512 px: the wedges and the outer ring came back, the dotted
+grid circles and the radial grid lines (about 1 px wide) did not, and the small blue wedge at the
+centre came out grey. Edge error 5.48 px. Nothing in the output said that ink was missing.
+The mono path enlarges thin ink before it traces (§36); the colour path has no such rule, and
+enlarging every colour raster was ruled out from the start (§36: the palette follows every
+interpolated tone).
+
+### 50.1 Where the lines went
+
+Both segmenters lose them, each by a rule that is right about what it was written for:
+
+- **Palette (flat).** A 1 px grey line on white, in art that also has black, has exactly the
+  colour of a black edge's anti-aliasing. `classifyBlends` routes that colour to its parents.
+- **Smoothness (gradients).** Every pixel of a 1 px line is an edge pixel. The line gets no region
+  and is flooded from both sides, or it is cut into dozens of specks: 87 paths and 992 nodes on
+  `matplotlib-icon`.
+
+What tells a line from an edge is local. An anti-aliased pixel lies between the colours on its two
+sides; a line's pixel has the SAME colour on both.
+
+The blue wedge was a second defect with the same source. The greys of the dashes took palette
+entries, and the wedge was filed under one of them.
+
+### 50.2 What runs now (`src/lib/trace/thinInk.ts`)
+
+After the first segmentation and before anything is fitted:
+
+1. `ridgeMap` (`thinInk/track.ts`): pixels that stand out from an even ground on both sides, in four
+   directions.
+2. `track`: each line is followed by itself, a pixel at a time, and re-centred at every step on the
+   centroid of the ink across it. It keeps its direction through a crossing and over the gap of a
+   dashed line, so two lines that cross stay two lines.
+3. `strokeOf` judges one line at a time. Its **ink** is the colour distance from the ground
+   integrated ACROSS it, which does not depend on where the line falls on the pixel grid. It is no
+   line if that ink varies (a shape's thin tip), if less than 60% of its length has even ground on
+   both sides (the diagonal of a checkerboard), or if it is under 20 px long.
+4. `shapeOf` (`thinInk/stroke.ts`) fits what the points are: a straight line, else an arc, else
+   cubics on one tangent. A line within 0.3 px of upright is upright.
+5. A net of ridges is drawn only if lines account for three quarters of it, an ink only if one of
+   its lines reaches 64 px across. Small text passes neither. A net whose walks take over 10 steps per
+   ridge pixel is given up: drawn nets take up to 5.4, a checkerboard took 80 and 13 s.
+6. `joinRuns`: two walks can find one line in pieces that overlap (they start at different pixels, and a walk
+   ends where the ground turns uneven). Pieces that lie on each other, of one ink, are one line. Drawn apart
+   they left a kink and a notch in `swc`.
+7. `settleInks`: lines of one ink take the colour of the one that sits squarest on the pixels.
+8. `setLost`: how much of each line the regions lack, asked of the settled ink and of the labels as they get
+   traced. The step that heals stray pixels takes a 0.9 px white net away that the segmentation had
+   labelled in full. An ink is drawn when one of its lines lost a quarter of its length and 24 px of it in one
+   piece; then its other lines are drawn too, if they lost a quarter or have a hole of 8 px. A dense
+   weave the regions hold with a pixel missing here and there (`composer`, 22 px at most; `pypi` and `gin` lost 25) stays theirs.
+9. Ends are walked to where the ink stops and joined to the line or the shape they meet, at its edge
+   (an umbrella's handle followed on into the umbrella cut a channel through it). The lines
+   are painted out of the picture, and drawn over the regions as filled ribbons (`line-<i>`, one path
+   per ink). They are fills because a colour trace is fills everywhere else.
+   - **No shape of the line's own ink is painted out** (`solidInk`: wherever a block wider than the line
+     fits, and a pixel round it). A grid line along a filled cell is that cell's edge. Without the rule
+     every filled cell came back smaller with a white gap round it, `tsmc`'s squares and `typeform`'s "e"
+     were cut, and ΔE still improved, so only looking showed it. Grid with filled cells @256, flat:
+     1.661 before the feature, 0.384 without the rule, 0.072 with it.
+   - **A ribbon's sides are fitted to the true offset**, each handle for itself. Scaled with the chord, a
+     wavy line 1.2 px wide came out between 0.24 and 1.38 px; it is 1.32 to 1.45 now, for a few more nodes.
+
+No line found means null, and the trace is the one from before, byte for byte. `thinLines: false`
+turns the step off for diagnosis. A locked palette paints the lines in its nearest colour, and a
+remove marker on a line takes that line and leaves the region under it.
+
+**The first version went another way and was thrown out in review.** It ran the centreline engine
+(§39) over an upscaled mask of each net, and accepted a net when the raster under it looked right by
+several thresholds. A one-pixel #888 grid beside black came back BLACK and in wavy pieces, because
+the colour was the one of the palette label; a #ccc grid, or one that fell between two pixel rows,
+was dropped or kept by its offset, because it judged a pixel's contrast; a cross with both diagonals
+was lost; "Corporation" at 256 px became a squiggle. More thresholds moved these cases around.
+
+**Dashes** (`thinInk/dashes.ts`). At four pixels a dash the raster shows no dash and no gap, only ink that
+swells and fades. Its period and phase can be read all the same, because the whole line is there to read
+them from. For a line whose ink dips three times or more:
+
+- `inkAlong` samples the ink across the line every quarter pixel along the path. Stretches where another line
+  crosses are left out.
+- `strongest` looks for the period whose wave fits the ink best, by least squares.
+- The share of dash follows from how far the ink swings relative to its mean, corrected for what the pixels
+  blur away.
+- The pattern has to explain 60% of the ink's variation, or the line is drawn solid.
+- `readRuns`: a dashed circle starts its pattern anew where it was begun. An arc that contains that place is cut
+  there, and each half keeps its own phase. A line too short to show its period takes that of its neighbours.
+
+Dashed lines are strokes with a `stroke-dasharray`, one path per ink and pattern. As outlines, the grid of
+`matplotlib-icon` would be several hundred rectangles. The model has no dash offset, so the phase is set by
+where a sub-path starts: the rest of a dash that began before the line did is a short sub-path of its own.
+The app's renderer painted dashes as solid lines until now, and ΔE with them (`path/dash.ts`,
+`test/raster-stroke.test.ts` holds it against resvg).
+
+### 50.3 The regions are carried over, not found again (`keptRegions.ts`)
+
+Segmenting the picture again without its lines changes shapes nowhere near one. The palette is
+clustered from a seed hashed off the pixels (`debian` went from 160 to 309 nodes because of one
+line), and the smoothness segmenter regroups. So the first segmentation stands, on both paths:
+
+- `carryLabels` gives each painted-out pixel to the nearest region beside it of its colour. What is
+  left of a region that WAS the line, such as its pale rim, goes with it.
+- `joinDivided` (smoothness path) joins regions of one colour that only a line kept apart. A grid had
+  made every cell of its page a region.
+- `keepRegions` (palette path): a flat shape that its region paints more than 48 RGB off gets its own
+  colour. This is what brings the blue wedge back.
+
+One older fault came out on the way. In stacked layering a hole was given to the outline around it only
+if its box lay inside that outline's to 1e-6 px. The solve moves the two by up to 1.5 px each where
+they touch at a point, and the blue wedge's outline was painted over by the page. The box has 3 px of
+slack now; `loopInside` still decides.
+
+### 50.4 Numbers
+
+The tables here were measured before §49 (#79) was merged into the branch. With both, the traces
+that change were measured again, tiled and stacked: none ends further from the source, and
+`matplotlib-icon` @512 without gradients goes 0.810 → 0.262.
+
+ΔE against the source, product defaults (stacked), before the feature and now:
+
+| trace | gradients off | nodes | gradients on | nodes |
+|---|---|---|---|---|
+| `matplotlib-icon` @512 | 0.848 → 0.299 | 84 → 188 | 2.809 → 2.291 | 992 → 666 |
+| `parcel` @1024 | 1.076 → 0.791 | 499 → 518 | 0.967 → 0.787 | 559 → 462 |
+| `swc` @256 | 4.301 → 2.668 | 287 → 241 | 3.207 → 0.999 | 208 → 201 |
+| `github-octocat` @512 | 0.303 → 0.119 | | | |
+| `tsmc` | 6.415 → 2.364 (@256) | | 4.149 → 1.775 (@512) | |
+| `pypi` @256 | 0.299 → 0.113 | | | |
+| `typeform` @512 | | | 0.911 → 0.165 | |
+| `wordpress` @512 | | | 1.639 → 0.364 | |
+| `oauth` @512 | | | 3.041 → 0.402 | 768 → 310 |
+
+`parcel` with gradients was measured before the last round of changes.
+
+**Everything traced with the final code**: 5162 images in both colour lanes (the gilbarbara logos at 512 and
+256 px, the gallery at 512, 256 and 1024, 616 images of logos-cc0, Twemoji and the review's own list). Tiled;
+stacking only orders the paint (§41). 54 traces change: 51 get closer to their source, 3 stay within 0.005 ΔE,
+none gets further away. Everything else is the trace from before, because no line was found.
+
+What the review of the first version turned up, and what became of it (first version → now):
+
+- `matplotlib-icon`'s dashed grid was drawn solid. Dashed now, 0.439 → 0.299.
+- `swc` had a kink and a notch in its white line, where two pieces of it lay on each other. `joinRuns`.
+- `oauth` @256, gradients off, had its white lattice drawn grey and with gaps (0.516 → 1.105). The regions hold
+  it, and it is left to them.
+- `composer` @512, gradients off: one direction of a dense weave was drawn and the other one fell apart (0.365 →
+  0.414). Left to the regions as well.
+- `tsmc` @512, gradients off, gains nothing any more (0.568 with the first version, 0.799 without the step,
+  tiled): the regions hold 97% of its lines.
+
+Scored with the comparison's scorer, the outline half: `matplotlib-icon` with gradients off goes from
+5.48 to 0.66 px mean edge error and gets one invented corner (both measured with the first version, as is the rest
+of this paragraph). `swc` @256 with gradients off is the case that
+pays: its edge error falls from 0.78 to 0.22 px, but its invented corners rise from 7 to 18 (9 without
+the ribbons) and 12 of 22 inks are found where it was 15.
+
+The box slack in stacking reaches art without any line, so it was counted by itself, with thin lines off: 1828
+traces, both colour lanes, from logos-cc0, gallery (@256, @512, @1024), svgemoji-v0, Fluent emoji and the edge
+cases. It applied in 18 and moved 5:
+
+- `google-antigravity-wordmark` @512, gradients off, gets the eye of its "e" back (0.408 → 0.290, same nodes).
+  The eye's tip still reaches past the letter's outline as a hairline, as it was fitted.
+- `chalk` @512 and `border-cross` @512 (gradients on) change under a pixel at such a tip, same ΔE.
+- `disney` with gradients on, @512 and @256, paints one white shape in another order; no pixel changes.
+
+### 50.5 What is left
+
+- **A dash pattern of two lengths** (dash, dot) is read as its one strongest period or drawn solid.
+- **The faint grid inside a coloured wedge** of `matplotlib-icon` is missing where its lines are too short or too
+  faint, and a line's round end comes back square.
+- **Small text is left as it was**, which is usually lost. So is every ink that never reaches 64 px
+  across, short pieces of a line between two shapes (`thin-table`, between its bars), and a line on
+  transparency (alpha under 250). Regular grids are read down to 6 px cells at least.
+- **A line's colour is the strongest one the raster shows.** When every line of an ink falls between two
+  pixel rows (offset 0), a one-pixel #888 line is a two-pixel #c3c3c3 one, in the raster and in the trace.
+- **Lines the smoothness segmenter keeps stay as it drew them.** A 1 px grid at 512 px with gradients on
+  keeps its hundreds of nodes where the segmenter had held the lines as regions.
+- **Black outlines about 2.4 px wide between two colours** are still eaten by the smoothness segmenter, so
+  `matplotlib-icon` and `thin-grid` with gradients stay over ΔE 1.8. Older, larger, and not a thin line by the
+  test in 50.1: its two sides differ.
+- **Lines the first version drew and this one leaves out**: `maven`, `kinto`, `debian`, `mint-lang` and the
+  `matplotlib` wordmark are byte-identical to the trace without the step again. `maven`, `kinto` and `mint-lang`
+  had paid for theirs with new kinks and slivers. The price is ΔE: `maven` scored 0.687 with its lines and is
+  at 0.968, the `matplotlib` wordmark (the ring in it) 0.995 and 1.213.
+- **Recolouring (`keepRegions`) acts on the whole picture** once a line is found, so a shape away from the line
+  can change. `jekyll` @512: one line drawn, the shadow under the word comes back, 421 → 745 nodes, ΔE
+  1.233 → 0.889.
+- `explainStages` shows the segmentation without this step.
+
+Gate: `test/thin-ink.test.ts`. Fixtures: `thin-grid` and `thin-table` (edge cases and the A/B corpus). They
+are not in the truth corpus: the answer sheet is strokes, which `svgGround` refuses.
+
+## 52. "Trace worker failed": what a worker's failure looks like, and which ones the app can fix (#77, 2026-12-27)
+
+Not a tracer change: no lane moves. The report was one line, `Error: Trace worker failed`, from
+Chrome 154 on Android with a 1024×1024 PNG, gradients on, stacked. That string was the client's
+fallback for an `error` event without a message, so the question was which failures send one.
+
+### 52.1 What the page is told
+
+One module worker per row, production-like server on localhost, Chrome 159 on Windows. The
+rows marked * were repeated in Chromium 153 and 156, Firefox 162 and WebKit 27.2, with the same
+event type.
+
+| what goes wrong | what the page gets |
+|---|---|
+| server answers the missing file with the app's HTML, 200 * | plain `Event`, no message |
+| connection dropped * | plain `Event`, no message |
+| 404, browser offline, failing static import, syntax error | plain `Event`, no message |
+| blocked by `worker-src` | plain `Event`, no message |
+| uncaught throw *, stack overflow, bad array length | `ErrorEvent` with the thrown message |
+| `ArrayBuffer` allocation fails | `ErrorEvent`, "Array buffer allocation failed" (Firefox gave nothing in 15 s, WebKit not run) |
+| JS heap exhausted | nothing: the page's process dies with the worker |
+
+So the reported string means the worker's script did not load, or was not allowed to. It was not memory: a failed
+buffer is a `RangeError` the worker catches and names, and an exhausted heap takes the tab down
+before anything can be reported (measured without a debugger attached: with one, Chrome pauses
+there instead). For scale, that trace peaks at 480 to 626 MB of private memory in the renderer
+(petals 576, nebula 626, freeform-blend 480; 1024², gradients, stacked, desktop Chrome). A phone
+was not measured.
+
+### 52.2 Which of them it was
+
+Not pinned. A page left open across a deploy, the first suspect, does not fit: the reported
+build (3644484) was deployed on 8 December and was still the live one when the report was filed
+the next day. What is left is a connection that dropped, or this, which was a real bug:
+
+**The service worker stored HTML as the tracer.** The host answers a file it does not have with
+200 and the app's HTML. `serveAsset` refused to cache that; `install` checked `response.ok`
+only. If one file is missing for the moment the precache is filled (a deploy going out), the
+HTML is kept under the script's URL and served cache-first: every trace fails with exactly the
+reported line, and so does every trace after a reload, until the next build. Reproduced against
+the production build; whether the reporter was in that state is unknown.
+
+### 52.3 What changed
+
+* `src/lib/worker/workerJob.ts` runs the trace, analyze and score jobs. On a load failure it
+  fetches the script once to see what its URL answers, then retries (after 0.4 s and 1.5 s, or at once when
+  the script is back), three tries in all. HTML or a 404 is not retried: only a reload finds a
+  build that exists. `messageerror` ends the job on both sides; before, it hung.
+* The failure has a kind (`unreachable`, `outdated`, `blocked`, `memory`, `unreadable`,
+  `threw`), and the report's error line says which, what the URL answered, how many tries, and
+  whether a service worker was active. A throw keeps the worker's own name and stack.
+* The studio says what to do instead of "try other settings": Reload, or Try again.
+* The service worker neither stores nor serves HTML under a file's URL.
+* Reload fetches the newer build first (`newerBuild`, `src/pwa/handover.ts`): the old service
+  worker answers a plain reload from the old shell, with the same file missing.
+
+The production build before and after, a phone-sized page, the same faults (`petals`, 1024²):
+
+| fault | before | after |
+|---|---|---|
+| connection gone for 1.2 s | failed | traced |
+| connection gone | failed, "try other settings" | "check your connection", Try again traces once it is back |
+| worker file gone from the server | failed, "try other settings" | "Reload to continue" |
+| …and a new build is live, service worker on | failed | Reload lands on the new build and traces |
+| HTML during the precache | failed, and again after a reload | traced |
+| `worker-src 'none'` | failed, "try other settings" | says the browser did not start the worker |
+
+Not done: tracing on the main thread when the worker cannot load. The code is in the page's
+bundle, but the same traces took 6 to 16 s on a desktop, with the page frozen and Stop dead.
+
+Gates: `test/worker-client.test.ts` (fake `Worker` and `fetch`, every row above, abort in each
+phase), `test/pwa-shell-redirect.test.ts`, `test/pwa-handover.test.ts`, `test/failure-notice.test.ts`.

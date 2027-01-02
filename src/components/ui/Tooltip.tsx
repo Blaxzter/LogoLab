@@ -98,19 +98,29 @@ export function Tooltip({
     setCoords({ left, top })
   }, [open, side, label])
 
+  // An empty label renders the child without handlers, so its blur would be
+  // missed and the bubble come back when the label does.
+  const silent = label == null || label === ''
+  useEffect(() => {
+    if (silent) hide()
+  }, [silent, hide])
+
   // A fixed bubble would drift from its trigger on scroll/resize, so dismiss it.
   // Window blur catches focus leaving without the trigger's own blur firing
   // (window deactivated, trigger unmounted under the pointer).
   useEffect(() => {
     if (!open) return
     const dismiss = () => hide()
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && hide()
     window.addEventListener('scroll', dismiss, true)
     window.addEventListener('resize', dismiss)
     window.addEventListener('blur', dismiss)
+    window.addEventListener('keydown', onKey, true)
     return () => {
       window.removeEventListener('scroll', dismiss, true)
       window.removeEventListener('resize', dismiss)
       window.removeEventListener('blur', dismiss)
+      window.removeEventListener('keydown', onKey, true)
     }
   }, [open, hide])
 
@@ -127,15 +137,17 @@ export function Tooltip({
   )
 
   // Nothing to label, or not an element: render the child as-is.
-  if (!isValidElement(children) || label == null || label === '') return children
+  if (!isValidElement(children) || silent) return children
 
   const trigger = cloneElement(
     children as ReactElement<Record<string, unknown>>,
     {
       ref: setRef,
-      onMouseEnter: compose(cp.onMouseEnter, () => show()),
+      // A tap sends a hover and a focus after it: neither may leave a bubble over
+      // what the tap opened.
+      onMouseEnter: compose(cp.onMouseEnter, () => !window.matchMedia('(hover: none)').matches && show()),
       onMouseLeave: compose(cp.onMouseLeave, () => hide()),
-      onFocus: compose(cp.onFocus, () => show(true)),
+      onFocus: compose(cp.onFocus, () => triggerRef.current?.matches(':focus-visible') && show(true)),
       onBlur: compose(cp.onBlur, () => hide()),
       onPointerDown: compose(cp.onPointerDown, () => hide()),
     } as Record<string, unknown>,

@@ -1,16 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import { Download, ImageOff, Box, Sparkles, Layers } from '../ui/icons'
 import { AgentSetupButton } from '../shell/AgentSetup'
-import { useAppearance, useCheckerClass, useEnv, useLogo } from '../../state/store'
+import { useAppearance, useCheckerClass, useEnv, useLogo, useStore } from '../../state/store'
 import type { ExportTarget, RenderIconOptions } from '../../types'
-import { Toggle } from '../ui/controls'
+import { Field, TextField, Toggle } from '../ui/controls'
 import { Button } from '../ui/Button'
 import { CheckerToggle } from '../ui/CheckerToggle'
+import { announce } from '../../lib/announce'
 import { downloadBlob } from '../../lib/export/download'
 import { loadRenderSource } from '../../lib/image'
 import type { RenderSource } from '../../lib/image'
-import { DEFAULT_TARGETS, MASKABLE_SAFE_DIAMETER, buildExportZip, renderIcon } from '../../lib/export/pwaExport'
+import {
+  DEFAULT_TARGETS,
+  MASKABLE_SAFE_DIAMETER,
+  buildExportZip,
+  iconLayout,
+  nameSlug,
+  opaqueFill,
+  renderIcon,
+  targetAppearance,
+} from '../../lib/export/pwaExport'
 import { PanelEmptyState } from '../intake/PanelEmptyState'
 import { debounce, readLocal, writeLocal } from '../../lib/persist/local'
 
@@ -21,21 +32,24 @@ type Group = (typeof GROUP_ORDER)[number]
 
 const GROUP_META: Record<Group, { title: string; blurb: string }> = {
   favicon: { title: 'Favicon', blurb: 'Icons for browser tabs and bookmarks, bundled into favicon.ico.' },
-  apple: { title: 'Apple touch', blurb: 'Home screen icons for Safari on iOS and iPadOS.' },
+  apple: {
+    title: 'Apple touch',
+    blurb: 'Home screen icons on iPhone and iPad. Full squares: iOS rounds the corners.',
+  },
   android: { title: 'Android / PWA', blurb: 'Standard icons for the installed app (purpose "any").' },
   maskable: { title: 'Maskable', blurb: 'Edge-to-edge icons that Android can crop to any shape.' },
   windows: { title: 'Windows tiles', blurb: 'Pinned Start menu tiles for older Windows and Edge.' },
 }
 
-/** Representative sizes shown in the live preview grid. */
-const PREVIEW_TILES: { size: number; maskable: boolean; cap: number }[] = [
-  { size: 16, maskable: false, cap: 32 },
-  { size: 32, maskable: false, cap: 40 },
-  { size: 48, maskable: false, cap: 48 },
-  { size: 180, maskable: false, cap: 96 },
-  { size: 192, maskable: false, cap: 96 },
-  { size: 512, maskable: false, cap: 112 },
-  { size: 512, maskable: true, cap: 112 },
+/** The targets the live preview shows, each drawn at most `cap` px wide. */
+const PREVIEW_TILES: { id: string; cap: number }[] = [
+  { id: 'favicon-16', cap: 32 },
+  { id: 'favicon-32', cap: 40 },
+  { id: 'favicon-48', cap: 48 },
+  { id: 'apple-180', cap: 96 },
+  { id: 'android-192', cap: 96 },
+  { id: 'android-512', cap: 112 },
+  { id: 'maskable-512', cap: 112 },
 ]
 
 /* --------------------------------------------------------------- preset logic */
@@ -103,6 +117,7 @@ export default function ExportPanel(): ReactNode {
   const logo = useLogo()
   const app = useAppearance()
   const env = useEnv()
+  const setEnv = useStore((s) => s.setEnv)
 
   const [targets, setTargets] = useState<ExportTarget[]>(restoredTargets)
   const [includeManifest, setIncludeManifest] = useState(() => storedExport().includeManifest)
@@ -142,6 +157,17 @@ export default function ExportPanel(): ReactNode {
     [app.cardColor, app.cardShape, app.cardRadius, app.padding, app.scale, app.tintEnabled, app.tintColor, app.invert],
   )
 
+  // A raster smaller than it gets drawn in the largest selected icon.
+  const tooSmall = useMemo(() => {
+    const { naturalWidth: w, naturalHeight: h } = logo
+    if (logo.isSvg || !w || !h) return false
+    return targets.some((t) => {
+      if (!t.enabled) return false
+      const drawn = iconLayout({ ...baseOpts, size: t.size, maskable: t.maskable }, w, h).content
+      return drawn !== null && drawn.width > w
+    })
+  }, [logo, targets, baseOpts])
+
   const toggleTarget = useCallback((id: string) => {
     setTargets((prev) => prev.map((t) => (t.id === id ? { ...t, enabled: !t.enabled } : t)))
   }, [])
@@ -152,7 +178,7 @@ export default function ExportPanel(): ReactNode {
   }, [])
 
   const handleDownload = useCallback(async () => {
-    if (!logo.src || selectedCount === 0) return
+    if (!logo.src || selectedCount === 0 || busy) return
     setBusy(true)
     setError(null)
     try {
@@ -162,11 +188,9 @@ export default function ExportPanel(): ReactNode {
         includeHtml,
         svgText: logo.isSvg ? logo.svgText : null,
       })
-      const safeName = (env.brandName.trim() || 'app')
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, '')
-      downloadBlob(blob, `${safeName || 'app'}-icons.zip`)
+      const fileName = `${nameSlug(env.brandName) || 'app'}-icons.zip`
+      downloadBlob(blob, fileName)
+      announce(`Downloaded ${fileName} with ${selectedCount} ${selectedCount === 1 ? 'icon' : 'icons'}`)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Export failed')
     } finally {
@@ -177,6 +201,7 @@ export default function ExportPanel(): ReactNode {
     logo.isSvg,
     logo.svgText,
     selectedCount,
+    busy,
     targets,
     baseOpts,
     env.brandName,
@@ -188,7 +213,7 @@ export default function ExportPanel(): ReactNode {
 
   if (!logo.src) {
     return (
-      <div className="mx-auto max-w-5xl p-6">
+      <div className="mx-auto w-full max-w-5xl p-6">
         <PanelEmptyState
           icon={<ImageOff size={26} />}
           title="No logo yet"
@@ -201,22 +226,22 @@ export default function ExportPanel(): ReactNode {
   /* ----------------------------------------------------------------- content */
 
   return (
-    <div className="mx-auto max-w-5xl p-6 animate-in-fade">
+    <div className="mx-auto w-full max-w-5xl p-6 animate-in-fade">
       <header className="mb-6">
-        <h1 className="text-lg font-semibold text-ink">Export icons</h1>
-        <p className="mt-1 text-sm text-muted">
-          Make a favicon and PWA icon set ready to ship. The icons use the appearance from the sidebar (card color,
-          shape, radius, padding, scale and tint).
+        <h2 className="text-lg font-semibold text-ink">Export icons</h2>
+        <p className="mt-1 text-pretty text-sm text-muted">
+          A favicon and PWA icon set, ready to ship. Card, spacing and color come from your appearance settings.
         </p>
       </header>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_320px]">
-        {/* ------------------------------------------------------ left column */}
-        <div className="flex flex-col gap-6">
-          {/* Presets */}
-          <section className="panel p-4">
+      {/* The preview comes before the size lists in the DOM: below lg everything
+          stacks, and the download must not sit under 17 switches. */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_320px] lg:grid-rows-[auto_1fr]">
+        {/* ---------------------------------------------------- presets, name */}
+        <section className="panel flex flex-col gap-4 p-4">
+          <div>
             <div className="mb-3 flex items-center justify-between">
-              <span className="field-label">Presets</span>
+              <h3 className="field-label">Presets</h3>
               <span className="text-xs text-muted">
                 <span className="font-mono tabular-nums text-ink-2">{selectedCount}</span> selected
               </span>
@@ -247,98 +272,128 @@ export default function ExportPanel(): ReactNode {
                 Everything
               </Button>
             </div>
+          </div>
+          <Field label="App name" hint="Used in the zip file name, the README and the web manifest.">
+            <TextField
+              value={env.brandName}
+              onChange={(brandName) => setEnv({ brandName })}
+              placeholder="App"
+              maxLength={45}
+            />
+          </Field>
+        </section>
+
+        {/* ------------------------------------------------- preview, download */}
+        <div className="flex flex-col gap-6 lg:sticky lg:top-6 lg:col-start-2 lg:row-span-2 lg:self-start">
+          <section className="panel flex flex-col gap-4 p-4">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-ink">Live preview</h3>
+                <p className="mt-0.5 text-xs text-muted">A sample of sizes. Faded ones are off.</p>
+              </div>
+              <CheckerToggle />
+            </div>
+
+            <PreviewGrid
+              src={logo.src}
+              svgText={logo.isSvg ? logo.svgText : null}
+              baseOpts={baseOpts}
+              targets={targets}
+            />
+
+            {tooSmall && (
+              <p className="rounded-md bg-surface-3 px-3 py-2 text-xs leading-snug text-muted">
+                This logo is only {logo.naturalWidth} × {logo.naturalHeight} px, so large icons will look soft.{' '}
+                <Link to="/vectorize" className="font-medium text-accent underline underline-offset-2">
+                  Vectorize it first
+                </Link>
+                .
+              </p>
+            )}
+
+            {error && (
+              <p role="alert" className="rounded-md bg-[color:var(--color-bad)]/8 px-3 py-2 text-xs text-bad">
+                {error}
+              </p>
+            )}
+
+            {/* aria-disabled, not disabled: going disabled while it works would drop the focus. */}
+            <Button
+              variant="primary"
+              block
+              icon={<Download size={16} />}
+              aria-disabled={busy || selectedCount === 0}
+              onClick={handleDownload}
+            >
+              {busy
+                ? 'Packaging…'
+                : selectedCount === 0
+                  ? 'Select at least one size'
+                  : `Download .zip (${selectedCount})`}
+            </Button>
           </section>
 
-          {/* Target groups */}
+          <AgentCard className="max-lg:hidden" />
+        </div>
+
+        {/* ----------------------------------------------------------- sizes */}
+        <div className="flex flex-col gap-6">
           {GROUP_ORDER.map((group) => {
             const items = targets.filter((t) => t.group === group)
             if (items.length === 0) return null
             return (
               <section key={group} className="panel p-4">
                 <div className="mb-3">
-                  <h2 className="text-sm font-semibold text-ink">{GROUP_META[group].title}</h2>
+                  <h3 className="text-sm font-semibold text-ink">{GROUP_META[group].title}</h3>
                   <p className="mt-0.5 text-xs text-muted">{GROUP_META[group].blurb}</p>
                 </div>
                 <ul className="flex flex-col divide-y divide-line">
                   {items.map((t) => (
                     <li key={t.id} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
-                      <div className="flex items-center gap-2.5">
-                        <Toggle checked={t.enabled} onChange={() => toggleTarget(t.id)} />
-                        <span className="text-sm text-ink">{t.label}</span>
-                      </div>
-                      <span className="rounded-md bg-surface-3 px-2 py-0.5 font-mono text-[11px] tabular-nums text-ink-2">
-                        {t.size}px
-                      </span>
+                      <Toggle checked={t.enabled} onChange={() => toggleTarget(t.id)} label={t.label} />
+                      <span className="truncate font-mono text-[11px] text-muted max-sm:hidden">{t.fileName}</span>
                     </li>
                   ))}
                 </ul>
+                {group === 'maskable' && (
+                  <p className="mt-3 rounded-md bg-surface-3 px-3 py-2 text-xs leading-snug text-muted">
+                    These fill the whole square and keep your mark inside a larger safe zone, so no crop cuts it off.
+                    The dashed circle in the preview is the part Android always keeps: the center 66%.
+                  </p>
+                )}
               </section>
             )
           })}
 
           {/* Options */}
           <section className="panel p-4">
-            <h2 className="mb-3 text-sm font-semibold text-ink">Bundle options</h2>
-            <div className="flex flex-col gap-3">
-              <label className="flex items-center justify-between gap-3">
-                <span className="text-sm text-ink-2">
-                  Include <span className="font-mono text-ink">manifest.webmanifest</span>
-                </span>
-                <Toggle checked={includeManifest} onChange={setIncludeManifest} />
-              </label>
-              <label className="flex items-center justify-between gap-3">
-                <span className="text-sm text-ink-2">
-                  Include HTML <span className="font-mono text-ink">&lt;head&gt;</span> snippet
-                </span>
-                <Toggle checked={includeHtml} onChange={setIncludeHtml} />
-              </label>
+            <h3 className="mb-3 text-sm font-semibold text-ink">Bundle options</h3>
+            <div className="flex flex-col items-start gap-3">
+              <Toggle checked={includeManifest} onChange={setIncludeManifest} label="Include manifest.webmanifest" />
+              <Toggle checked={includeHtml} onChange={setIncludeHtml} label="Include HTML <head> snippet" />
             </div>
-            <p className="mt-3 rounded-md bg-surface-3 px-3 py-2 text-xs leading-snug text-muted">
-              Maskable icons fill the whole square with no transparency, and keep your mark inside a larger safe zone,
-              so Android can crop them to any shape without cutting it off. The dashed circle in the preview shows that
-              crop: the centre 66% that Android always keeps, as a circle.
-            </p>
-          </section>
-        </div>
-
-        {/* ----------------------------------------------------- right column */}
-        <div className="lg:sticky lg:top-6 lg:self-start">
-          <section className="panel flex flex-col gap-4 p-4">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold text-ink">Live preview</h2>
-                <p className="mt-0.5 text-xs text-muted">Rendered with your current appearance.</p>
-              </div>
-              <CheckerToggle />
-            </div>
-
-            <PreviewGrid src={logo.src} svgText={logo.isSvg ? logo.svgText : null} baseOpts={baseOpts} />
-
-            {error && <p className="rounded-md bg-[color:var(--color-bad)]/8 px-3 py-2 text-xs text-bad">{error}</p>}
-
-            <Button
-              variant="primary"
-              block
-              icon={<Download size={16} />}
-              disabled={busy || selectedCount === 0}
-              onClick={handleDownload}
-            >
-              {busy ? 'Packaging…' : selectedCount === 0 ? 'Select an icon' : `Download .zip (${selectedCount})`}
-            </Button>
           </section>
 
-          {/* The same export, without the browser: LogoLab's MCP server hands the
-              tracer and this icon pipeline to a coding agent. */}
-          <section className="panel mt-6 p-4">
-            <h2 className="text-sm font-semibold text-ink">Do this from your editor</h2>
-            <p className="mt-1 mb-3 text-xs text-muted">
-              Let your AI agent trace an image and write the icon set straight into your project.
-            </p>
-            <AgentSetupButton className="w-full text-xs" />
-          </section>
+          <AgentCard className="lg:hidden" />
         </div>
       </div>
     </div>
+  )
+}
+
+/**
+ * The same export, without the browser: LogoLab's MCP server hands the tracer
+ * and this icon pipeline to a coding agent.
+ */
+function AgentCard({ className }: { className: string }): ReactNode {
+  return (
+    <section className={`panel p-4 ${className}`}>
+      <h3 className="text-sm font-semibold text-ink">Do this from your editor</h3>
+      <p className="mt-1 mb-3 text-xs text-muted">
+        Let your AI agent trace an image and write the icon set straight into your project.
+      </p>
+      <AgentSetupButton className="w-full text-xs" />
+    </section>
   )
 }
 
@@ -348,10 +403,12 @@ function PreviewGrid({
   src,
   svgText,
   baseOpts,
+  targets,
 }: {
   src: string
   svgText: string | null
   baseOpts: Omit<RenderIconOptions, 'size'>
+  targets: ExportTarget[]
 }): ReactNode {
   const [render, setRender] = useState<RenderSource | null>(null)
 
@@ -370,50 +427,52 @@ function PreviewGrid({
     }
   }, [src, svgText])
 
+  const opaque = useMemo(() => (render ? opaqueFill(render, baseOpts) : '#ffffff'), [render, baseOpts])
+
   return (
     // Flex-wrap (not a fixed grid) so each tile keeps its true pixel size and
     // wraps instead of overflowing the narrow panel.
     <div className="flex flex-wrap content-center justify-center gap-3">
-      {PREVIEW_TILES.map((tile, i) => (
-        <PreviewTile
-          key={`${tile.size}-${tile.maskable}-${i}`}
-          render={render}
-          size={tile.size}
-          cap={tile.cap}
-          maskable={tile.maskable}
-          baseOpts={baseOpts}
-        />
-      ))}
+      {PREVIEW_TILES.map(({ id, cap }) => {
+        const target = targets.find((t) => t.id === id)
+        return (
+          target && <PreviewTile key={id} render={render} target={target} cap={cap} base={baseOpts} opaque={opaque} />
+        )
+      })}
     </div>
   )
 }
 
 function PreviewTile({
   render,
-  size,
+  target,
   cap,
-  maskable,
-  baseOpts,
+  base,
+  opaque,
 }: {
   render: RenderSource | null
-  size: number
+  target: ExportTarget
   cap: number
-  maskable: boolean
-  baseOpts: Omit<RenderIconOptions, 'size'>
+  base: Omit<RenderIconOptions, 'size'>
+  opaque: string
 }): ReactNode {
+  const { size, group, maskable, enabled } = target
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
 
   useEffect(() => {
-    const target = canvasRef.current
-    if (!target || !render) return
-    const rendered = renderIcon(render.source, render.width, render.height, { ...baseOpts, size, maskable })
-    target.width = rendered.width
-    target.height = rendered.height
-    const ctx = target.getContext('2d')
+    const canvas = canvasRef.current
+    if (!canvas || !render) return
+    const rendered = renderIcon(render.source, render.width, render.height, {
+      ...targetAppearance(base, { group, maskable }, opaque),
+      size,
+    })
+    canvas.width = rendered.width
+    canvas.height = rendered.height
+    const ctx = canvas.getContext('2d')
     if (!ctx) return
-    ctx.clearRect(0, 0, target.width, target.height)
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
     ctx.drawImage(rendered, 0, 0)
-  }, [render, size, maskable, baseOpts])
+  }, [render, size, group, maskable, base, opaque])
 
   const checkerClass = useCheckerClass()
   const display = Math.min(cap, size)
@@ -421,7 +480,7 @@ function PreviewTile({
   return (
     <div className="flex shrink-0 flex-col items-center gap-1.5">
       <div
-        className={`${checkerClass} relative flex shrink-0 items-center justify-center rounded-md border border-line`}
+        className={`${checkerClass} relative flex shrink-0 items-center justify-center rounded-md border border-line transition-opacity ${enabled ? '' : 'opacity-35'}`}
         style={{ width: cap + 16, height: cap + 16 }}
       >
         <canvas
@@ -442,8 +501,8 @@ function PreviewTile({
           />
         )}
       </div>
-      <span className="font-mono text-[10px] tabular-nums text-muted">
-        {maskable ? 'mask ' : ''}
+      <span className="font-mono text-[11px] tabular-nums text-muted">
+        {maskable ? 'maskable ' : ''}
         {size}px
       </span>
     </div>

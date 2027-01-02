@@ -95,14 +95,24 @@ export interface StoredEditor extends Stamped {
 }
 
 /**
- * Un-applied cleanup pixels, keyed to the image they were cut from. The
- * keep/remove pins are deliberately not stored: their effect is already baked
- * into these pixels.
+ * What leads back from a cleanup result: the image it was cut from and the cutout
+ * without its background fill. Keyed to the RESULT, i.e. the working logo as the
+ * cleanup studio last wrote it. Null blobs are bytes the logo record already holds.
+ * The keep/remove pins are deliberately not stored: their effect is already in
+ * the pixels.
  */
 export interface StoredCleanup extends Stamped {
   assetKey: string
-  /** The working canvas as PNG bytes. */
-  working: Blob
+  /** The cutout as PNG bytes; null when the working logo is exactly it (no fill). */
+  working: Blob | null
+  /** Where the cutout sits in the source; a trim moves it. */
+  origin: { ox: number; oy: number }
+  /** The background fill is on (its color is a setting). */
+  matteOn: boolean
+  /** What the tab opened on: the upload, an SVG by its markup, or anything else as PNG bytes. */
+  entry: { isUpload: boolean; svgText: string | null; w: number; h: number; png: Blob | null }
+  /** The source's decoded size, which `origin` is measured on. */
+  pristine: { w: number; h: number }
 }
 
 /**

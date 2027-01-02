@@ -73,9 +73,9 @@ const BRUSH_TOOLS: { value: BrushTool; label: ReactNode }[] = [
 function toolHint(tool: ManualTool): string {
   switch (tool) {
     case 'magic':
-      return 'Click the background to erase the connected patch of similar color. Raise Tolerance if it stops too soon, lower it if it eats into the logo.'
+      return 'Click the background in the Result picture to erase the connected patch of similar color. Raise Tolerance if it stops too soon, lower it if it eats into the logo.'
     case 'color':
-      return 'Click a color to erase it everywhere at once, including enclosed gaps a single flood can’t reach.'
+      return 'Click a color in the Result picture to erase it everywhere at once, including enclosed gaps Magic can’t reach.'
     case 'erase':
       return 'Drag to rub out pixels by hand. Good for stray specks and holes that auto-remove misses.'
     case 'restore':
@@ -142,8 +142,8 @@ export interface CleanupControlsProps {
   /** Live state from the canvas hook. */
   ready: boolean
   aiBusy: boolean
-  aiStatus: string
-  aiDevice: 'webgpu' | 'wasm' | null
+  /** The image is an SVG: the upload itself, or one made from it in another tab. */
+  entrySvg: 'upload' | 'made' | null
 }
 
 /** Desktop rail — the 320px column. Below lg it's hidden; the same body renders
@@ -196,8 +196,7 @@ export function CleanupControlsBody({
   onReset,
   ready,
   aiBusy,
-  aiStatus,
-  aiDevice,
+  entrySvg,
 }: CleanupControlsProps) {
   // Each Segmented gets the raw `tool`, so only the active family highlights.
   // Hints fall back to each family's first tool when the family is inactive.
@@ -216,7 +215,14 @@ export function CleanupControlsBody({
     <>
       {/* Scrollable settings — the footer below stays pinned so it can't scroll away. */}
       <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
-        <h2 className="text-sm font-semibold text-ink">Remove background</h2>
+        {/* The tool sheet below lg brings its own title. */}
+        <h2 className="hidden text-sm font-semibold text-ink lg:block">Remove background</h2>
+        {entrySvg && (
+          <p className="text-xs leading-snug text-muted">
+            Cleanup works on pixels: any change turns this SVG into a PNG.{' '}
+            {entrySvg === 'upload' ? 'Reset brings the SVG back.' : 'Undo brings the SVG back.'}
+          </p>
+        )}
 
         {/* ----------------------------------------------------- one-click */}
         <Collapsible title="One-click" summary="Auto · AI" defaultOpen>
@@ -237,13 +243,12 @@ export function CleanupControlsBody({
               disabled={aiBusy || !ready}
               block
             >
-              {aiBusy ? aiStatus || 'Working…' : 'AI auto-remove'}
+              {aiBusy ? 'Working…' : 'AI auto-remove'}
             </Button>
-            <p className="text-[0.7rem] leading-snug text-faint">
-              AI handles tricky backgrounds and holes the flood misses. The first run downloads a model (a few seconds),
-              then it works offline.
+            <p className="text-xs leading-snug text-muted">
+              AI handles busy backgrounds and enclosed gaps. The first run downloads the AI model (about 176 MB). After
+              that it works offline.
             </p>
-            {aiDevice && !aiBusy && <p className="text-[0.7rem] leading-snug text-muted">AI ready ({aiDevice})</p>}
           </div>
         </Collapsible>
 
@@ -289,10 +294,10 @@ export function CleanupControlsBody({
         <Collapsible title="Guided markers" summary={markerSummary}>
           <Field
             label="Marker"
-            hint="Click the image to keep (green) or remove (red) the region under the marker. Each click is one undo step. Pins show where you clicked; Clear removes them, and so do Reset and AI."
+            hint="Click the picture to bring back (green) or remove (red) the region under the marker. Each click is one undo step. Pins show where you clicked. Clear, Reset and AI take them away."
           >
             <Segmented<'keep' | 'remove'>
-              value={tool === 'remove' ? 'remove' : 'keep'}
+              value={tool as 'keep' | 'remove'}
               onChange={(v) => onToolChange(v)}
               options={[
                 { value: 'keep', label: 'Keep' },
@@ -302,13 +307,13 @@ export function CleanupControlsBody({
           </Field>
           {!isMarker && (
             <p className="text-xs leading-snug text-muted">
-              Pick Keep or Remove, then click the image to seed a region.
+              Pick Keep or Remove, then click a region in the Result picture.
             </p>
           )}
           {markerTotal > 0 && (
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-xs text-ink-2">
-                <MapPin size={12} className="text-emerald-500" />
+                <MapPin size={12} className="text-muted" />
                 {keepCount} keep / {removeCount} remove placed
               </span>
               <button
@@ -448,26 +453,20 @@ export function CleanupControlsBody({
         </Collapsible>
 
         {/* ----------------------------------------------- background fill */}
-        <Collapsible title="Background fill" summary={matteOn ? `Matte ${matteColor}` : 'Transparent'}>
+        <Collapsible title="Background fill" summary={matteOn ? `Filled with ${matteColor}` : 'Transparent'}>
           <Field
-            label="Matte color"
-            hint="Shows the cutout over a solid color. While on, the color is baked into the logo and the download."
+            label="Fill with a color"
+            hint="Puts a solid color behind the cutout, on every tab and in the download. Off, the cutout stays transparent."
             right={<Toggle checked={matteOn} onChange={onMatteOn} />}
           >
-            {matteOn ? (
-              <ColorField value={matteColor} onChange={onMatteColor} />
-            ) : (
-              <p className="text-xs leading-snug text-muted">
-                Off: the cutout stays transparent (shown on a checkerboard).
-              </p>
-            )}
+            {matteOn && <ColorField value={matteColor} onChange={onMatteColor} />}
           </Field>
         </Collapsible>
 
         <div className="mt-auto border-t border-line pt-4">
-          <p className="text-[0.7rem] leading-relaxed text-faint">
+          <p className="text-xs leading-relaxed text-muted">
             Try AI or Auto first, then touch up with Erase and Restore. Space- or middle-drag to pan · scroll to zoom ·
-            ⌘Z to undo.
+            Ctrl/⌘+Z to undo.
           </p>
         </div>
       </div>

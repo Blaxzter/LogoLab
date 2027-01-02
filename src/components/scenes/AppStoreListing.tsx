@@ -2,7 +2,7 @@ import { useId } from 'react'
 import type { CSSProperties } from 'react'
 import { LogoMark } from './LogoMark'
 import { useAppearance, useEnv } from '../../state/store'
-import { hexToRgb } from '../../lib/colorUtils'
+import { mockBrand, mockTint } from './mock'
 
 /**
  * Apple App Store style listing card. Tests the rounded app-icon treatment in a
@@ -13,6 +13,7 @@ export default function AppStoreListing() {
   const env = useEnv()
   const app = useAppearance()
   const dark = env.theme === 'dark'
+  const { name } = mockBrand(env.brandName)
 
   // Explicit OS chrome colors (not app tokens) so the mock reads as real iOS.
   const chrome = dark
@@ -44,7 +45,10 @@ export default function AppStoreListing() {
   const tints = screenshotTints(app.cardColor, dark)
 
   return (
-    <div className="flex w-full flex-col" style={{ height: 360, backgroundColor: chrome.bg, color: chrome.text }}>
+    <div
+      className="flex h-full w-full flex-col"
+      style={{ minHeight: 360, backgroundColor: chrome.bg, color: chrome.text }}
+    >
       {/* Header / metadata row */}
       <div className="flex items-start gap-3.5 px-5 pt-5">
         <LogoMark
@@ -57,9 +61,9 @@ export default function AppStoreListing() {
         />
 
         <div className="flex min-w-0 flex-1 flex-col self-stretch">
-          <h3 className="truncate text-[19px] font-semibold leading-tight" style={{ color: chrome.text }}>
-            {env.brandName}
-          </h3>
+          <p className="truncate text-[19px] font-semibold leading-tight" style={{ color: chrome.text }}>
+            {name}
+          </p>
           <p className="mt-0.5 truncate text-[13px]" style={{ color: chrome.sub }}>
             Productivity
           </p>
@@ -77,13 +81,12 @@ export default function AppStoreListing() {
               </span>
             </div>
 
-            <button
-              type="button"
-              className="rounded-full px-5 py-1.5 text-[14px] font-bold tracking-tight"
+            <span
+              className="shrink-0 rounded-full px-5 py-1.5 text-[14px] font-bold tracking-tight"
               style={{ backgroundColor: chrome.getBg, color: chrome.getText }}
             >
               GET
-            </button>
+            </span>
           </div>
         </div>
       </div>
@@ -91,7 +94,7 @@ export default function AppStoreListing() {
       <div className="mx-5 mt-4" style={{ borderTop: `1px solid ${chrome.hair}` }} />
 
       {/* Screenshots strip */}
-      <div className="flex flex-1 items-center gap-3 overflow-hidden px-5 pb-5 pt-4">
+      <div className="flex flex-1 items-stretch gap-3 overflow-hidden px-5 pb-5 pt-4">
         {tints.map((bg, i) => (
           <Screenshot key={i} background={bg} cardShadow={!dark} />
         ))}
@@ -135,15 +138,11 @@ function Star({ fill, on, off }: { fill: number; on: string; off: string }) {
 
 function Screenshot({ background, cardShadow }: { background: string; cardShadow: boolean }) {
   const style: CSSProperties = {
-    aspectRatio: '9 / 16',
     background,
     boxShadow: cardShadow ? '0 6px 18px -8px rgba(0,0,0,0.30)' : '0 0 0 0.5px rgba(255,255,255,0.08)',
   }
   return (
-    <div
-      className="flex h-full min-w-0 flex-1 items-center justify-center overflow-hidden rounded-[18px]"
-      style={style}
-    >
+    <div className="flex min-w-0 flex-1 items-center justify-center overflow-hidden rounded-[18px]" style={style}>
       <LogoMark size={40} showCard shape="rounded" radiusPct={22.3} shadow={false} />
     </div>
   )
@@ -151,8 +150,7 @@ function Screenshot({ background, cardShadow }: { background: string; cardShadow
 
 /** Three soft on-brand gradients derived from the card color. */
 function screenshotTints(cardColor: string, dark: boolean): string[] {
-  const rgb = hexToRgb(cardColor) ?? { r: 91, g: 91, b: 214 }
-  const a = (alpha: number) => `rgba(${rgb.r},${rgb.g},${rgb.b},${alpha})`
+  const a = mockTint(cardColor)
   const baseTop = dark ? 'rgba(255,255,255,0.04)' : 'rgba(255,255,255,0.85)'
   const angle = dark ? '160deg' : '155deg'
   return [

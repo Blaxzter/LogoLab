@@ -10,6 +10,7 @@ import { getImageData } from '../../../lib/image'
 import { docStats } from '../../../lib/path/model'
 import { canScoreOffThread, scoreOffThread } from '../../../lib/render/scoreOffThread'
 import { logError } from '../../../lib/report/errorLog'
+import { failureAdvice } from '../../../lib/report/failureAdvice'
 import { toImageData, upscaleImageData } from '../../../lib/sheet/crop'
 import { canTraceOffThread, traceImageOffThread } from '../../../lib/trace/traceOffThread'
 import { monoTraceScale } from '../../../lib/traceInput/traceCaps'
@@ -84,6 +85,7 @@ export function useBestSettings({
       setState({ status: 'running', done: 0, total: candidates.length })
       const scored: ScoredCandidate[] = []
       let done = 0
+      let lastError: unknown = null
       const one = async (c: Candidate) => {
         // The production input policy: a small or thin-stroked mono raster is
         // enlarged first, as the full trace will be.
@@ -108,6 +110,7 @@ export function useBestSettings({
               if (signal.aborted) throw err
               // One candidate failing (a trace error) drops that candidate, not the search.
               logError('best-settings', err)
+              lastError = err
               done++
             }
           }
@@ -119,7 +122,10 @@ export function useBestSettings({
       abortRef.current = null
       startedFromRef.current = null
       if (!ranked.length) {
-        setState({ status: 'error', message: 'None of the candidate settings could trace this image.' })
+        setState({
+          status: 'error',
+          message: failureAdvice(lastError)?.message ?? 'None of the candidate settings could trace this image.',
+        })
         return
       }
       setState({ status: 'done', ranked, ms: performance.now() - t0 })

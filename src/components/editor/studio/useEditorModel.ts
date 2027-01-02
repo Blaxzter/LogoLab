@@ -34,12 +34,13 @@ import {
   simplifySelected,
   type SimplifySession,
 } from '../../../lib/editor/simplify'
+import { overlayOpen } from '../../../hooks/useDialogFocus'
 import { useHistory } from '../../../hooks/useHistory'
 import { usePanZoom } from '../../../hooks/usePanZoom'
 import { svgPrefersDarkChecker } from '../../../lib/image'
 import { useCheckerClass, useStore } from '../../../state/store'
 import { toolForKey, type EditorTool } from '../tools'
-import { newId, renameItem, toggleExpanded, toggleVisible } from '../editorDoc'
+import { docPalette, newId, renameItem, toggleExpanded, toggleVisible } from '../editorDoc'
 import {
   breakNodeIn,
   combineSelected,
@@ -207,14 +208,36 @@ export function useEditorModel(initialDoc: EditableDoc, onChange: ((doc: Editabl
     if (text.edit && !selection.has(text.edit.id)) endText()
   }, [text.edit, selection, endText])
 
-  /** Switch tools. Leaving the pen abandons the path it was drawing. */
+  /** The node of a pen path that has only one yet: it paints nothing. */
+  const loneNode = useCallback(() => {
+    const it = penPathId ? findItem(docRef.current.items, penPathId) : null
+    return it?.kind === 'path' && it.subPaths[0].nodes.length === 1 ? it.subPaths[0].nodes[0] : null
+  }, [penPathId])
+
+  /**
+   * Stop drawing the pen's path. One that got no further than its first point is
+   * undone rather than left behind as an invisible layer.
+   */
+  const { undo: historyUndo, redo: historyRedo } = history
+  const endPen = useCallback(() => {
+    if (!penPathId) return
+    setPenPathId(null)
+    const node = loneNode()
+    if (!node) return
+    historyUndo()
+    // Its handle was a step of its own.
+    if (node.hOut) historyUndo()
+    setSelection(new Set())
+  }, [penPathId, loneNode, historyUndo])
+
+  /** Switch tools. Leaving the pen ends the path it was drawing. */
   const pickTool = useCallback(
     (next: EditorTool) => {
       setTool(next)
-      if (next !== 'pen') setPenPathId(null)
+      if (next !== 'pen') endPen()
       if (next !== 'text') endText()
     },
-    [endText],
+    [endPen, endText],
   )
 
   /**
@@ -244,7 +267,8 @@ export function useEditorModel(initialDoc: EditableDoc, onChange: ((doc: Editabl
   }, [pickTool])
 
   const box = useMemo(() => selectionBox(previewDoc.items, selection), [previewDoc.items, selection])
-  const stats = useMemo(() => docStats(previewDoc), [previewDoc])
+  // Counted from the same list the Document colors strip shows.
+  const stats = useMemo(() => ({ ...docStats(previewDoc), colors: docPalette(previewDoc).length }), [previewDoc])
   // Built on demand rather than memoized: serializing is expensive and only
   // download/copy need it, so a memo would rerun on every drag frame for nothing.
   // Text as outlines (the default, renders the same everywhere) or as live
@@ -322,7 +346,10 @@ export function useEditorModel(initialDoc: EditableDoc, onChange: ((doc: Editabl
    */
   const pasteText = useCallback(
     (text: string | null): boolean => {
-      const d = docRef.current
+      const lone = penPathId && loneNode()
+      const d = lone
+        ? { ...docRef.current, items: removeItems(docRef.current.items, new Set([penPathId])) }
+        : docRef.current
       const clip = lastClip
       let res: { doc: EditableDoc; ids: Set<string> } | null = null
       if (clip && (text === null || text === clip.svg)) {
@@ -344,10 +371,13 @@ export function useEditorModel(initialDoc: EditableDoc, onChange: ((doc: Editabl
       setEnteredGroupId(null)
       // What was pasted is a selection of objects; the pen's open path and
       // node editing were about something else.
-      if (tool === 'node' || tool === 'pen') pickTool('select')
+      if (tool === 'node' || tool === 'pen') {
+        setPenPathId(null)
+        setTool('select')
+      }
       return true
     },
-    [boardView, commit, tool, pickTool],
+    [boardView, commit, tool, penPathId, loneNode],
   )
 
   // The menu's versions go through the async clipboard API: a menu click is a
@@ -642,7 +672,6 @@ export function useEditorModel(initialDoc: EditableDoc, onChange: ((doc: Editabl
    * Simplify preview is up, the step to take back is the preview itself:
    * stepping the history instead would discard it AND the edit before it.
    */
-  const { undo: historyUndo, redo: historyRedo } = history
   const undo = useCallback(() => {
     if (simplifyRef.current) cancelSimplify()
     else historyUndo()
@@ -690,7 +719,8 @@ export function useEditorModel(initialDoc: EditableDoc, onChange: ((doc: Editabl
   // an open text and a real text selection on the page keep the native
   // behaviour. In node editing a copy takes the shapes, never single nodes.
   useEffect(() => {
-    const skip = (e: ClipboardEvent) => isTypingTarget(e.target) || text.edit !== null || hasPageTextSelection()
+    const skip = (e: ClipboardEvent) =>
+      isTypingTarget(e.target) || text.edit !== null || hasPageTextSelection() || overlayOpen()
     const onCopy = (e: ClipboardEvent) => {
       if (skip(e)) return
       const svg = e.type === 'cut' ? cutSelection() : copySelection()
@@ -722,9 +752,7 @@ export function useEditorModel(initialDoc: EditableDoc, onChange: ((doc: Editabl
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (isTypingTarget(e.target)) {
-        return
-      }
+      if (isTypingTarget(e.target) || overlayOpen()) return
       const mod = e.ctrlKey || e.metaKey
       const k = e.key
 
@@ -784,18 +812,15 @@ export function useEditorModel(initialDoc: EditableDoc, onChange: ((doc: Editabl
         return
       }
       if (k === 'Escape') {
-        if (penPathId) {
-          setPenPathId(null)
-          setTool('select')
-        } else if (nodeSel.size > 0) setNodeSel(new Set())
-        else if (tool === 'node' || tool === 'eyedropper') setTool('select')
+        if (tool !== 'node' && tool !== 'select') pickTool('select')
+        else if (nodeSel.size > 0) setNodeSel(new Set())
+        else if (tool === 'node') pickTool('select')
         else if (enteredGroupId) setEnteredGroupId(null)
         else setSelection(new Set())
         return
       }
       if (k === 'Enter' && penPathId) {
-        setPenPathId(null)
-        setTool('select')
+        pickTool('select')
         return
       }
       if (k.startsWith('Arrow')) {
@@ -879,6 +904,7 @@ export function useEditorModel(initialDoc: EditableDoc, onChange: ((doc: Editabl
       cancel: cancelSimplify,
     },
     ops: {
+      pasteText,
       convertText,
       editNodes,
       exitNodes,

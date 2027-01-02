@@ -107,7 +107,7 @@ export function traceCenterline(input: CenterlineInput): { doc: EditableDoc; rep
   const none: CenterlineReport = { strokeWidth: 0, strokes: 0, fills: 0, junctions: 0, fillShare: 0, routed: 0 }
   if (inkPixels === 0) return { doc: empty, report: none }
 
-  onProgress?.(0.35, 'Finding the stroke centres')
+  onProgress?.(0.35, 'Finding the stroke centers')
   const dt = distanceTransform(ink, width, height)
   const skel = thinZhangSuen(ink, width, height)
   const g = skeletonGraph(skel, dt, width, height)

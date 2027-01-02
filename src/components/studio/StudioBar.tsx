@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Tooltip } from '../ui/Tooltip'
 
 /**
@@ -24,11 +24,37 @@ export function StudioDesktopToolbar({ children }: { children: ReactNode }) {
 }
 
 /** Sticky strip under the header: view-mode + tool + undo/redo + zoom. Scrolls
- *  horizontally rather than wrapping, so it never forces page width. */
+ *  horizontally rather than wrapping, so it never forces page width. Its scrollbar
+ *  is hidden, so the right edge fades while there is more to scroll to. */
 export function StudioTopBar({ children }: { children: ReactNode }) {
+  const stripRef = useRef<HTMLDivElement>(null)
+  const [more, setMore] = useState(false)
+  const update = useCallback(() => {
+    const el = stripRef.current
+    if (el) setMore(el.scrollWidth - el.clientWidth - el.scrollLeft > 2)
+  }, [])
+  // After every render: a control that appears moves the end without resizing the strip.
+  useLayoutEffect(update)
+  useEffect(() => {
+    window.addEventListener('resize', update)
+    return () => window.removeEventListener('resize', update)
+  }, [update])
+
   return (
-    <div className="@container no-scrollbar flex h-12 shrink-0 items-center gap-1.5 overflow-x-auto border-b border-line bg-surface px-2 lg:hidden">
-      {children}
+    <div className="relative shrink-0 border-b border-line bg-surface lg:hidden">
+      <div
+        ref={stripRef}
+        onScroll={update}
+        className="@container no-scrollbar flex h-12 items-center gap-1.5 overflow-x-auto whitespace-nowrap px-2 [&>*]:shrink-0"
+      >
+        {children}
+      </div>
+      <span
+        aria-hidden
+        className={`pointer-events-none absolute inset-y-0 right-0 w-10 bg-linear-to-l from-surface to-transparent transition-opacity ${
+          more ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
     </div>
   )
 }

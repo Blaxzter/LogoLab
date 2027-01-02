@@ -1451,7 +1451,7 @@ function AbAbout() {
         the row badge says which way every changed lane moved (red if any moved away from the art), and the summary line
         counts the lanes. <b>Order → Worst vs source first</b> puts the rows that moved furthest from the art at the
         top. Changes under ±{SOURCE_TIE_DE} ΔE are ties: the scoring size alone moves the mean that much. The mono lane
-        is stamped in black ink, as the tracer returns it, so its absolute number reads high on coloured ink; read its
+        is stamped in black ink, as the tracer returns it, so its absolute number reads high on colored ink; read its
         change, not its level.
       </p>
       <p className="mb-2 max-w-[96ch]">
@@ -1459,7 +1459,7 @@ function AbAbout() {
         toggle only picks which frozen pair is on screen (both panels always use the same setting; the input is one
         stored PNG either way). The <b>changed</b> verdict is not a mode at all: a stamp freezes <b>both</b> traces per
         case (gradients off and on), both are compared, and <b>whichever moved is what you see</b> — its snapshot pair
-        and its own diff heat, labelled with the setting, flat first. A case that moved in both shows two pairs and two
+        and its own diff heat, labeled with the setting, flat first. A case that moved in both shows two pairs and two
         heats; one that moved in neither shows the flat pair alone, because there is nothing to locate. The row badge
         always names the lane on screen (<i>changed · gradients</i>, <i>unchanged · showing flat</i>) — worth reading,
         because two different baselines can put two different lanes in front of you and a lane switch looks exactly like

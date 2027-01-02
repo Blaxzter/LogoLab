@@ -1,5 +1,6 @@
 import { useAppearance, useEnv } from '../../state/store'
 import { LogoMark } from './LogoMark'
+import { mockBrand } from './mock'
 
 /**
  * Full-width desktop website mock inside a browser window chrome.
@@ -34,7 +35,7 @@ export default function DesktopBrowser() {
   const heroFrom = dark ? '#1a1d26' : '#f1f2fb'
   const heroTo = dark ? '#0f1118' : '#e9eafb'
 
-  const domain = env.brandName.toLowerCase().replace(/\s+/g, '') + '.com'
+  const { name, slug } = mockBrand(env.brandName)
 
   // Neutral stage mat — pinned (not a shell token) so the scene reads
   // identically in app-light and app-dark.
@@ -66,7 +67,7 @@ export default function DesktopBrowser() {
           >
             <LogoMark size={16} showCard={app.cardInFlat} placeholder />
             <span className="truncate text-xs" style={{ color: addressText }}>
-              {domain}
+              {slug}.com
             </span>
           </div>
         </div>
@@ -76,20 +77,20 @@ export default function DesktopBrowser() {
           className="flex items-center justify-between px-6"
           style={{ height: 56, backgroundColor: navBg, borderBottom: `1px solid ${navBorder}` }}
         >
-          <div className="flex items-center gap-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
             <LogoMark size={28} showCard={app.cardInFlat} />
-            <span className="text-[15px] font-semibold tracking-tight" style={{ color: headline }}>
-              {env.brandName}
+            <span className="truncate text-[15px] font-semibold tracking-tight" style={{ color: headline }}>
+              {name}
             </span>
           </div>
-          <div className="flex items-center gap-5">
-            <nav className="hidden items-center gap-5 sm:flex">
+          <div className="flex shrink-0 items-center gap-5 pl-4">
+            <div className="hidden items-center gap-5 sm:flex">
               {['Features', 'Pricing', 'Docs'].map((link) => (
                 <span key={link} className="text-[13px] font-medium" style={{ color: navLink }}>
                   {link}
                 </span>
               ))}
-            </nav>
+            </div>
             <span
               className="rounded-full px-3.5 py-1.5 text-[13px] font-semibold text-white"
               style={{ backgroundColor: accent }}
@@ -102,9 +103,12 @@ export default function DesktopBrowser() {
         {/* Hero */}
         <div className="flex flex-col gap-6 px-8 py-9">
           <div className="flex max-w-[520px] flex-col gap-3.5">
-            <h1 className="text-[28px] font-bold leading-[1.12] tracking-tight" style={{ color: headline }}>
-              Build something brilliant with {env.brandName}.
-            </h1>
+            <p
+              className="text-balance break-words text-[28px] font-bold leading-[1.12] tracking-tight"
+              style={{ color: headline }}
+            >
+              Build something brilliant with {name}.
+            </p>
             <p className="text-[14px] leading-relaxed" style={{ color: subtext }}>
               The all-in-one platform that helps your team ship faster, stay aligned, and look effortlessly
               professional.

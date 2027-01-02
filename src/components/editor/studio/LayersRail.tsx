@@ -1,16 +1,18 @@
-// The left rail: the layers list and the layer operations that act on its selection.
+// The left rail: the layers list and the layer operations that act on its
+// selection. A phone shows the same panel in a sheet.
 
 import { ChevronsDown, ChevronsUp, Copy, Group as GroupIcon, Trash2, Ungroup } from '../../ui/icons'
 import type { EditableDoc } from '../../../lib/path/types'
-import type { DropSpot } from '../../../lib/editor/layerRows'
+import type { DropSpot, LayerNumbers } from '../../../lib/editor/layerRows'
 import { LayersTree } from '../LayersTree'
 import type { ActionReasons } from './actionReasons'
 import { BarBtn } from './EditorButtons'
+import { plural } from './EditorStatusBar'
 
-export interface LayersRailProps {
+export interface LayersPanelProps {
   /** Deferred document; every callback below must stay identity-stable for the memoized tree. */
   railDoc: EditableDoc
-  pathCount: number
+  layerNumbers: LayerNumbers
   selection: ReadonlySet<string>
   why: ActionReasons
   selectRows: (ids: ReadonlySet<string>) => void
@@ -29,9 +31,22 @@ export interface LayersRailProps {
   onRowMenu: (id: string, at: { x: number; y: number }, rename: () => void) => void
 }
 
-export function LayersRail({
+export function LayersRail({ pathCount, ...panel }: LayersPanelProps & { pathCount: number }) {
+  return (
+    <aside aria-label="Layers" className="flex w-56 shrink-0 flex-col border-r border-line bg-surface">
+      <div className="flex h-9 shrink-0 items-center justify-between border-b border-line px-3">
+        <h2 className="field-label">Layers</h2>
+        <span className="text-[0.68rem] text-muted">{plural(pathCount, 'path')}</span>
+      </div>
+      <LayersPanel {...panel} />
+    </aside>
+  )
+}
+
+/** The rail without its frame: a scrolling list over a pinned row of buttons, for a flex column. */
+export function LayersPanel({
   railDoc,
-  pathCount,
+  layerNumbers,
   selection,
   why,
   selectRows,
@@ -48,16 +63,13 @@ export function LayersRail({
   hoverId,
   onHover,
   onRowMenu,
-}: LayersRailProps) {
+}: LayersPanelProps) {
   return (
-    <aside className="hidden w-56 shrink-0 flex-col border-r border-line bg-surface md:flex">
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-line px-3">
-        <h3 className="field-label">Layers</h3>
-        <span className="text-[0.68rem] text-faint">{pathCount} paths</span>
-      </div>
+    <>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <LayersTree
           doc={railDoc}
+          numbers={layerNumbers}
           selection={selection}
           onSelect={selectRows}
           onToggleVisible={rowToggleVisible}
@@ -113,6 +125,6 @@ export function LayersRail({
           <Trash2 size={15} />
         </BarBtn>
       </div>
-    </aside>
+    </>
   )
 }

@@ -1,4 +1,5 @@
-// The right rail: the inspector over the selection, then the single-path operations.
+// The right rail: the inspector over the selection, then the single-path
+// operations. Below `lg` the same panel opens in a sheet.
 
 import type { EditableDoc, Stroke, TextData } from '../../../lib/path/types'
 import { TextPanel } from '../TextPanel'
@@ -71,30 +72,30 @@ const SAME: { what: SameWhat; label: string; note: string; icon: React.ReactNode
   {
     what: 'fill',
     label: 'Fill',
-    note: 'Selects every visible shape filled like the selected one (same colour, or the same gradient).',
+    note: 'Selects every visible shape filled like the selected one (same color, or the same gradient).',
     icon: <PaintBucket size={13} />,
   },
   {
     what: 'stroke',
     label: 'Stroke',
-    note: 'Selects every visible shape outlined in the same colour. Shapes without an outline match each other.',
+    note: 'Selects every visible shape outlined in the same color. Shapes without an outline match each other.',
     icon: <PenLine size={13} />,
   },
   {
     what: 'fillStroke',
     label: 'Fill & stroke',
-    note: 'Selects every visible shape with both the same fill and the same outline colour.',
+    note: 'Selects every visible shape with both the same fill and the same outline color.',
     icon: <Blend size={13} />,
   },
   {
     what: 'appearance',
     label: 'Appearance',
-    note: 'Fill, outline colour, outline width and both opacities must all match.',
+    note: 'Fill, outline color, outline width and both opacities must all match.',
     icon: <SwatchBook size={13} />,
   },
 ]
 
-export interface PropertiesRailProps {
+export interface PropertiesPanelProps {
   previewDoc: EditableDoc
   selection: ReadonlySet<string>
   selectedCount: number
@@ -125,10 +126,25 @@ export interface PropertiesRailProps {
   convertText: () => void
 }
 
-export function PropertiesRail({
+export function PropertiesRail(props: PropertiesPanelProps) {
+  return (
+    <aside
+      aria-label="Properties"
+      className="flex w-64 shrink-0 flex-col overflow-y-auto border-l border-line bg-surface"
+    >
+      <div className="flex h-9 shrink-0 items-center justify-between border-b border-line px-3">
+        <h2 className="field-label">Properties</h2>
+        {props.selection.size > 0 && <span className="text-[0.68rem] text-muted">{props.selectedCount} selected</span>}
+      </div>
+      <PropertiesPanel {...props} />
+    </aside>
+  )
+}
+
+/** The rail without its frame. */
+export function PropertiesPanel({
   previewDoc,
   selection,
-  selectedCount,
   box,
   why,
   commit,
@@ -151,13 +167,9 @@ export function PropertiesRail({
   baseLabel,
   text,
   convertText,
-}: PropertiesRailProps) {
+}: PropertiesPanelProps) {
   return (
-    <aside className="hidden w-64 shrink-0 flex-col overflow-y-auto border-l border-line bg-surface lg:flex">
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-line px-3">
-        <h3 className="field-label">Properties</h3>
-        {selection.size > 0 && <span className="text-[0.68rem] text-faint">{selectedCount} selected</span>}
-      </div>
+    <>
       {panelText && (
         <div className="border-b border-line p-3">
           <TextPanel data={panelText} text={text} onConvert={convertText} />
@@ -196,7 +208,7 @@ export function PropertiesRail({
       />
 
       <div className="border-t border-line p-3">
-        <h4 className="field-label mb-1.5">Shape</h4>
+        <h3 className="field-label mb-1.5">Shape</h3>
         <div className="flex items-center gap-0.5">
           {BOOLEANS.map((b) => (
             <BarBtn
@@ -215,14 +227,14 @@ export function PropertiesRail({
             <span className="mt-[3px] h-2 w-2 shrink-0 rounded-full" style={{ background: BASE }} />
             <span>
               Base: <span className="font-medium text-ink">{baseLabel}</span> (selected first). Subtract cuts the others
-              out of it, and the result keeps its colour.
+              out of it, and the result keeps its color.
             </span>
           </p>
         )}
       </div>
 
       <div className="border-t border-line p-3">
-        <h4 className="field-label mb-1.5">Select same</h4>
+        <h3 className="field-label mb-1.5">Select same</h3>
         <div className="grid grid-cols-2 gap-1">
           {SAME.map((s) => (
             <MiniBtn
@@ -238,7 +250,7 @@ export function PropertiesRail({
       </div>
 
       <div className="border-t border-line p-3">
-        <h4 className="field-label mb-1.5">Path</h4>
+        <h3 className="field-label mb-1.5">Path</h3>
         <div className="grid grid-cols-2 gap-1">
           <MiniBtn
             label="Reverse"
@@ -264,7 +276,7 @@ export function PropertiesRail({
           <MiniBtn
             label="Outline stroke"
             icon={<Brush size={13} />}
-            note="Turns each selected stroke into a filled shape of the area it paints, honouring its width, caps, joins and dashes. A path that also has a fill becomes a group of the fill and the outline."
+            note="Turns each selected stroke into a filled shape of the area it paints, with its width, caps, joins and dashes. A path that also has a fill becomes a group of the fill and the outline."
             onClick={doOutlineStroke}
             reason={why.outlineStroke}
           />
@@ -292,6 +304,6 @@ export function PropertiesRail({
           />
         </div>
       </div>
-    </aside>
+    </>
   )
 }

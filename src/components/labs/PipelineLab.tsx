@@ -154,7 +154,7 @@ export default function PipelineLab() {
             <Panel label="4 · regions (false)" note={`${s.regions} macro`} aspect={aspect} pixelated>
               <img src={s.segments} alt="" />
             </Panel>
-            <Panel label="4 · region fills" note="actual colours" aspect={aspect} pixelated>
+            <Panel label="4 · region fills" note="actual colors" aspect={aspect} pixelated>
               <img src={s.fills} alt="" />
             </Panel>
             <PaintModels paints={s.paints} />
@@ -198,7 +198,7 @@ function PipelineAbout() {
   return (
     <>
       <p className="mb-2 max-w-[96ch]">
-        The tracer is <b>structure-first</b>: it does not follow colour boundaries pixel by pixel. It first smooths the
+        The tracer is <b>structure-first</b>: it does not follow color boundaries pixel by pixel. It first smooths the
         image (Mumford–Shah), reads the discontinuities that survive, segments the result into macro-regions, and only
         then fits a paint model and a curve to each region. Each panel is one of those steps, in order.
       </p>

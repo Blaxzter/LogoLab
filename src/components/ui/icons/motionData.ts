@@ -4185,14 +4185,14 @@ export const WandSparkles: MotionIconData = {
     },
     sparkleA: {
       initial: {
-        scale: 0,
-        opacity: 0,
-        rotate: -45,
+        scale: 1,
+        opacity: 1,
+        rotate: 0,
       },
       animate: {
-        scale: [0, 1.3, 1],
-        opacity: [0, 1, 1],
-        rotate: [-45, 0, 0],
+        scale: [1, 0, 1.3, 1],
+        opacity: [1, 0, 1, 1],
+        rotate: [0, -45, 0, 0],
         transition: {
           duration: 0.45,
           delay: 0.15,
@@ -4202,14 +4202,14 @@ export const WandSparkles: MotionIconData = {
     },
     sparkleB: {
       initial: {
-        scale: 0,
-        opacity: 0,
-        rotate: -45,
+        scale: 1,
+        opacity: 1,
+        rotate: 0,
       },
       animate: {
-        scale: [0, 1.3, 1],
-        opacity: [0, 1, 1],
-        rotate: [-45, 0, 0],
+        scale: [1, 0, 1.3, 1],
+        opacity: [1, 0, 1, 1],
+        rotate: [0, -45, 0, 0],
         transition: {
           duration: 0.45,
           delay: 0.35,
@@ -4219,14 +4219,14 @@ export const WandSparkles: MotionIconData = {
     },
     sparkleC: {
       initial: {
-        scale: 0,
-        opacity: 0,
-        rotate: -45,
+        scale: 1,
+        opacity: 1,
+        rotate: 0,
       },
       animate: {
-        scale: [0, 1.3, 1],
-        opacity: [0, 1, 1],
-        rotate: [-45, 0, 0],
+        scale: [1, 0, 1.3, 1],
+        opacity: [1, 0, 1, 1],
+        rotate: [0, -45, 0, 0],
         transition: {
           duration: 0.45,
           delay: 0.55,

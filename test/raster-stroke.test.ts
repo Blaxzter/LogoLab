@@ -8,6 +8,9 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { Resvg } from '@resvg/resvg-js'
+import { serializeDoc } from '../src/lib/path/model.ts'
+import { decodePng } from '../src/lib/png/decode.ts'
 import { rasterizeDoc } from '../src/lib/render/raster.ts'
 import type { EditableDoc, PathItem, PathNode } from '../src/lib/path/types.ts'
 
@@ -99,4 +102,29 @@ test('a closed stroked square is a hollow frame; a filled path with a stroke pai
   // Interior red, edge blue.
   assert.deepEqual([buf[(32 * 64 + 32) * 4], buf[(32 * 64 + 32) * 4 + 2]], [255, 0])
   assert.deepEqual([buf[(32 * 64 + 16) * 4], buf[(32 * 64 + 16) * 4 + 2]], [0, 255])
+})
+
+test('dashes are painted where a browser paints them', () => {
+  const curve: PathNode[] = [
+    { x: 8, y: 50, hIn: null, hOut: { x: 10, y: 5 }, kind: 'smooth' },
+    { x: 56, y: 40, hIn: { x: 40, y: 2 }, hOut: null, kind: 'smooth' },
+  ]
+  const square = [node(14, 14), node(50, 14), node(50, 50), node(14, 50)]
+  const cases: [string, PathItem, number[]][] = [
+    ['a slope', stroke('a', [node(6, 8), node(58, 47)], 5), [7, 4]],
+    ['a curve', stroke('c', curve, 4), [6.3, 3.1]],
+    ['round caps', stroke('r', curve, 3, 'round'), [5, 6]],
+    ['a square, round its corners', stroke('s', square, 4, 'butt', 'miter', true), [11, 5]],
+    ['three numbers run twice', stroke('t', [node(4, 30), node(60, 30)], 6), [9, 3, 4]],
+    ['no length at all is solid', stroke('z', [node(4, 30), node(60, 30)], 6), [0, 0]],
+  ]
+  for (const [name, item, dash] of cases) {
+    const d = doc([{ ...item, stroke: { ...item.stroke!, dash } }])
+    const ours = rasterizeDoc(d, 64, 64)
+    const svg = serializeDoc(d).replace(/(<svg[^>]*>)/, '$1<rect width="64" height="64" fill="#fff"/>')
+    const theirs = decodePng(new Resvg(svg).render().asPng()).data
+    let off = 0
+    for (let i = 0; i < 64 * 64; i++) off = Math.max(off, Math.abs(ours[i * 4] - theirs[i * 4]))
+    assert.ok(off <= 64, `${name}: ${off}/255 apart at the worst pixel`)
+  }
 })

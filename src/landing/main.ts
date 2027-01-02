@@ -61,6 +61,15 @@ const loadSvg = (t: Tile) => {
   return p
 }
 
+/** Each set's corpus in the benchmark, which shows a tile next to the other tracers' output. */
+const CORPUS: Record<SetKey, string> = {
+  logo: 'logos-cc0',
+  emoji: 'svgemoji-v0',
+  line: 'strokes-oss',
+  fluent: 'fluent2',
+  shapes: 'truth0',
+}
+
 const SET_NAMES: Record<SetKey, string> = {
   logo: 'Logos',
   emoji: 'Emoji',
@@ -86,6 +95,33 @@ const SPECIMENS = [
   'fluent-fluent-moose-flat',
 ]
 
+/** How tall the wall is at a tile size: its rows, the room under the toolbar, the bottom margin. */
+const gridHeight = (tiles: number, cols: number, tile: number, pad: number) =>
+  Math.ceil(tiles / cols) * (tile + 1) + 1 + pad + 48
+
+/**
+ * The wall's layout for `tiles` tiles, and the stage's height with it. Called once before the
+ * tiles have arrived, with the count the page was written with: the browser jumps to #tools or
+ * back to where a visitor was as soon as it can, and a stage that grew after that would leave
+ * them a thousand pixels off.
+ */
+function layStage(tiles: number) {
+  const root = $('#wall')
+  const pin = $('#stage-pin')
+  const view = $('#wall-view')
+  const barH = $('.bar')?.offsetHeight ?? 56
+  document.documentElement.style.setProperty('--bar-h', `${barH}px`)
+  const w = view.clientWidth
+  const cols = Math.min(34, Math.max(7, Math.round(w / (matchMedia('(hover: none)').matches ? 46 : 54))))
+  const fit = (w - cols - 1) / cols
+  const pad = ($('#wall-tools')?.offsetHeight ?? 56) + 8
+  const h = pin.clientHeight
+  const T = Math.round(h * 0.75)
+  const R = Math.max(gridHeight(tiles, cols, fit, pad) - view.clientHeight, Math.round(h * 0.6))
+  root.style.height = `${h + T + R}px`
+  return { cols, fit, pad, T, R, start: root.getBoundingClientRect().top + scrollY - barH }
+}
+
 /**
  * One sticky screen and the page scroll that drives it:
  *   [0, T)       the hero fades and lifts away, the wall sharpens and zooms in to 1:1
@@ -94,16 +130,14 @@ const SPECIMENS = [
  * own; vertical is always the page's, so a wheel, a touchpad and a phone all just scroll.
  */
 function stage(wallData: WallData) {
-  const root = $('#wall')
   const pin = $('#stage-pin')
   const view = $('#wall-view')
   const grid = $('#wall-grid')
   const pct = $<HTMLOutputElement>('#wall-pct')
   const chip = $('#wall-chip')
-  if (!root || !pin || !view || !grid) return
+  const hero = $('.hero')
+  const tools = $('#wall-tools')
   const open = inspector(wallData)
-  const bar = $('.bar')
-  const touch = matchMedia('(hover: none)').matches
 
   let cols = 20
   let fit = 52
@@ -118,26 +152,17 @@ function stage(wallData: WallData) {
   let live = false
   let pad = 64
 
-  const shown = () => [...(grid.children as HTMLCollectionOf<HTMLElement>)].filter((t) => !t.hidden).length
+  /** The tiles the filter leaves, in order. */
+  let shown: HTMLElement[] = []
   const tileAt = (zz: number) => fit * zz
   const gridW = (zz: number) => cols * (tileAt(zz) + 1) + 1
-  const gridH = (zz: number) => Math.ceil(shown() / cols) * (tileAt(zz) + 1) + 1 + pad + 48
+  const gridH = (zz: number) => gridHeight(shown.length, cols, tileAt(zz), pad)
   const maxSx = () => Math.max(0, gridW(z) - view.clientWidth)
   const maxSy = (zz = z) => Math.max(0, gridH(zz) - view.clientHeight)
 
   const measure = () => {
-    const barH = bar?.offsetHeight ?? 56
-    document.documentElement.style.setProperty('--bar-h', `${barH}px`)
-    const w = view.clientWidth
-    cols = Math.min(34, Math.max(7, Math.round(w / (touch ? 46 : 54))))
-    fit = (w - cols - 1) / cols
-    pad = ($('#wall-tools')?.offsetHeight ?? 56) + 8
+    ;({ cols, fit, pad, T, R, start } = layStage(shown.length))
     grid.style.setProperty('--pad', `${pad}px`)
-    const h = pin.clientHeight
-    T = Math.round(h * 0.75)
-    R = Math.max(maxSy(1), Math.round(h * 0.6))
-    root.style.height = `${h + T + R}px`
-    start = root.getBoundingClientRect().top + scrollY - barH
   }
 
   const layout = () => {
@@ -162,6 +187,9 @@ function stage(wallData: WallData) {
     }
     live = p > 0.45
     pin.classList.toggle('is-past', live)
+    // Behind the hero the wall can be neither seen nor clicked, so Tab must not go there.
+    view.inert = !live
+    tools.inert = p <= 0.985
   }
   let queued = false
   const schedule = () => {
@@ -181,6 +209,7 @@ function stage(wallData: WallData) {
     b.className = 'tile'
     b.dataset.i = String(i)
     b.dataset.set = tile.set
+    b.tabIndex = -1
     b.setAttribute('aria-label', `${tile.title}, ${SET_NAMES[tile.set].toLowerCase()}`)
     const img = document.createElement('img')
     img.alt = ''
@@ -194,6 +223,7 @@ function stage(wallData: WallData) {
     frag.append(b)
   }
   grid.replaceChildren(frag)
+  shown = [...(grid.children as HTMLCollectionOf<HTMLElement>)]
   measure()
   layout()
   frame()
@@ -209,9 +239,71 @@ function stage(wallData: WallData) {
   for (const a of document.querySelectorAll<HTMLAnchorElement>('a[href="#wall"]')) {
     a.addEventListener('click', (e) => {
       e.preventDefault()
-      window.scrollTo({ top: wallTop(), behavior: reduceMotion ? 'auto' : 'smooth' })
+      // From the keyboard the focus goes along, and the wall has to be in front to take it.
+      if (e.detail === 0) {
+        scrollToY(wallTop())
+        frame()
+        current.focus({ preventScroll: true })
+      } else window.scrollTo({ top: wallTop(), behavior: reduceMotion ? 'auto' : 'smooth' })
     })
   }
+  // The section starts with the hero, so arriving at /#wall from another page needs the same.
+  const arrival = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
+  if (location.hash === '#wall' && arrival?.type === 'navigate') {
+    scrollToY(wallTop())
+    // The browser goes on correcting its own jump until the page has loaded.
+    if (document.readyState !== 'complete') addEventListener('load', () => scrollToY(wallTop()), { once: true })
+  }
+  // The hero's links stay in the page while the wall is in front of them: Shift+Tab to one
+  // brings the hero back, so the focus is never on something faded out.
+  hero.addEventListener('focusin', () => {
+    if (live) scrollToY(0)
+  })
+
+  // The wall is ONE Tab stop: 644 of them would stand between the hero and the rest of the
+  // page. The arrows move along it, Home and End go to its ends.
+  let current = shown[0]
+  const setCurrent = (tile: HTMLElement) => {
+    current.tabIndex = -1
+    current = tile
+    tile.tabIndex = 0
+  }
+  setCurrent(shown[0])
+  /** Scrolls the wall, by the page and by `sx`, until a tile is clear of the toolbar and the hint. */
+  const reveal = (tile: HTMLElement) => {
+    const i = shown.indexOf(tile)
+    const size = tileAt(z) + 1
+    const x = (i % cols) * size
+    const y = Math.floor(i / cols) * size
+    sx = Math.min(x, Math.max(sx, x + size + 1 - view.clientWidth))
+    const my = maxSy()
+    // Where the page says the wall is: a Tab into it has already moved view.scrollTop.
+    const at = Math.min(1, Math.max(0, (scrollY - wallTop()) / R))
+    const sy = Math.min(y, Math.max(at * my, y + pad + size + 64 - view.clientHeight))
+    scrollToY(wallTop() + (my > 0 ? Math.min(1, sy / my) : at) * R)
+    frame()
+  }
+  grid.addEventListener('focusin', (e) => {
+    const tile = e.target as HTMLElement
+    setCurrent(tile)
+    if (tile.matches(':focus-visible')) reveal(tile)
+  })
+  grid.addEventListener('keydown', (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+    const i = shown.indexOf(current)
+    const last = shown.length - 1
+    const to: Record<string, number> = {
+      ArrowLeft: i - 1,
+      ArrowRight: i + 1,
+      ArrowUp: i - cols,
+      ArrowDown: Math.floor(i / cols) < Math.floor(last / cols) ? Math.min(last, i + cols) : i,
+      Home: 0,
+      End: last,
+    }
+    if (!(e.key in to)) return
+    e.preventDefault()
+    shown[to[e.key]]?.focus({ preventScroll: true })
+  })
 
   /** Zoom keeping the point under (cx, cy) of the view where it is. */
   const zoomTo = (next: number, cx = view.clientWidth / 2, cy = view.clientHeight / 2) => {
@@ -239,6 +331,8 @@ function stage(wallData: WallData) {
       for (const o of chips.querySelectorAll('.chip')) o.setAttribute('aria-pressed', String(o === c))
       const set = c.dataset.set
       for (const t of grid.children as HTMLCollectionOf<HTMLElement>) t.hidden = set !== 'all' && t.dataset.set !== set
+      shown = [...(grid.children as HTMLCollectionOf<HTMLElement>)].filter((t) => !t.hidden)
+      setCurrent(shown[0])
       sx = 0
       measure()
       layout()
@@ -310,13 +404,15 @@ function stage(wallData: WallData) {
     view.addEventListener('pointercancel', up)
   })
   grid.addEventListener('click', (e) => {
-    if (dragged) {
+    if (dragged && e.detail) {
       dragged = false
       return
     }
     if (!live) return
     const tile = (e.target as HTMLElement).closest<HTMLElement>('.tile')
-    if (tile) void open(wallData.tiles[Number(tile.dataset.i)])
+    if (!tile) return
+    setCurrent(tile)
+    void open(wallData.tiles[Number(tile.dataset.i)])
   })
 }
 
@@ -532,6 +628,7 @@ function inspector(wall: WallData) {
   const zoomOut = $<HTMLOutputElement>('#insp-zoom-out')
   const nodes = $<HTMLInputElement>('#insp-nodes')
   const dl = $<HTMLAnchorElement>('#insp-dl')
+  const cases = $<HTMLAnchorElement>('#insp-cases')
   const urls: string[] = []
 
   // The slider is logarithmic: every step doubles alike, from 1× to the last pixel.
@@ -539,6 +636,7 @@ function inspector(wall: WallData) {
   const showZoom = (z: number) => {
     zoom.value = String(Math.log2(z))
     zoomOut.value = `${z.toFixed(1).replace(/\.0$/, '')}×`
+    zoom.setAttribute('aria-valuetext', zoomOut.value)
   }
   cmp.onZoom = showZoom
   zoom.addEventListener('input', () => cmp.setZoom(2 ** Number(zoom.value)))
@@ -573,11 +671,14 @@ function inspector(wall: WallData) {
     )
     const shown = tile.shown < tile.traced ? ` The PNG is shown at ${tile.shown} px here.` : ''
     $('#insp-note').textContent =
-      `Traced from a ${tile.traced} px PNG in benchmark run ${wall.run}, with the settings the benchmark uses for LogoLab.${shown} Mean ΔE is the average colour difference between the rendered SVG and that PNG; 0 is identical.`
+      `Traced from a ${tile.traced} px PNG in benchmark run ${wall.run}, with the settings the benchmark uses for LogoLab.${shown} Mean ΔE is the average color difference between the rendered SVG and that PNG; 0 is identical.`
     const mark = tile.set === 'logo' ? ` The mark is a trademark of its owner, shown here as test material only.` : ''
     $('#insp-credit').textContent = src ? `Source art: ${src.name} © ${src.by}, ${src.licence}.${mark}` : ''
     dl.href = svgFile(tile)
     dl.download = `${tile.id}.svg`
+    // A tile is `<set>-<case>` (scripts/gen-wall.mjs).
+    const q = tile.id.slice(tile.set.length + 1)
+    cases.href = `/labs/bench/cases?${new URLSearchParams({ corpus: CORPUS[tile.set], q })}`
 
     if (!dialog.open) dialog.showModal()
     cmp.setZoom(1)
@@ -618,6 +719,7 @@ document.addEventListener('dragstart', (e) => {
   if ((e.target as Element | null)?.closest?.('.cmp, .wall__view, .stk')) e.preventDefault()
 })
 
+layStage(Number($('[data-count]').textContent))
 data.then(
   (w) => {
     stage(w)
@@ -634,6 +736,7 @@ data.then(
     }
   },
   () => {
+    $('#wall').style.height = ''
     const cue = $('#stage-cue')
     if (cue) cue.textContent = 'The wall could not be loaded. Reload to try again.'
   },

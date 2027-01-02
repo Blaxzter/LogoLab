@@ -1,9 +1,9 @@
-import { useRef, useState } from 'react'
+import { useRef } from 'react'
 import type { ReactNode } from 'react'
 import { Loader2 } from '../ui/icons'
 import { useLogoUpload } from '../../hooks/useLogoUpload'
 import { ExampleGrid } from './ExamplesDialog'
-import { ReportFailureLink } from '../report/ReportIssue'
+import { UploadError } from './UploadError'
 
 /**
  * The big, full-width drop zone the Cleanup / Vectorize / Export panels show
@@ -12,8 +12,7 @@ import { ReportFailureLink } from '../report/ReportIssue'
  * uploader. Shares its intake logic with the sidebar via {@link useLogoUpload}.
  */
 export function PanelEmptyState({ icon, title, subtitle }: { icon: ReactNode; title: string; subtitle: string }) {
-  const { handleFile, loading, error, failure } = useLogoUpload()
-  const [dragging, setDragging] = useState(false)
+  const { handleFile, loading, error, failure, dragging, dropProps } = useLogoUpload()
   const inputRef = useRef<HTMLInputElement>(null)
 
   return (
@@ -21,16 +20,7 @@ export function PanelEmptyState({ icon, title, subtitle }: { icon: ReactNode; ti
       <button
         type="button"
         onClick={() => inputRef.current?.click()}
-        onDragOver={(e) => {
-          e.preventDefault()
-          setDragging(true)
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={(e) => {
-          e.preventDefault()
-          setDragging(false)
-          handleFile(e.dataTransfer.files?.[0])
-        }}
+        {...dropProps}
         className={`flex w-full flex-col items-center justify-center gap-4 rounded-xl border-2 border-dashed px-6 py-20 text-center transition-colors ${
           dragging
             ? 'border-accent bg-accent-soft'
@@ -53,14 +43,7 @@ export function PanelEmptyState({ icon, title, subtitle }: { icon: ReactNode; ti
         </div>
       </button>
 
-      {error && (
-        <p className="flex items-center gap-2 text-sm text-bad">
-          {error}
-          {/* Only for thrown errors; a validation message like "please drop an
-              image file" isn't worth reporting. */}
-          {failure != null && <ReportFailureLink what="the uploader" error={failure} />}
-        </p>
-      )}
+      <UploadError error={error} failure={failure} className="text-center text-sm" />
 
       <div className="w-full">
         <div className="mb-3 flex items-center gap-3">

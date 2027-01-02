@@ -231,6 +231,21 @@ test('featherAlpha softens a hard alpha step into a transition band; RGB untouch
   assert.deepEqual([m.data[o], m.data[o + 1], m.data[o + 2]], [90, 100, 110])
 })
 
+test('featherAlpha never shows the removed background: the soft half takes the cutout color', () => {
+  // Red logo, white background keyed out (alpha 0, RGB still white), one mixed edge column.
+  const W = 32
+  const H = 8
+  const m = img(W, H, (x) => (x < 16 ? [200, 0, 0, 255] : x === 16 ? [228, 128, 128, 120] : [255, 255, 255, 0]))
+  featherAlpha(m, 2)
+  const at = (x: number) => Array.from(m.data.subarray((4 * W + x) * 4, (4 * W + x) * 4 + 4))
+  assert.ok(at(18)[3] > 0, 'the feather reaches past the edge')
+  for (let x = 16; x < W; x++) {
+    const [r, g, b, a] = at(x)
+    if (a > 8) assert.ok(r < 215 && g < 60 && b < 60, `x=${x} is ${[r, g, b, a]}`)
+  }
+  assert.deepEqual(at(12).slice(0, 3), [200, 0, 0], 'opaque pixels keep their color')
+})
+
 /* --------------------------------------------------------------- alphaBounds */
 
 test('alphaBounds returns null for a fully transparent image', () => {

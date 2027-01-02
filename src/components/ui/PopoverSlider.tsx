@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { ReactNode } from 'react'
+import { useDialogFocus } from '../../hooks/useDialogFocus'
 import { Tooltip } from './Tooltip'
 
 const POPOVER_W = 56
@@ -45,6 +46,7 @@ export function PopoverSlider({
   const popRef = useRef<HTMLDivElement>(null)
   const trackRef = useRef<HTMLDivElement>(null)
   const dragging = useRef(false)
+  useDialogFocus(popRef, open && pos !== null, { modal: false })
 
   // Drive the value from the pointer's Y ourselves. A CSS-rotated native range
   // hit-tests the initial tap but doesn't track a touch *drag* back through the
@@ -97,7 +99,7 @@ export function PopoverSlider({
 
   return (
     <>
-      <Tooltip label={title}>
+      <Tooltip label={open ? '' : title}>
         <button
           ref={btnRef}
           type="button"
@@ -153,7 +155,9 @@ export function PopoverSlider({
                   dragging.current = false
                 }}
                 aria-label={title}
-                className="absolute left-1/2 top-1/2 h-1.5 w-32 -translate-x-1/2 -translate-y-1/2 -rotate-90 cursor-pointer touch-none appearance-none rounded-full bg-line-strong"
+                aria-valuetext={valueText}
+                data-autofocus
+                className="absolute left-1/2 top-1/2 h-1.5 w-32 -translate-x-1/2 -translate-y-1/2 -rotate-90 cursor-pointer touch-none appearance-none rounded-full bg-control"
               />
             </div>
           </div>,

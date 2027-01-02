@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import type { ReactNode } from 'react'
 import { X } from './icons'
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock'
+import { useDialogFocus } from '../../hooks/useDialogFocus'
 import { Tooltip } from './Tooltip'
 
 /** Written out in full so Tailwind's scanner sees each class as a literal. */
@@ -41,6 +42,8 @@ export function Sheet({
 }) {
   const hidden = HIDE_FROM[hideFrom]
   useBodyScrollLock(open)
+  const panelRef = useRef<HTMLDivElement>(null)
+  useDialogFocus(panelRef, open)
 
   // Escape closes.
   useEffect(() => {
@@ -89,12 +92,17 @@ export function Sheet({
         }`}
       />
       <div
+        ref={panelRef}
+        tabIndex={-1}
         role="dialog"
-        aria-modal="true"
+        aria-modal={open}
         aria-label={title}
         aria-hidden={!open}
         inert={!open}
-        className={`fixed z-50 flex flex-col border-line bg-surface shadow-xl transition-transform duration-300 ease-in-out ${hidden} ${panelGeom} ${className}`}
+        className={`fixed z-50 flex flex-col border-line bg-surface outline-none transition-transform duration-300 ease-in-out ${hidden} ${panelGeom} ${
+          // Parked just past the edge, so its shadow would fall back into the page.
+          open ? 'shadow-xl' : ''
+        } ${className}`}
       >
         {isBottom && (
           <div

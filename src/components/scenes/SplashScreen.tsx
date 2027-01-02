@@ -1,5 +1,6 @@
 import { useAppearance, useEnv } from '../../state/store'
 import { LogoMark } from './LogoMark'
+import { mockBrand } from './mock'
 import { bestTextColor } from '../../lib/colorUtils'
 
 /**
@@ -14,6 +15,7 @@ export default function SplashScreen() {
   const env = useEnv()
 
   const dark = env.theme === 'dark'
+  const { name } = mockBrand(env.brandName)
   const textColor = bestTextColor(env.pageBg)
   // Subtle vignette: deepen the corners; darker theme gets a stronger fade.
   const vignette = dark
@@ -59,8 +61,11 @@ export default function SplashScreen() {
           {/* Centered subject */}
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 px-6">
             <LogoMark size={100} showCard={app.cardInFlat} />
-            <span className="text-[19px] font-semibold tracking-tight" style={{ color: textColor }}>
-              {env.brandName}
+            <span
+              className="max-w-full text-balance break-words text-center text-[19px] font-semibold leading-tight tracking-tight"
+              style={{ color: textColor }}
+            >
+              {name}
             </span>
           </div>
 
@@ -72,8 +77,11 @@ export default function SplashScreen() {
                 style={{ width: '40%', backgroundColor: bar }}
               />
             </div>
-            <span className="text-[10px] font-medium tracking-wide" style={{ color: textColor, opacity: 0.45 }}>
-              from {env.brandName}
+            <span
+              className="max-w-full truncate text-[10px] font-medium tracking-wide"
+              style={{ color: textColor, opacity: 0.45 }}
+            >
+              from {name}
             </span>
           </div>
         </div>

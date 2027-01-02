@@ -51,6 +51,7 @@ export function CleanupToolbar({
   return (
     <StudioDesktopToolbar>
       <Segmented<ViewMode>
+        ariaLabel="View"
         value={viewMode}
         onChange={onViewMode}
         options={[
@@ -75,7 +76,8 @@ export function CleanupToolbar({
             max={100}
             value={ghostOpacity}
             onChange={(e) => onGhostOpacity(Number(e.target.value))}
-            className="h-1.5 w-28 cursor-pointer appearance-none rounded-full bg-line-strong"
+            aria-valuetext={`${ghostOpacity}%`}
+            className="h-1 w-16 cursor-pointer appearance-none rounded-full bg-control @min-[50rem]:w-28"
           />
         </label>
       )}
@@ -101,7 +103,7 @@ export function CleanupToolbar({
             formats={false}
             toggles={exportToggles}
             disabled={aiBusy || !ready}
-            className="btn btn-secondary -ml-px h-8 rounded-l-none px-1"
+            className="btn btn-secondary -ml-px h-8 min-w-6 rounded-l-none px-1"
           >
             <ChevronDown size={13} />
           </FormatMenu>
@@ -133,6 +135,7 @@ export function CleanupTopStrip({
   return (
     <StudioTopBar>
       <Segmented<ViewMode>
+        ariaLabel="View"
         value={view}
         onChange={onViewMode}
         options={[

@@ -41,7 +41,7 @@ export const ROUTE_PAGES: RoutePage[] = [
     intro:
       'Convert a PNG, JPG or WebP logo or icon into a clean, editable SVG, right in your browser. No upload, no sign-up, no watermark, free and open source (MIT).',
     points: [
-      '<strong>Vectorize:</strong> real tracing (region segmentation and curve fitting), not an image embedded in an SVG. Flat colour, one-ink and gradient art; line art comes back as strokes.',
+      '<strong>Vectorize:</strong> real tracing (region segmentation and curve fitting), not an image embedded in an SVG. Flat color, one-ink and gradient art; line art comes back as strokes.',
       '<strong>Clean up:</strong> remove a baked-in background with a flood fill, brushes or an in-browser AI cutout.',
       '<strong>Edit:</strong> a built-in SVG editor with node editing, booleans and live text.',
       '<strong>Preview:</strong> see the logo on devices, websites, browser tabs, app stores and avatars, from 16px up.',
@@ -53,15 +53,15 @@ export const ROUTE_PAGES: RoutePage[] = [
     nav: 'PNG to SVG',
     title: 'Free PNG to SVG converter — vectorize a logo online | LogoLab',
     description:
-      'Convert PNG, JPG or WebP to a clean SVG in your browser. Real tracing with sharp corners and shared edges, colour, one-ink and gradient modes, line art as strokes. No upload, no watermark, free.',
+      'Convert PNG, JPG or WebP to a clean SVG in your browser. Real tracing with sharp corners and shared edges, color, one-ink and gradient modes, line art as strokes. No upload, no watermark, free.',
     h1: 'Convert PNG or JPG to SVG — free, in your browser',
     intro:
       'Drop in a logo or icon and get an editable vector back. The image never leaves your device: the tracer runs locally in a Web Worker.',
     points: [
       'Real vectorization: region segmentation and curve fitting, so the SVG scales and stays small. Not a bitmap wrapped in an SVG.',
-      'Neighbouring colours share one edge, so there are no hairline gaps between shapes.',
-      'Flat colour, one-ink (mono) and gradient modes, picked for you from the image.',
-      'Line art and icons can come back as stroked centrelines instead of outlines.',
+      'Neighboring colors share one edge, so there are no hairline gaps between shapes.',
+      'Flat color, one-ink (mono) and gradient modes, picked for you from the image.',
+      'Line art and icons can come back as stroked centerlines instead of outlines.',
       '“Find best settings” traces several candidates and keeps the one closest to your image.',
       'A difference view shows exactly where the trace departs from the original, with a ΔE score.',
     ],
@@ -71,14 +71,14 @@ export const ROUTE_PAGES: RoutePage[] = [
     nav: 'Remove background',
     title: 'Remove a logo background online — free, no upload | LogoLab',
     description:
-      'Remove the background from a logo or AI-generated icon in your browser: one-click AI cutout, magic wand, key out a colour, erase and restore brushes. Nothing is uploaded.',
+      'Remove the background from a logo or AI-generated icon in your browser: one-click AI cutout, magic wand, key out a color, erase and restore brushes. Nothing is uploaded.',
     h1: 'Remove the background from a logo — free, in your browser',
     intro:
       'For AI-generated icons and logos that come with a baked-in background. Everything runs on your device, including the AI model.',
     points: [
       'Auto-remove floods the background from the corners in one click.',
       'AI auto-remove runs a segmentation model (RMBG-1.4) in the browser for hard backgrounds and enclosed holes.',
-      'Magic wand, remove-by-colour, and erase / restore brushes for the leftovers.',
+      'Magic wand, remove-by-color, and erase / restore brushes for the leftovers.',
       'Tolerance, edge softness and defringe for clean anti-aliased edges; full undo and redo.',
     ],
   },
@@ -123,8 +123,8 @@ export const ROUTE_PAGES: RoutePage[] = [
     points: [
       'favicon.ico, 16–48px favicon PNGs and apple-touch-icon.',
       'PWA manifest icons, including maskable icons with a safe zone.',
-      'Android launcher icons.',
-      'Built from the vector, so small sizes stay crisp.',
+      'Android home screen icons for installed web apps.',
+      'From an SVG, every size stays crisp.',
     ],
   },
   {
@@ -138,7 +138,7 @@ export const ROUTE_PAGES: RoutePage[] = [
     points: [
       'Your logo composited into real device screenshots, a website nav, browser tabs and an app store listing.',
       'A size and contrast matrix from 16 to 128px on light and dark backgrounds.',
-      'Background card and recolour tools for marks that disappear on white.',
+      'Background card and recolor tools for marks that disappear on white.',
     ],
   },
   {
@@ -146,15 +146,15 @@ export const ROUTE_PAGES: RoutePage[] = [
     nav: 'How the vectorizer works',
     title: 'How the vectorizer works: regions, shared edges, arcs | LogoLab',
     description:
-      'LogoLab traces flat icons with explicit rules (shared edges, sub-pixel edges, corners, junctions) instead of a trained model. Each one is switched off here and measured on 100 held-out emoji.',
+      'LogoLab traces flat icons with explicit rules (shared edges, sub-pixel edges, corners, junctions) instead of a trained model. Each one is switched off here and measured on 100 benchmark emoji.',
     h1: 'How the vectorizer works',
     intro:
       'LogoLab tries to recover the drawing a picture was made from. Every step is an explicit rule, and this page switches the main ones off to show what they do.',
     points: [
-      'Pixels are grouped into regions by flat colour, by an ink cut, or by a smoothness segmentation for gradients.',
+      'Pixels are grouped into regions by flat color, by an ink cut, or by a smoothness segmentation for gradients.',
       'Every boundary between two regions is one shared edge, so shapes cannot leave gaps or overlap.',
       'Edges are placed between pixels using the anti-aliasing, then fitted as lines, tangent arcs and curves.',
-      'Each rule is measured by switching it off and re-running the benchmark on 100 held-out emoji.',
+      'Each rule is measured by switching it off and re-running the benchmark on its 100 emoji.',
     ],
   },
   {

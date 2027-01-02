@@ -4,6 +4,7 @@ import { ArrowRight, FlaskConical } from '../ui/icons'
 import { Link } from 'react-router-dom'
 import { LAB_VIEWS } from './navItems'
 import { Tooltip } from '../ui/Tooltip'
+import { useDialogFocus } from '../../hooks/useDialogFocus'
 
 const POPOVER_W = 320
 
@@ -20,6 +21,8 @@ export function LabPopover() {
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
   const btnRef = useRef<HTMLButtonElement>(null)
   const popRef = useRef<HTMLDivElement>(null)
+  // Not before `pos`: until then there is no card to focus.
+  useDialogFocus(popRef, open && pos !== null, { modal: false })
 
   useLayoutEffect(() => {
     if (!open) return
@@ -77,9 +80,10 @@ export function LabPopover() {
         createPortal(
           <div
             ref={popRef}
+            tabIndex={-1}
             role="dialog"
             aria-label="Dev views"
-            className="fixed z-[55] rounded-xl border border-line bg-surface p-2 shadow-lg"
+            className="fixed z-[55] rounded-xl border border-line bg-surface p-2 shadow-lg outline-none"
             style={{ left: pos.left, top: pos.top, width: POPOVER_W }}
           >
             <div className="px-2 pb-1.5 pt-1">

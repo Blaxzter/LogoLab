@@ -12,6 +12,8 @@ export interface AiProgress {
   phase: 'download' | 'process'
   /** 0–100 download percentage (download phase only). */
   percent?: number
+  /** Bytes known so far, across all files (download phase only). */
+  total?: number
   /** Current file being fetched (download phase only). */
   file?: string
   /** Backend that actually ran the model — set once a device is confirmed. */
@@ -91,6 +93,7 @@ function loadModel(device: Device, onProgress?: (p: AiProgress) => void) {
           onProgress?.({
             phase: 'download',
             percent: total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : undefined,
+            total,
             file: p.file,
           })
         } else if (typeof p.progress === 'number') {

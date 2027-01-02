@@ -45,6 +45,37 @@ export function HighlightOverlay({ items, r }: { items: PathItem[]; r: ToUnits }
   )
 }
 
+/**
+ * The selection: each selected path or picked shape outlined in the accent over a
+ * white halo, with a light tint, so several picked shapes read at a glance and the
+ * art's own colour still shows through.
+ */
+export function SelectionOverlay({ items, r }: { items: PathItem[]; r: ToUnits }) {
+  return (
+    <g style={{ pointerEvents: 'none' }}>
+      {items.map((it) => (
+        <g key={it.id}>
+          {isStrokeOnly(it) && it.stroke ? (
+            <path
+              d={pathD(it)}
+              fill="none"
+              stroke={ACCENT}
+              strokeOpacity={0.25}
+              strokeWidth={it.stroke.width}
+              strokeLinecap={it.stroke.cap}
+              strokeLinejoin={it.stroke.join}
+            />
+          ) : (
+            <path d={pathD(it)} fill={ACCENT} fillOpacity={0.18} fillRule={it.fillRule} />
+          )}
+          <path d={pathD(it)} fill="none" stroke={HALO} strokeWidth={r(3.5)} strokeLinejoin="round" />
+          <path d={pathD(it)} fill="none" stroke={ACCENT} strokeWidth={r(1.75)} strokeLinejoin="round" />
+        </g>
+      ))}
+    </g>
+  )
+}
+
 /** Region markers, drawn in every tool. Clicks are hit-tested by the svg, so the
  *  pins never intercept pointer events. */
 export function MarkerPins({

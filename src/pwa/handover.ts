@@ -77,3 +77,40 @@ export function watchHandover({ container, reload, schedule }: HandoverDeps): Ha
     },
   }
 }
+
+/** The part of a `ServiceWorkerRegistration` that finding a newer build needs. */
+export interface UpdatableRegistration {
+  readonly waiting: Skippable | null
+  readonly installing: (EventTarget & { readonly state: string }) | null
+  update: () => Promise<unknown>
+}
+
+/** How long a newer build may take to install before the page reloads without it. */
+export const INSTALL_GRACE_MS = 20_000
+
+/**
+ * The newer build, fetched if it is not here yet. Null when there is none, or none in time.
+ *
+ * For a reload the app asks for because its own files are gone from the server. The worker
+ * answers every route from ITS build's shell, so a plain reload would come back to the same
+ * page with the same file missing: the new build has to take over first.
+ */
+export async function newerBuild(
+  registration: UpdatableRegistration | null,
+  schedule: (fn: () => void, ms: number) => void = (fn, ms) => void setTimeout(fn, ms),
+): Promise<Skippable | null> {
+  if (!registration) return null
+  if (registration.waiting) return registration.waiting
+  const settled = (async () => {
+    // Offline, or the script is unreachable: nothing newer to be had.
+    await registration.update().catch(() => {})
+    const { installing } = registration
+    if (!installing || installing.state !== 'installing') return
+    await new Promise<void>((done) => {
+      // `installed`, or `redundant` when the install failed.
+      installing.addEventListener('statechange', () => done(), { once: true })
+    })
+  })()
+  await Promise.race([settled, new Promise<void>((done) => schedule(done, INSTALL_GRACE_MS))])
+  return registration.waiting
+}

@@ -2,15 +2,17 @@
 // CleanupStudio/CleanupControls. Everything mutable mid-gesture lives in refs (no
 // re-render); the returned state is the reactive slice the UI binds to.
 //
-// History is its own capped stack of full ImageData snapshots rather than
-// useHistory, because each entry is a whole buffer and needs the cap. Each entry
-// carries the buffer's ORIGIN in pristine (see restoreFrame.ts): a trim moves it,
-// and undoing a trim has to move it back with the pixels.
+// What has to outlive the tab (the pristine pixels, the cutout, pins, history,
+// the fill) is one `CleanupWork`, installed on load and read back on unmount: see
+// components/cleanup/cleanupSession.ts.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { useLogo, useStore } from '../state/store'
 import { debounce } from '../lib/persist/local'
-import { canvasToBlob, getImageData } from '../lib/image'
+import { canvasToBlob, prefersDarkCheckerData } from '../lib/image'
+import { announce } from '../lib/announce'
+import { clearFailure, getFailure, raiseFailure } from '../lib/report/failureNotice'
 import {
   autoRemove,
   brushStamp,
@@ -41,24 +43,32 @@ import {
 } from '../lib/cleanup/cleanupOps'
 import { downloadBlob } from '../lib/export/download'
 import { alignedSource, NO_ORIGIN, trimmedOrigin, type Origin } from '../components/cleanup/restoreFrame'
+import { dropPins, emptyHistory, record, step, type History, type Snapshot } from '../components/cleanup/cleanupHistory'
+import {
+  claimStoredWork,
+  decodeForCleanup,
+  newWork,
+  openWork,
+  restoreWork,
+  saveWork,
+  takeWork,
+  type CleanupEntry,
+  type CleanupWork,
+} from '../components/cleanup/cleanupSession'
+import { overlayOpen } from './useDialogFocus'
 import type { PanZoom } from './usePanZoom'
 import { usePinchZoom } from './usePinchZoom'
 import { useUndoShortcuts } from './useUndoShortcuts'
 
 export type { CleanupTool, KeepRemoveMarker }
 
-// Longest-side cap for the working buffer. AI logo generators commonly emit ~2K,
-// so a lower cap would discard source resolution before any edit. The AI alpha
-// mask is computed at the model's 1024 and upscaled to fit (see aiRemove.ts).
-const MAX_DIM = 2048
-const HISTORY_LIMIT = 30
 /** A brush stroke is one write to the working logo, not one per pointer move (each bakes a PNG). */
 const PUBLISH_MS = 400
 
-/** One history entry: a working buffer and where it sits in pristine. */
-interface Snapshot {
-  img: ImageData
-  origin: Origin
+/** The status bar's line: what the last action did, or (with `error`) why it could not. */
+export interface CleanupStatus {
+  text: string
+  error?: unknown
 }
 
 /** The working buffer's placement in pristine, for the overlay ghost. */
@@ -80,43 +90,32 @@ export interface UseCleanupCanvasParams {
   brushSize: number
   /** Fringe-cleanup strength (0–1) applied after each flood/color/auto remove; 0 = off. */
   defringeStrength: number
-  /** Matte preview is on — bakes a solid background into Apply/Download. */
-  matteOn: boolean
-  /** Matte color (hex) baked under the cutout when `matteOn`. */
+  /** Color baked under the cutout while the background fill is on. */
   matteColor: string
-  /**
-   * Called after a guided keep/remove click actually changed pixels, with the
-   * click position normalized (0–1) to the image — the studio adds a pin here.
-   */
-  onMarkerPlaced?: (nx: number, ny: number, kind: 'keep' | 'remove') => void
-  /**
-   * Un-applied pixels from a previous session, resolved once after the source
-   * decodes. The pristine snapshot still comes from the source — Reset has to
-   * mean "back to the upload", not "back to where I was before the reload" — so
-   * this replaces only the working buffer, and `modified` is re-derived from it.
-   * Returning null (nothing stored, or stored for a different image) is a no-op.
-   */
-  seedWorking?: (() => Promise<ImageData | null>) | null
 }
 
+/** What the working logo was written from: which pixels, over which fill. */
+const signature = (revision: number, fill: string | null) => `${revision}|${fill ?? ''}`
+
+/**
+ * Space presses a control reached with the keyboard. One that only kept the focus
+ * from a click doesn't count, or Space-drag would press "Auto-remove" again.
+ */
+const pressesTarget = (t: EventTarget | null): boolean =>
+  t instanceof Element &&
+  t.closest('button, a[href], [role="menuitem"], input:not([type="range"])') !== null &&
+  t.matches(':focus-visible')
+
 export function useCleanupCanvas(params: UseCleanupCanvasParams) {
-  const {
-    pz,
-    tool,
-    tolerance,
-    softness,
-    brushSize,
-    defringeStrength,
-    matteOn,
-    matteColor,
-    onMarkerPlaced,
-    seedWorking,
-  } = params
+  const { pz, tool, tolerance, softness, brushSize, defringeStrength, matteColor } = params
 
   const logo = useLogo()
   const setProcessedLogo = useStore((s) => s.setProcessedLogo)
   const setProcessedSvg = useStore((s) => s.setProcessedSvg)
   const restoreOriginal = useStore((s) => s.restoreOriginal)
+
+  const matteColorRef = useRef(matteColor)
+  matteColorRef.current = matteColor
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
@@ -129,27 +128,26 @@ export function useCleanupCanvas(params: UseCleanupCanvasParams) {
   const panningViewRef = useRef(false)
   const lastPanRef = useRef({ x: 0, y: 0 })
   const spaceHeldRef = useRef(false)
-  // undoRef holds snapshots taken before each change (oldest→newest); redoRef
-  // holds states undone past. Any new change clears redo.
-  const undoRef = useRef<Snapshot[]>([])
-  const redoRef = useRef<Snapshot[]>([])
+  const historyRef = useRef<History>(emptyHistory())
+  const pinsRef = useRef<KeepRemoveMarker[]>([])
   const lastKeyRef = useRef<{ r: number; g: number; b: number } | null>(null)
-  // The working-logo src this studio last wrote. When logo.src equals it, the
-  // reload effect skips the redundant re-decode, keeping the undo history.
-  // Matching on the value (not a boolean) is idempotent — a re-upload never collides.
-  const appliedSrcRef = useRef<string | null>(null)
-  // The working logo as this tab found it (the pristine pixels' source), so undoing
-  // every edit can put exactly that back — an SVG stays an SVG.
-  const entryRef = useRef<{ src: string; svgText: string | null; w: number; h: number } | null>(null)
-  // True while the working logo holds something this studio wrote since it loaded.
-  const publishedRef = useRef(false)
+  // The working-logo src the buffers go with: what was decoded, then whatever this
+  // studio last wrote. The load effect skips a src that matches (a re-decode would
+  // cost the undo history), and `publish` writes only while it still matches, so a
+  // late write can never land on another image.
+  const syncedSrcRef = useRef<string | null>(null)
+  const entryRef = useRef<CleanupEntry | null>(null)
+  const revisionRef = useRef(0)
+  // Reset is loading the upload again.
+  const resettingRef = useRef(false)
+  // Revision + fill the working logo holds; null while it still is the entry image.
+  const writtenRef = useRef<string | null>(null)
   // `publish` (below) through a ref, so the debounced wrapper runs the latest closure.
   const publishRef = useRef<() => void>(() => {})
   const publishSoon = useRef(debounce(() => publishRef.current(), PUBLISH_MS)).current
-  // The restore seed, held in a ref so consuming it can't be undone by a
-  // re-render and so the decode effect doesn't re-run when the caller's closure
-  // changes identity.
-  const seedWorkingRef = useRef(seedWorking ?? null)
+  // The cutout stored before a reload, claimed once at mount.
+  const storedRef = useRef<ReturnType<typeof claimStoredWork> | undefined>(undefined)
+  if (storedRef.current === undefined) storedRef.current = claimStoredWork()
 
   // Brush stroke state (refs: mutated mid-drag without re-rendering).
   const paintingRef = useRef(false)
@@ -166,23 +164,24 @@ export function useCleanupCanvas(params: UseCleanupCanvasParams) {
   const [ready, setReady] = useState(false)
   // Bumped by every change to the working pixels. `undoLen` can't stand in for
   // it: past HISTORY_LIMIT the stack length stops moving while the pixels keep
-  // changing, so a studio persisting on undoLen would quietly stop saving.
+  // changing, so a publish keyed on undoLen would quietly stop writing.
   const [revision, setRevision] = useState(0)
   const [undoLen, setUndoLen] = useState(0)
   const [redoLen, setRedoLen] = useState(0)
-  // True when the working pixels differ from the pixels the tab opened on —
-  // derived from real pixel divergence (not undo depth), so the 30-step cap can
-  // never make an edited image read as "unmodified".
-  const [modified, setModified] = useState(false)
-  const [status, setStatus] = useState<string>('')
-  // Bumped each time the working pixels are (re)loaded from a NEW source — not by
-  // this studio's own writes — so the studio knows when its pins went stale.
-  const [loads, setLoads] = useState(0)
+  const [markers, setMarkers] = useState<KeepRemoveMarker[]>([])
+  // The background fill. Here and not with the rail's settings, because it belongs
+  // to this image: a new one starts without it, and Reset takes it off.
+  const [matteOn, setMatteOn] = useState(false)
+  const matteOnRef = useRef(matteOn)
+  const switchMatte = useCallback((on: boolean) => {
+    matteOnRef.current = on
+    setMatteOn(on)
+  }, [])
+  const [status, setStatus] = useState<CleanupStatus>({ text: '' })
+  // The entry is an SVG, which any edit turns into pixels; the rail says so.
+  const [entrySvg, setEntrySvg] = useState<'upload' | 'made' | null>(null)
   const [aiBusy, setAiBusy] = useState(false)
   const [aiStatus, setAiStatus] = useState('')
-  // The backend the last AI run actually used (set once a device produced a
-  // result), surfaced as a small "AI ready (wasm)" status line.
-  const [aiDevice, setAiDevice] = useState<'webgpu' | 'wasm' | null>(null)
   const [brushCursor, setBrushCursor] = useState<{ x: number; y: number } | null>(null)
   // Mirror of spaceHeldRef for cursor feedback (the ref drives the hot path).
   const [spacePan, setSpacePan] = useState(false)
@@ -201,10 +200,24 @@ export function useCleanupCanvas(params: UseCleanupCanvasParams) {
   // Two-finger pinch-zoom + pan on touch. One finger always drives the active
   // tool (paint/flood/marker); a second finger turns the gesture into navigation.
   // Zoom is measured around the canvas's own pane box, like the wheel handler.
-  const pinch = usePinchZoom(pz, () => {
+  const paneBox = useCallback(() => {
     const pane = canvasRef.current?.closest('[data-zoom-pane]') as HTMLElement | null
     return (pane ?? stageRef.current)?.getBoundingClientRect() ?? null
-  })
+  }, [])
+  const pinch = usePinchZoom(pz, paneBox)
+
+  /** Report what an action did, on screen and to a screen reader. */
+  const say = useCallback((text: string) => {
+    setStatus({ text })
+    announce(text)
+  }, [])
+
+  /** The same for a failure, which also asks to be reported (its toast is read out by itself). */
+  const sayFailed = useCallback((what: string, text: string, error: unknown) => {
+    setStatus({ text, error })
+    raiseFailure(what, text, error)
+    if (!getFailure()) announce(text)
+  }, [])
 
   /**
    * Sync reactive `dims` and `frame` to the current working buffer. Call after
@@ -250,76 +263,86 @@ export function useCleanupCanvas(params: UseCleanupCanvasParams) {
     })
   }, [redraw])
 
+  /** Put `work` on the canvas; the hook owns it from here. */
+  const install = useCallback(
+    (work: CleanupWork) => {
+      syncedSrcRef.current = work.src
+      entryRef.current = work.entry
+      pristineRef.current = work.pristine
+      workingRef.current = work.working
+      originRef.current = work.origin
+      historyRef.current = work.history
+      pinsRef.current = work.pins
+      lastKeyRef.current = work.key
+      revisionRef.current = work.revision
+      writtenRef.current = work.written
+      setMarkers(work.pins)
+      switchMatte(work.matteOn)
+      setRevision(work.revision)
+      setUndoLen(work.history.undo.length)
+      setRedoLen(work.history.redo.length)
+      setEntrySvg(work.entry.svgText ? (work.entry.isUpload ? 'upload' : 'made') : null)
+      syncDims()
+      setReady(true)
+      redraw()
+      // An edit cut short by a Clear and then undone may not be in the logo yet.
+      publishSoon()
+    },
+    [syncDims, redraw, publishSoon, switchMatte],
+  )
+
   // (Re)load the working pixels whenever the source image changes.
   useEffect(() => {
-    // The src change came from our own Apply — workingRef already holds those
-    // pixels. Skip the re-decode and keep the "Applied" UI state intact.
-    if (logo.src && logo.src === appliedSrcRef.current) return
+    if (logo.src && logo.src === syncedSrcRef.current) return
     let cancelled = false
     // A write still pending belongs to the image being replaced.
     publishSoon.cancel()
-    publishedRef.current = false
+    syncedSrcRef.current = null
     entryRef.current = null
-    setLoads((n) => n + 1)
-    setReady(false)
-    setModified(false)
-    undoRef.current = []
-    redoRef.current = []
-    setUndoLen(0)
-    setRedoLen(0)
-    originRef.current = NO_ORIGIN
-    if (!logo.src) {
-      workingRef.current = null
-      pristineRef.current = null
-      setDims(null)
-      setFrame(null)
+    // Not emptied in place: an undone Clear brings these very buffers back.
+    workingRef.current = null
+    pristineRef.current = null
+    historyRef.current = emptyHistory()
+    pinsRef.current = []
+    if (!logo.src) return
+    const src = logo.src
+    const kept = takeWork(src)
+    if (kept) {
+      install(kept)
       return
     }
-    // Rasterize an SVG at its intrinsic size (capped to MAX_DIM), never upscaled,
-    // the same as raster sources.
-    getImageData(logo.src, MAX_DIM, logo.isSvg ? logo.svgText : null, { upscale: false })
-      .then(async (data) => {
-        if (cancelled) return
-        entryRef.current = {
-          src: logo.src!,
-          svgText: logo.isSvg ? logo.svgText : null,
-          w: logo.naturalWidth,
-          h: logo.naturalHeight,
-        }
-        pristineRef.current = cloneImageData(data)
-        lastKeyRef.current = sampleCornerColor(data)
-        // A restored session's un-applied pixels replace the working buffer (see
-        // `seedWorking`). Consumed once — a later source change is a new image
-        // and must start from that image's own pixels.
-        let working = data
-        const seedOnce = seedWorkingRef.current
-        seedWorkingRef.current = null
-        if (seedOnce) {
-          const seeded = await seedOnce().catch(() => null)
-          if (cancelled) return
-          if (seeded && seeded.width === data.width && seeded.height === data.height) {
-            working = seeded
-            setModified(true)
-          }
-        }
-        workingRef.current = working
-        originRef.current = NO_ORIGIN
-        syncDims()
-        setReady(true)
-        // Drawing happens in the [ready] effect, after React commits the
-        // (re)mounted <canvas>, so it never targets a detached element.
-      })
-      .catch(() => {
-        if (!cancelled) setStatus('Could not load this image for editing.')
-      })
+    setReady(false)
+    // The last message was about the image before, unless it says why this one loads.
+    if (!resettingRef.current) setStatus({ text: '' })
+    resettingRef.current = false
+    switchMatte(false)
+    setMarkers([])
+    setUndoLen(0)
+    setRedoLen(0)
+    setEntrySvg(null)
+    const svgText = logo.isSvg ? logo.svgText : null
+    const load = async () => {
+      const stored = storedRef.current
+      const restored = stored ? await restoreWork(stored) : null
+      if (cancelled) return
+      storedRef.current = null
+      if (restored) {
+        // The logo record was written from exactly this, so there is nothing to publish.
+        install({ ...restored, written: signature(restored.revision, restored.matteOn ? matteColorRef.current : null) })
+        return
+      }
+      const pristine = await decodeForCleanup(src, svgText)
+      if (cancelled) return
+      const { originalSrc, naturalWidth: w, naturalHeight: h } = useStore.getState().logo
+      install(newWork(src, { isUpload: src === originalSrc, svgText, w, h }, pristine))
+    }
+    load().catch((err) => {
+      if (!cancelled) sayFailed('the cleanup tab', 'Could not open this image for editing.', err)
+    })
     return () => {
       cancelled = true
     }
-  }, [logo.src, logo.isSvg, logo.svgText, syncDims])
-
-  useEffect(() => {
-    if (ready) redraw()
-  }, [ready, redraw])
+  }, [logo.src, logo.isSvg, logo.svgText, install, publishSoon, sayFailed, switchMatte])
 
   useEffect(
     () => () => {
@@ -328,12 +351,31 @@ export function useCleanupCanvas(params: UseCleanupCanvasParams) {
     [],
   )
 
-  const setStage = useCallback(
+  const setStage = useCallback((el: HTMLDivElement | null) => {
+    stageRef.current = el
+  }, [])
+
+  /**
+   * The result's pane: the box the zoom buttons zoom around. Split makes it half the
+   * stage, so the view is re-centred when its size changes, before the next paint.
+   */
+  const setPane = useCallback(
     (el: HTMLDivElement | null) => {
-      stageRef.current = el
       pz.setViewport(el)
+      if (!el) return
+      let box = el.getBoundingClientRect()
+      const watch = new ResizeObserver(() => {
+        const was = box
+        box = el.getBoundingClientRect()
+        flushSync(() => pz.refit(was, box))
+      })
+      watch.observe(el)
+      return () => {
+        watch.disconnect()
+        pz.setViewport(null)
+      }
     },
-    [pz.setViewport],
+    [pz.setViewport, pz.refit],
   )
 
   // Wheel over the stage zooms toward the cursor (native listener so we can
@@ -355,83 +397,94 @@ export function useCleanupCanvas(params: UseCleanupCanvasParams) {
   }, [pz.zoomAround, logo.src])
 
   // Hold Space to pan. Only the flag is armed here; the drag itself runs in the
-  // canvas pointer handlers so it composes with painting.
+  // stage's pointer handlers.
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || e.repeat || isFormField(e.target)) return
+      if (e.code !== 'Space' || isFormField(e.target) || pressesTarget(e.target) || overlayOpen()) return
+      e.preventDefault() // no page scroll, and no second press of a button that was clicked
       spaceHeldRef.current = true
       setSpacePan(true)
-      const tag = (e.target as HTMLElement | null)?.tagName
-      if (tag !== 'BUTTON' && tag !== 'A') e.preventDefault() // stop page scroll
     }
-    const up = (e: KeyboardEvent) => {
-      if (e.code !== 'Space') return
+    const release = () => {
       spaceHeldRef.current = false
       setSpacePan(false)
     }
+    const up = (e: KeyboardEvent) => {
+      if (e.code !== 'Space') return
+      // A button that kept the focus from a click fires on key UP.
+      if (spaceHeldRef.current) e.preventDefault()
+      release()
+    }
     window.addEventListener('keydown', down)
     window.addEventListener('keyup', up)
+    window.addEventListener('blur', release)
     return () => {
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
+      window.removeEventListener('blur', release)
     }
   }, [])
 
-  /** True when the working pixels are byte-identical to the pristine upload. */
-  const equalsPristine = useCallback(() => imageDataEqual(workingRef.current, pristineRef.current), [])
+  /** The state on screen as a history entry; `img` when the change has already mutated the buffer. */
+  const snapshot = useCallback(
+    (img: ImageData): Snapshot => ({ img, origin: originRef.current, pins: pinsRef.current }),
+    [],
+  )
 
-  /**
-   * Commit a completed change to history. `pre` is the snapshot taken before the
-   * mutation, at `origin` (the current one unless the change moved it). Call only
-   * when pixels changed, so dead clicks leave no undo step.
-   */
-  const commit = useCallback((pre: ImageData, origin: Origin = originRef.current) => {
-    undoRef.current.push({ img: pre, origin })
-    if (undoRef.current.length > HISTORY_LIMIT) undoRef.current.shift()
-    redoRef.current = []
-    setUndoLen(undoRef.current.length)
-    setRedoLen(0)
-    setModified(true)
-    setRevision((n) => n + 1)
+  const setPins = useCallback((pins: KeepRemoveMarker[]) => {
+    pinsRef.current = pins
+    setMarkers(pins)
   }, [])
 
-  const handleUndo = useCallback(() => {
-    if (!undoRef.current.length) return
-    const working = workingRef.current
-    if (working) redoRef.current.push({ img: working, origin: originRef.current })
-    const { img: next, origin } = undoRef.current.pop()!
-    // A differently-sized snapshot means a crop is being undone — re-fit the view
-    // and refresh `dims` so the stage doesn't clamp against stale dimensions.
-    const resized = !working || working.width !== next.width || working.height !== next.height
-    workingRef.current = next
-    originRef.current = origin
-    setUndoLen(undoRef.current.length)
-    setRedoLen(redoRef.current.length)
+  /** The working pixels changed: show them, and have them published. */
+  const changed = useCallback(() => {
     redraw()
-    if (resized) pz.reset()
     syncDims()
-    setModified(!equalsPristine())
-    setRevision((n) => n + 1)
-    setStatus('Undid last change')
-  }, [redraw, equalsPristine, pz.reset, syncDims])
+    setUndoLen(historyRef.current.undo.length)
+    setRedoLen(historyRef.current.redo.length)
+    setRevision(++revisionRef.current)
+    // The backdrop was picked for the upload; a white mark cut out of its colored
+    // background needs the other one. (Leaves a choice made by hand alone.)
+    if (workingRef.current) useStore.getState().autoChecker(prefersDarkCheckerData(workingRef.current))
+  }, [redraw, syncDims])
 
-  const handleRedo = useCallback(() => {
-    if (!redoRef.current.length) return
-    const working = workingRef.current
-    if (working) undoRef.current.push({ img: working, origin: originRef.current })
-    const { img: next, origin } = redoRef.current.pop()!
-    const resized = !working || working.width !== next.width || working.height !== next.height
-    workingRef.current = next
-    originRef.current = origin
-    setUndoLen(undoRef.current.length)
-    setRedoLen(redoRef.current.length)
-    redraw()
-    if (resized) pz.reset()
-    syncDims()
-    setModified(!equalsPristine())
-    setRevision((n) => n + 1)
-    setStatus('Redid change')
-  }, [redraw, equalsPristine, pz.reset, syncDims])
+  /**
+   * Commit a completed change to history. `before` is the state it started from.
+   * Call only when pixels changed, so dead clicks leave no undo step. `pins` are
+   * the ones to show from here on: none after a change that moves the picture.
+   */
+  const commit = useCallback(
+    (before: Snapshot, pins: KeepRemoveMarker[] = pinsRef.current) => {
+      record(historyRef.current, before)
+      setPins(pins)
+      changed()
+    },
+    [setPins, changed],
+  )
+
+  const clearMarkers = useCallback(() => {
+    dropPins(historyRef.current)
+    setPins([])
+  }, [setPins])
+
+  const travel = useCallback(
+    (way: 'undo' | 'redo') => {
+      const working = workingRef.current
+      if (!working) return
+      const next = step(historyRef.current, way, snapshot(working))
+      if (!next) return
+      workingRef.current = next.img
+      originRef.current = next.origin
+      setPins(next.pins)
+      // A differently-sized snapshot means a crop is being undone: re-fit the view.
+      if (working.width !== next.img.width || working.height !== next.img.height) pz.reset()
+      changed()
+      say(way === 'undo' ? 'Undid last change' : 'Redid change')
+    },
+    [snapshot, setPins, changed, say, pz.reset],
+  )
+  const handleUndo = useCallback(() => travel('undo'), [travel])
+  const handleRedo = useCallback(() => travel('redo'), [travel])
 
   useUndoShortcuts(ready, aiBusy, handleUndo, handleRedo)
 
@@ -449,11 +502,12 @@ export function useCleanupCanvas(params: UseCleanupCanvasParams) {
     }
   }, [])
 
-  const handlePointerDown = useCallback(
-    (e: React.PointerEvent<HTMLCanvasElement>) => {
-      // A second touch finger turns the gesture into a pinch-zoom/pan. Abandon any
-      // in-progress brush stroke, reverting its partial dab so it leaves no pixels.
+  // Moving the view, on the whole stage and in the capture phase, so it is decided
+  // before the canvas sees the press: a pinch, Space-drag or middle-drag never paints.
+  const onStagePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
       if (pinch.down(e)) {
+        // The first finger may have started a stroke: revert it, so it leaves no pixels.
         if (paintingRef.current && strokePreRef.current) {
           workingRef.current = strokePreRef.current
           redraw()
@@ -465,19 +519,45 @@ export function useCleanupCanvas(params: UseCleanupCanvasParams) {
         setBrushCursor(null)
         return
       }
-      // View-pan gesture: Space-held or middle-button drag moves the stage
-      // instead of editing pixels. Takes precedence over every tool.
-      if (spaceHeldRef.current || e.button === 1) {
-        panningViewRef.current = true
-        lastPanRef.current = { x: e.clientX, y: e.clientY }
-        setBrushCursor(null)
-        try {
-          e.currentTarget.setPointerCapture(e.pointerId)
-        } catch {
-          /* pointer capture not available */
-        }
+      const onSource = (e.target as Element).closest('[data-source-pane]') !== null
+      // One finger on the source picture has no tool to drive, so it pans.
+      if (!spaceHeldRef.current && e.button !== 1 && !(onSource && e.pointerType === 'touch')) {
+        if (onSource && e.button === 0) say('This is the original. The tools work on the Result picture.')
         return
       }
+      panningViewRef.current = true
+      lastPanRef.current = { x: e.clientX, y: e.clientY }
+      setBrushCursor(null)
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId)
+      } catch {
+        /* pointer capture not available */
+      }
+    },
+    [pinch, redraw, say],
+  )
+
+  const onStagePointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (pinch.move(e) || !panningViewRef.current) return
+      const box = paneBox()
+      if (box) pz.panBy(e.clientX - lastPanRef.current.x, e.clientY - lastPanRef.current.y, box)
+      lastPanRef.current = { x: e.clientX, y: e.clientY }
+    },
+    [pinch, paneBox, pz.panBy],
+  )
+
+  const onStagePointerEnd = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      pinch.up(e)
+      panningViewRef.current = false
+    },
+    [pinch],
+  )
+
+  const handlePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>) => {
+      if (panningViewRef.current || pinch.active()) return
       if (aiBusy) return
       const working = workingRef.current
       const p = imgCoords(e)
@@ -494,17 +574,22 @@ export function useCleanupCanvas(params: UseCleanupCanvasParams) {
         const ix = Math.floor(p.x)
         const iy = Math.floor(p.y)
         if (ix < 0 || iy < 0 || ix >= working.width || iy >= working.height) return
-        const pre = cloneImageData(working)
+        const before = snapshot(cloneImageData(working))
+        const wasClear = working.data[(iy * working.width + ix) * 4 + 3] === 0
         // Keep restores from the pristine pixels; the rest key the clicked color.
         const src = tool === 'keep' ? restoreSource(working) : null
         const { affected, key } = applyClickTool(tool, working, src, ix, iy, opts, defringeStrength)
         if (key) lastKeyRef.current = key
         if (affected > 0) {
-          commit(pre)
-          redraw()
-          if (tool === 'keep' || tool === 'remove') onMarkerPlaced?.(ix / working.width, iy / working.height, tool)
+          const isMarker = tool === 'keep' || tool === 'remove'
+          commit(
+            before,
+            isMarker
+              ? [...pinsRef.current, { x: ix / working.width, y: iy / working.height, kind: tool }]
+              : pinsRef.current,
+          )
         }
-        setStatus(clickToolStatus(tool, affected))
+        say(clickToolStatus(tool, affected, wasClear))
         return
       }
 
@@ -529,28 +614,17 @@ export function useCleanupCanvas(params: UseCleanupCanvasParams) {
       softness,
       imgCoords,
       restoreSource,
+      snapshot,
       commit,
-      redraw,
+      say,
       scheduleRedraw,
-      onMarkerPlaced,
       pinch,
     ],
   )
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
-      // Two-finger pinch consumes the move (zoom/pan); never paints.
-      if (pinch.move(e)) return
-      if (panningViewRef.current) {
-        // Pan within the canvas's own pane box (see the wheel handler).
-        const pane = canvasRef.current?.closest('[data-zoom-pane]') as HTMLElement | null
-        const box = (pane ?? stageRef.current)?.getBoundingClientRect()
-        if (box) {
-          pz.panBy(e.clientX - lastPanRef.current.x, e.clientY - lastPanRef.current.y, box)
-        }
-        lastPanRef.current = { x: e.clientX, y: e.clientY }
-        return
-      }
+      if (panningViewRef.current || pinch.active()) return
       const p = imgCoords(e) // also refreshes scaleRef for the cursor ring
       if (isBrush && !aiBusy && !spaceHeldRef.current) setBrushCursor({ x: e.clientX, y: e.clientY })
       if (!paintingRef.current) return
@@ -572,12 +646,11 @@ export function useCleanupCanvas(params: UseCleanupCanvasParams) {
       lastPtRef.current = p
       scheduleRedraw()
     },
-    [isBrush, aiBusy, tool, brushSize, softness, imgCoords, scheduleRedraw, pz.panBy, pinch],
+    [isBrush, aiBusy, tool, brushSize, softness, imgCoords, scheduleRedraw, pinch],
   )
 
   const endStroke = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
-      pinch.up(e)
       // Release capture unconditionally: a second finger can turn a stroke into
       // a pinch and clear paintingRef before the first finger lifts.
       try {
@@ -585,33 +658,19 @@ export function useCleanupCanvas(params: UseCleanupCanvasParams) {
       } catch {
         /* not captured */
       }
-      if (panningViewRef.current) {
-        panningViewRef.current = false
-        try {
-          e.currentTarget.releasePointerCapture(e.pointerId)
-        } catch {
-          /* already released */
-        }
-        return
-      }
       if (!paintingRef.current) return
       paintingRef.current = false
-      try {
-        e.currentTarget.releasePointerCapture(e.pointerId)
-      } catch {
-        /* pointer already released */
-      }
       redraw()
       // The whole stroke is one undo step, and only if it changed pixels.
       if (strokeAffectedRef.current > 0 && strokePreRef.current) {
-        commit(strokePreRef.current)
-        setStatus(tool === 'erase' ? 'Erased with brush' : 'Restored with brush')
+        commit(snapshot(strokePreRef.current))
+        say(tool === 'erase' ? 'Erased with brush' : 'Restored with brush')
       }
       strokePreRef.current = null
       strokeSrcRef.current = null
       strokeAffectedRef.current = 0
     },
-    [tool, redraw, commit, pinch],
+    [tool, redraw, snapshot, commit, say],
   )
 
   /** Drop the brush cursor ring when the pointer leaves the canvas (not mid-stroke). */
@@ -622,160 +681,153 @@ export function useCleanupCanvas(params: UseCleanupCanvasParams) {
   const handleAuto = useCallback(() => {
     const working = workingRef.current
     if (!working || aiBusy) return
-    const pre = cloneImageData(working)
+    const before = snapshot(cloneImageData(working))
     const { color, affected } = autoRemove(working, opts)
     lastKeyRef.current = color
     if (affected > 0) {
       finishRemoval(working, color, defringeStrength)
-      commit(pre)
-      redraw()
-      setStatus(`Auto-removed the corner background (${affected.toLocaleString()} px)`)
+      commit(before)
+      say(`Auto-removed the corner background (${affected.toLocaleString()} px)`)
     } else {
-      setStatus('Nothing to auto-remove. The corners are already clear.')
+      say('Nothing to auto-remove. The corners are already clear.')
     }
-  }, [aiBusy, opts, defringeStrength, commit, redraw])
+  }, [aiBusy, opts, defringeStrength, snapshot, commit, say])
 
   const handleAi = useCallback(async () => {
     const pristine = pristineRef.current
     if (!pristine || aiBusy) return
     setAiBusy(true)
     setAiStatus('Loading AI model…')
-    setStatus('')
-    let device: 'webgpu' | 'wasm' | null = null
+    setStatus({ text: '' })
+    clearFailure()
     try {
-      const result = await aiRemoveBackground(cloneImageData(pristine), (p) => {
-        // The device is confirmed only once a backend produced a result; capture
-        // it for the status line and the persisted `aiDevice`.
-        if (p.device) device = p.device
-        setAiStatus(aiProgressLabel(p))
-      })
+      const result = await aiRemoveBackground(cloneImageData(pristine), (p) => setAiStatus(aiProgressLabel(p)))
       // The image was swapped or reset mid-run (the reload effect installs a new
       // pristine snapshot): drop the result rather than apply it to another image.
       if (pristineRef.current !== pristine || !workingRef.current) return
-      // Commit the pre-AI state only now that we have a result (a failed run
-      // leaves history untouched), then swap in the AI output.
-      const prev = workingRef.current
-      commit(cloneImageData(prev))
-      // RMBG's soft matte keeps a tint of the old background (a coloured halo);
+      // RMBG's soft matte keeps a tint of the old background (a colored halo);
       // defringe it against the original corner color.
       if (defringeStrength > 0) defringe(result, sampleCornerColor(pristine), defringeStrength)
+      const before = snapshot(workingRef.current)
       // The result is cut from the WHOLE pristine image, so it replaces a trim:
       // back to pristine's frame, and a re-fit if that changed the size.
       workingRef.current = result
       originRef.current = NO_ORIGIN
-      redraw()
-      if (prev.width !== result.width || prev.height !== result.height) pz.reset()
-      syncDims()
-      setAiDevice(device)
-      setStatus(
-        `AI removed the background${device ? ` (${device})` : ''}. Touch up with the Erase and Restore brushes if needed.`,
-      )
+      if (before.img.width !== result.width || before.img.height !== result.height) pz.reset()
+      commit(before, [])
+      say('Background removed. Touch up with Erase or Restore.')
     } catch (err) {
       console.error('[cleanup] AI background removal failed', err)
-      setStatus(`AI background removal failed: ${err instanceof Error ? err.message : String(err)}`)
+      sayFailed('the AI cutout', 'Could not run the AI cutout. Check your connection and try again.', err)
     } finally {
       setAiBusy(false)
       setAiStatus('')
     }
-  }, [aiBusy, defringeStrength, commit, redraw, pz.reset, syncDims])
+  }, [aiBusy, defringeStrength, snapshot, commit, say, sayFailed, pz.reset])
 
   const handleReset = useCallback(() => {
     if (aiBusy) return
     publishSoon.cancel()
-    // The tab opened on something other than the upload (a trace, an earlier
-    // cleanup): the upload is a new source, so let the reload effect decode it.
-    if (entryRef.current && entryRef.current.src !== logo.originalSrc) {
+    switchMatte(false)
+    say('Reset to original')
+    const pristine = pristineRef.current
+    // The tab opened on something other than the upload (a trace, a drawing): the
+    // upload is a new source, so let the load effect decode it.
+    if (!pristine || !entryRef.current?.isUpload) {
+      resettingRef.current = true
       restoreOriginal()
-      setStatus('Reset to original')
       return
     }
-    undoRef.current = []
-    redoRef.current = []
-    setUndoLen(0)
-    setRedoLen(0)
-    // Restore the working pixels directly from the pristine snapshot — don't
-    // rely on logo.src changing identity (it won't if nothing was Applied).
-    if (pristineRef.current) {
-      workingRef.current = cloneImageData(pristineRef.current)
-      originRef.current = NO_ORIGIN
-      redraw()
-      // A prior trim may have changed dims; re-fit so the stage doesn't clamp
-      // against stale dimensions.
-      pz.reset()
-      syncDims()
-    }
-    setModified(false)
-    setRevision((n) => n + 1)
-    // Pre-arm the reload guard so restoreOriginal's src change skips a redundant
-    // re-decode (the in-memory pristine is already correct) and doesn't flicker.
-    if (logo.originalSrc) appliedSrcRef.current = logo.originalSrc
-    publishedRef.current = false
-    restoreOriginal()
-    setStatus('Reset to original')
-  }, [aiBusy, restoreOriginal, redraw, pz.reset, syncDims, logo.originalSrc])
-
-  /**
-   * Bake the working buffer to a canvas for export. When the matte preview is on
-   * the cutout is flattened onto `matteColor` in a copy; workingRef is never
-   * mutated, so turning the matte off keeps the transparency.
-   */
-  const bakeCanvas = useCallback((): HTMLCanvasElement | null => {
-    const working = workingRef.current
-    if (!working) return null
-    return imageDataToCanvas(matteOn ? compositeOver(working, matteColor) : working)
-  }, [matteOn, matteColor])
+    historyRef.current = emptyHistory()
+    setPins([])
+    workingRef.current = cloneImageData(pristine)
+    originRef.current = NO_ORIGIN
+    // A prior trim may have changed the size; re-fit so the stage doesn't clamp
+    // against stale dimensions.
+    pz.reset()
+    changed()
+    // `publish` finds the pixels equal to the entry's and puts the upload back.
+    publishRef.current()
+  }, [aiBusy, restoreOriginal, setPins, changed, say, pz.reset, publishSoon, switchMatte])
 
   /**
    * Write the working pixels into the app's working logo, so every other tab
-   * shows them. There is no Apply step: this runs (debounced) after each change.
+   * shows them. There is no Apply step: this runs (debounced) after each change,
+   * and does nothing when the logo already holds these pixels, so opening the tab
+   * never rewrites the logo. The fill is flattened into a copy here; `workingRef`
+   * stays transparent, so switching it off brings the transparency back.
    * Undoing back to the pixels the tab opened on puts the original source back
    * rather than a PNG of it, so an SVG that was only looked at stays an SVG.
    */
   const publish = () => {
     const working = workingRef.current
+    const pristine = pristineRef.current
     const entry = entryRef.current
-    if (!working || !entry) return
-    const edited = matteOn || !equalsPristine()
-    if (!edited && !publishedRef.current) return
+    if (!working || !pristine || !entry || useStore.getState().logo.src !== syncedSrcRef.current) return
+    const fill = matteOnRef.current ? matteColor : null
+    const edited = fill !== null || !imageDataEqual(working, pristine)
+    const sig = edited ? signature(revisionRef.current, fill) : null
+    if (sig === writtenRef.current) return
     if (edited) {
-      const canvas = bakeCanvas()
+      const canvas = imageDataToCanvas(fill !== null ? compositeOver(working, fill) : working)
       if (!canvas) return
       setProcessedLogo(canvas.toDataURL('image/png'), working.width, working.height)
-    } else if (entry.src === logo.originalSrc) {
+    } else if (entry.isUpload) {
       restoreOriginal()
     } else if (entry.svgText) {
       setProcessedSvg(entry.svgText, entry.w, entry.h)
     } else {
-      const canvas = pristineRef.current && imageDataToCanvas(pristineRef.current)
+      const canvas = imageDataToCanvas(pristine)
       if (!canvas) return
       setProcessedLogo(canvas.toDataURL('image/png'), canvas.width, canvas.height)
     }
-    publishedRef.current = edited
-    // Lets the reload effect recognise this src as our own and skip it; the
-    // working buffer already holds these pixels and keeps its undo history.
-    appliedSrcRef.current = useStore.getState().logo.src
+    writtenRef.current = sig
+    const { logo: written, assetKey } = useStore.getState()
+    syncedSrcRef.current = written.src
+    const work = readWork()
+    if (work) saveWork(assetKey, work)
   }
   publishRef.current = publish
 
-  useEffect(() => {
-    if (!ready || aiBusy) return
-    publishSoon()
-  }, [ready, aiBusy, revision, modified, matteOn, matteColor, publishSoon])
-  // Leaving the tab right after a stroke still lands it.
-  useEffect(() => () => publishSoon.flush(), [publishSoon])
-
-  /**
-   * The working pixels as PNG bytes — what the studio stores so an un-applied
-   * cutout survives a reload. Not `bakeCanvas`: the matte is only a preview, and
-   * baking it in would restore a flattened image instead of the cutout.
-   */
-  const snapshotWorking = useCallback(async (): Promise<Blob | null> => {
+  /** Everything the tab must find again when it is reopened; null while nothing is loaded. */
+  const readWork = useCallback((): CleanupWork | null => {
+    const src = syncedSrcRef.current
+    const entry = entryRef.current
+    const pristine = pristineRef.current
     const working = workingRef.current
-    if (!working) return null
-    const canvas = imageDataToCanvas(working)
-    if (!canvas) return null
-    return canvasToBlob(canvas, 'image/png').catch(() => null)
+    if (!src || !entry || !pristine || !working) return null
+    return {
+      src,
+      entry,
+      pristine,
+      working,
+      origin: originRef.current,
+      pins: pinsRef.current,
+      history: historyRef.current,
+      key: lastKeyRef.current,
+      matteOn: matteOnRef.current,
+      revision: revisionRef.current,
+      written: writtenRef.current,
+    }
   }, [])
+
+  useEffect(() => {
+    if (ready && !aiBusy) publishSoon()
+  }, [ready, aiBusy, revision, matteOn, matteColor, publishSoon])
+
+  useEffect(() => {
+    const keep = openWork(readWork)
+    return () => {
+      // Leaving the tab right after a stroke still lands it.
+      publishSoon.flush()
+      keep()
+      // The kept buffers belong to the next mount: an AI run still going here must
+      // not write into them (it checks pristine when it lands).
+      pristineRef.current = null
+      workingRef.current = null
+      syncedSrcRef.current = null
+    }
+  }, [readWork, publishSoon])
 
   /**
    * Save the cutout as a PNG. `crop` cuts the download to what is visible (plus that
@@ -792,9 +844,9 @@ export function useCleanupCanvas(params: UseCleanupCanvasParams) {
       const blob = await canvasToBlob(canvas, 'image/png')
       const base = (logo.fileName ?? 'logo').replace(/\.[^.]+$/, '')
       downloadBlob(blob, `${base}-nobg.png`)
-      if (crop && img !== working) setStatus(`Downloaded ${img.width}×${img.height}, cropped to the cutout`)
+      say(`Downloaded ${img.width}×${img.height} PNG${img !== working ? ', cropped to the cutout' : ''}`)
     },
-    [matteOn, matteColor, logo.fileName],
+    [matteOn, matteColor, logo.fileName, say],
   )
 
   /**
@@ -805,17 +857,12 @@ export function useCleanupCanvas(params: UseCleanupCanvasParams) {
     (op: EdgeOp) => {
       const working = workingRef.current
       if (!working || aiBusy) return
-      const pre = cloneImageData(working)
+      const before = snapshot(cloneImageData(working))
       const affected = op.run(working, lastKeyRef.current)
-      if (affected > 0) {
-        commit(pre)
-        redraw()
-        setStatus(op.label(affected))
-      } else {
-        setStatus(op.empty)
-      }
+      if (affected > 0) commit(before)
+      say(affected > 0 ? op.label(affected) : op.empty)
     },
-    [aiBusy, commit, redraw],
+    [aiBusy, snapshot, commit, say],
   )
 
   const growEdge = useCallback((radius: number) => oneShot(edgeOps.grow(radius)), [oneShot])
@@ -835,49 +882,50 @@ export function useCleanupCanvas(params: UseCleanupCanvasParams) {
       if (!working || aiBusy) return
       const bounds = trimBounds(working, pad)
       if (bounds === 'empty') {
-        setStatus('Nothing to trim. The image is fully transparent.')
+        say('Nothing to trim. The image is fully transparent.')
         return
       }
       if (bounds === 'tight') {
-        setStatus('Nothing to trim. It is already cropped tight.')
+        say(pad ? `Nothing to trim. The margin is already ${pad}px.` : 'Nothing to trim. It is already cropped tight.')
         return
       }
-      const pre = cloneImageData(working)
-      const preOrigin = originRef.current
-      workingRef.current = cropPad(working, bounds, pad)
-      originRef.current = trimmedOrigin(preOrigin, bounds, pad)
-      commit(pre, preOrigin)
-      redraw()
+      const before = snapshot(working)
+      const next = cropPad(working, bounds, pad)
+      workingRef.current = next
+      originRef.current = trimmedOrigin(before.origin, bounds, pad)
       pz.reset()
-      syncDims()
-      const next = workingRef.current
-      setStatus(`Trimmed to ${next.width}×${next.height}${pad ? ` (+${pad}px pad)` : ''}`)
+      commit(before, [])
+      say(`Trimmed to ${next.width}×${next.height}${pad ? ` (+${pad}px pad)` : ''}`)
     },
-    [aiBusy, commit, redraw, pz.reset, syncDims],
+    [aiBusy, snapshot, commit, say, pz.reset],
   )
 
   return {
     // Refs the studio wires onto the DOM.
     canvasRef,
     setStage,
+    setPane,
     // Reactive state.
     ready,
-    revision,
-    snapshotWorking,
     undoLen,
     redoLen,
-    modified,
-    loads,
+    markers,
+    clearMarkers,
+    matteOn,
+    setMatteOn: switchMatte,
+    entrySvg,
     aiBusy,
     aiStatus,
-    aiDevice,
     status,
     brushCursor,
     spacePan,
     dims,
     frame,
     scaleRef,
-    // Pointer + lifecycle handlers for the <canvas>.
+    // Pointer handlers: the view moves on the stage, the tools work on the <canvas>.
+    onStagePointerDown,
+    onStagePointerMove,
+    onStagePointerEnd,
     handlePointerDown,
     handlePointerMove,
     endStroke,

@@ -8,7 +8,7 @@ import { CheckCheck, ImageUp, ListX, Loader2, Play, RefreshCw, Square, Trash2, D
 import { Tooltip } from '../ui/Tooltip'
 import { Button } from '../ui/Button'
 import { Collapsible, Field, Segmented, Slider, TextField, Toggle } from '../ui/controls'
-import { CAPTION_UNSURE_BELOW } from '../../state/sheetStore'
+import { CAPTION_UNSURE_BELOW, GRID_MAX } from '../../state/sheetStore'
 import type {
   DetectMode,
   GradientMode,
@@ -23,6 +23,7 @@ import { cleanAffix, exportName } from '../../lib/sheet'
 import type { SheetGrid } from '../../lib/sheet'
 import type { VectorizeOptions } from '../../types'
 import { CONTROL_DOCS_BY_ID } from '../vectorize/controlDocs'
+import { downloadLabel, plural, traceLabel, type SheetCounts } from './counts'
 
 export interface SheetControlsProps {
   source: SheetSource
@@ -31,6 +32,7 @@ export interface SheetControlsProps {
   grid: SheetGrid | null
   warnings: string[]
   tiles: SheetIcon[]
+  counts: SheetCounts
   traceOptions: VectorizeOptions
   onTraceOptions: (patch: Partial<VectorizeOptions>) => void
   colorMode: SheetColorMode
@@ -46,7 +48,8 @@ export interface SheetControlsProps {
   onRetryCaptions: () => void
   running: boolean
   onTraceAll: () => void
-  onTraceStale: () => void
+  /** Trace what is missing or out of date. */
+  onTracePending: () => void
   onStop: () => void
   onSetAllIncluded: (included: boolean) => void
   exportSvg: boolean
@@ -58,6 +61,9 @@ export interface SheetControlsProps {
   exporting: boolean
   onExport: () => void
   onReplace: () => void
+  /** Why the last Replace did nothing. */
+  replaceError: string | null
+  replacing: boolean
   onClear: () => void
 }
 
@@ -76,6 +82,7 @@ export function SheetControlsBody({
   grid,
   warnings,
   tiles,
+  counts,
   traceOptions,
   onTraceOptions,
   colorMode,
@@ -90,7 +97,7 @@ export function SheetControlsBody({
   onRetryCaptions,
   running,
   onTraceAll,
-  onTraceStale,
+  onTracePending,
   onStop,
   onSetAllIncluded,
   exportSvg,
@@ -102,34 +109,42 @@ export function SheetControlsBody({
   exporting,
   onExport,
   onReplace,
+  replaceError,
+  replacing,
   onClear,
 }: SheetControlsProps) {
-  const icons = tiles.filter((t) => t.included)
-  const traced = tiles.filter((t) => t.svg).length
-  const stale = tiles.filter((t) => t.stale && t.doc).length
-  const exportable = icons.filter((t) => (exportSvg && t.svg) || exportPng).length
+  const firstIcon = tiles.find((t) => t.included)
+  const handEdited = counts.included - counts.retraceable
   const affix = cleanAffix(naming.prefix) || cleanAffix(naming.suffix)
-  const exampleName = icons[0] ? exportName(icons[0].name, naming.prefix, naming.suffix) : null
+  const exampleName = firstIcon ? exportName(firstIcon.name, naming.prefix, naming.suffix) : null
   // The section is closed by default and the captions are read by default, so
   // the collapsed line is where the run's progress has to show.
-  const namesSummary = !naming.fromCaptions
-    ? 'numbered'
-    : ocr.status === 'loading'
-      ? `loading the OCR engine… ${Math.round(ocr.progress * 100)}%`
-      : ocr.status === 'reading'
-        ? `reading captions ${ocr.done}/${ocr.total}…`
-        : ocr.status === 'error'
-          ? 'captions could not be read'
-          : 'from captions'
+  const namesSummary =
+    !naming.fromCaptions || !tiles.some((t) => t.caption)
+      ? 'numbered'
+      : ocr.status === 'loading'
+        ? `loading the OCR engine… ${Math.round(ocr.progress * 100)}%`
+        : ocr.status === 'reading'
+          ? `reading captions ${ocr.done}/${ocr.total}…`
+          : ocr.status === 'error'
+            ? 'captions could not be read'
+            : 'from captions'
 
   return (
     <>
       <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-ink">Icon sheet</h2>
-          <div className="flex items-center gap-1">
-            <button type="button" onClick={onReplace} className="btn btn-ghost h-7 gap-1.5 px-2 text-xs">
-              <ImageUp size={13} />
+          <h2 className="hidden text-sm font-semibold text-ink lg:block">Icon sheet</h2>
+          {/* In a phone's sheet the title bar says "Sheet settings" already. */}
+          <span className="min-w-0 truncate text-sm font-medium text-ink lg:hidden">{source.fileName ?? 'sheet'}</span>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              aria-disabled={replacing}
+              onClick={() => !replacing && onReplace()}
+              className="btn btn-ghost h-7 gap-1.5 px-2 text-xs"
+            >
+              {replacing ? <Loader2 size={13} className="animate-spin" /> : <ImageUp size={13} />}
               Replace
             </button>
             <Tooltip label="Remove the sheet">
@@ -145,11 +160,17 @@ export function SheetControlsBody({
           </div>
         </div>
 
+        {replaceError && (
+          <p role="alert" className="text-xs leading-snug text-bad">
+            {replaceError}
+          </p>
+        )}
+
         <div className="rounded-md border border-line bg-surface-2 px-3 py-2 text-xs leading-snug text-muted">
-          <div className="truncate font-medium text-ink-2">{source.fileName ?? 'sheet'}</div>
-          <div className="font-mono tabular-nums">
-            {source.width}×{source.height} · {tiles.length} boxes · {icons.length} included
-            {traced > 0 ? ` · ${traced} traced` : ''}
+          <div className="hidden truncate font-medium text-ink-2 lg:block">{source.fileName ?? 'sheet'}</div>
+          <div className="truncate tabular-nums">
+            {source.width}×{source.height} · {tiles.length} {tiles.length === 1 ? 'box' : 'boxes'} · {counts.included}{' '}
+            included
           </div>
         </div>
 
@@ -173,7 +194,7 @@ export function SheetControlsBody({
           >
             <Field
               label="Ink threshold"
-              hint="How different from the paper colour a pixel must be to count as artwork. Raise it if the paper texture gets picked up."
+              hint="How different from the paper color a pixel must be to count as artwork. Raise it if the paper texture gets picked up."
             >
               <Slider value={detect.threshold} min={4} max={96} onChange={(v) => onDetect({ threshold: v })} />
             </Field>
@@ -188,7 +209,7 @@ export function SheetControlsBody({
                 <Toggle
                   checked={detect.gap === null}
                   onChange={(on) => onDetect({ gap: on ? null : 24 })}
-                  label="Automatic merge gap"
+                  ariaLabel="Automatic merge gap"
                 />
               }
             >
@@ -199,13 +220,7 @@ export function SheetControlsBody({
             <Field
               label="Keep caption text"
               hint="Sheets usually label every icon. Captions are found and left out; turn this on to get boxes for them too."
-              right={
-                <Toggle
-                  checked={detect.keepLabels}
-                  onChange={(v) => onDetect({ keepLabels: v })}
-                  label="Keep caption text"
-                />
-              }
+              right={<Toggle checked={detect.keepLabels} onChange={(v) => onDetect({ keepLabels: v })} />}
             >
               <></>
             </Field>
@@ -213,10 +228,10 @@ export function SheetControlsBody({
         ) : (
           <Collapsible title="Grid" summary={`${detect.rows} × ${detect.cols}`} defaultOpen>
             <Field label="Rows">
-              <Slider value={detect.rows} min={1} max={16} onChange={(v) => onDetect({ rows: v })} />
+              <Slider value={detect.rows} min={1} max={GRID_MAX} onChange={(v) => onDetect({ rows: v })} />
             </Field>
             <Field label="Columns">
-              <Slider value={detect.cols} min={1} max={16} onChange={(v) => onDetect({ cols: v })} />
+              <Slider value={detect.cols} min={1} max={GRID_MAX} onChange={(v) => onDetect({ cols: v })} />
             </Field>
             <Field label="Margin" hint="Sheet border to skip before the first cell.">
               <Slider
@@ -257,16 +272,14 @@ export function SheetControlsBody({
             <Field
               label="Square crops"
               hint="Icon exports almost always want square images."
-              right={<Toggle checked={detect.square} onChange={(v) => onDetect({ square: v })} label="Square crops" />}
+              right={<Toggle checked={detect.square} onChange={(v) => onDetect({ square: v })} />}
             >
               <></>
             </Field>
             <Field
               label="Uniform size"
               hint="Gives every icon the same box, so a small glyph stays smaller than a big one instead of being scaled up to match."
-              right={
-                <Toggle checked={detect.uniform} onChange={(v) => onDetect({ uniform: v })} label="Uniform size" />
-              }
+              right={<Toggle checked={detect.uniform} onChange={(v) => onDetect({ uniform: v })} />}
             >
               <></>
             </Field>
@@ -281,13 +294,7 @@ export function SheetControlsBody({
           <Field
             label="Name from captions"
             hint="Reads the caption under each icon and uses it as the icon's name. The OCR engine (~5 MB) downloads the first time a sheet has captions and is cached after that. Your sheet never leaves this tab."
-            right={
-              <Toggle
-                checked={naming.fromCaptions}
-                onChange={(v) => onNaming({ fromCaptions: v })}
-                label="Name from captions"
-              />
-            }
+            right={<Toggle checked={naming.fromCaptions} onChange={(v) => onNaming({ fromCaptions: v })} />}
           >
             {naming.fromCaptions ? <CaptionStatus ocr={ocr} tiles={tiles} onRetry={onRetryCaptions} /> : <></>}
           </Field>
@@ -310,16 +317,16 @@ export function SheetControlsBody({
             </Field>
           </div>
           {exampleName && (
-            <p className="-mt-2 truncate font-mono text-[11px] text-muted" title={`${exampleName}.svg`}>
-              e.g. {exampleName}.svg
-            </p>
+            <Tooltip label={`${exampleName}.svg`}>
+              <p className="-mt-2 truncate font-mono text-[11px] text-muted">e.g. {exampleName}.svg</p>
+            </Tooltip>
           )}
         </Collapsible>
 
         {/* ------------------------------------------------------------ trace */}
         <Collapsible
           title="Trace defaults"
-          summary={`${colorMode === 'auto' ? 'colour auto' : colorMode === 'mono' ? 'Mono' : 'Color'}${
+          summary={`${colorMode === 'auto' ? 'color auto' : colorMode === 'mono' ? 'mono' : 'color'}${
             colorMode === 'mono'
               ? ''
               : ` · ${gradientMode === 'auto' ? 'gradients auto' : gradientMode === 'flat' ? 'flat fills' : 'gradients on'}`
@@ -332,7 +339,7 @@ export function SheetControlsBody({
           </div>
           <Field
             label="Mode"
-            hint="Auto counts the colours in each icon. One ink traces as Mono (one clean shape in that ink's colour), more traces as Color. Sheet icons are usually one ink, and Mono keeps its shading from splitting the shapes."
+            hint="Auto counts the colors in each icon. One ink traces as Mono (one clean shape in that ink's color), more traces as Color. Sheet icons are usually one ink, and Mono keeps its shading from splitting the shapes."
           >
             <Segmented<SheetColorMode>
               value={colorMode}
@@ -366,11 +373,7 @@ export function SheetControlsBody({
             label="Strokes"
             hint={CONTROL_DOCS_BY_ID.centerline.hint}
             right={
-              <Toggle
-                checked={traceOptions.centerline === true}
-                onChange={(v) => onTraceOptions({ centerline: v })}
-                label="Trace lines as strokes with a width"
-              />
+              <Toggle checked={traceOptions.centerline === true} onChange={(v) => onTraceOptions({ centerline: v })} />
             }
           >
             <></>
@@ -383,7 +386,6 @@ export function SheetControlsBody({
                 <Toggle
                   checked={traceOptions.strokesOnly === true}
                   onChange={(v) => onTraceOptions({ strokesOnly: v })}
-                  label="No filled shapes, only strokes"
                 />
               }
             >
@@ -393,18 +395,17 @@ export function SheetControlsBody({
           <Field
             label="Trace enlarged"
             hint="Traces each crop at ~512px instead of its native size, so the tracer can use the detail in soft edges. On 54 test icons the traced area matched the source 6× more closely, at ~2.5× the trace time and a few more nodes."
-            right={<Toggle checked={hiRes} onChange={onHiRes} label="Trace enlarged" />}
+            right={<Toggle checked={hiRes} onChange={onHiRes} />}
           >
             <></>
           </Field>
           <Field
             label="Transparent background"
-            hint="Removes the sheet's paper colour from every traced icon."
+            hint="Removes the sheet's paper color from every traced icon."
             right={
               <Toggle
                 checked={traceOptions.removeBackground}
                 onChange={(v) => onTraceOptions({ removeBackground: v })}
-                label="Transparent background"
               />
             }
           >
@@ -421,7 +422,7 @@ export function SheetControlsBody({
               onChange={(v) => onTraceOptions({ smoothing: v })}
             />
           </Field>
-          <Field label="Despeckle" hint="Removes specks and stray edge colours.">
+          <Field label="Despeckle" hint="Removes specks and stray edge colors.">
             <Slider
               value={traceOptions.despeckle}
               min={0}
@@ -432,17 +433,17 @@ export function SheetControlsBody({
         </Collapsible>
 
         {/* ----------------------------------------------------------- export */}
-        <Collapsible title="Export" summary={`${exportable} file${exportable === 1 ? '' : 's'} in the zip`}>
+        <Collapsible title="Export" summary={`${plural(counts.files, 'file')} in the zip`}>
           <Field
             label="Traced SVG"
-            right={<Toggle checked={exportSvg} onChange={onExportSvg} label="Export traced SVG" />}
+            right={<Toggle checked={exportSvg} onChange={onExportSvg} />}
             hint="One .svg per traced icon."
           >
             <></>
           </Field>
           <Field
             label="Cropped PNG"
-            right={<Toggle checked={exportPng} onChange={onExportPng} label="Export cropped PNG" />}
+            right={<Toggle checked={exportPng} onChange={onExportPng} />}
             hint="The pixels as cut from the sheet. Useful even before tracing."
           >
             <></>
@@ -450,8 +451,8 @@ export function SheetControlsBody({
           {exportPng && (
             <Field
               label="Knock out background"
-              right={<Toggle checked={transparentPng} onChange={onTransparentPng} label="Knock out background" />}
-              hint="Removes the paper colour around the edges of each PNG."
+              right={<Toggle checked={transparentPng} onChange={onTransparentPng} />}
+              hint="Removes the paper color around the edges of each PNG."
             >
               <></>
             </Field>
@@ -460,10 +461,11 @@ export function SheetControlsBody({
             variant="secondary"
             block
             icon={exporting ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
-            disabled={exporting || exportable === 0 || (!exportSvg && !exportPng)}
+            disabled={counts.files === 0}
+            aria-disabled={exporting}
             onClick={onExport}
           >
-            {exporting ? 'Zipping…' : 'Download zip'}
+            {exporting ? 'Zipping…' : downloadLabel(counts, { svg: exportSvg, png: exportPng })}
           </Button>
         </Collapsible>
 
@@ -497,20 +499,27 @@ export function SheetControlsBody({
 
       {/* Pinned action — the batch is the point of this view, so it never scrolls away. */}
       <div className="shrink-0 border-t border-line p-3">
-        {running ? (
-          <Button variant="secondary" block icon={<Square size={14} />} onClick={onStop}>
-            Stop tracing
-          </Button>
-        ) : (
-          <Button variant="primary" block icon={<Play size={15} />} disabled={icons.length === 0} onClick={onTraceAll}>
-            {traced > 0 ? `Re-trace ${icons.length} icons` : `Trace ${icons.length} icons`}
-          </Button>
-        )}
-        {!running && stale > 0 && (
-          <button type="button" onClick={onTraceStale} className="btn btn-ghost mt-2 h-7 w-full gap-1.5 px-2 text-xs">
+        {/* One button for start and stop, so the focus stays on it. It is only the
+            loud one while there is something to trace; then the download is. */}
+        <Button
+          variant={!running && counts.pending > 0 ? 'primary' : 'secondary'}
+          block
+          icon={running ? <Square size={14} /> : <Play size={15} />}
+          disabled={!running && counts.pending === 0 && counts.retraceable === 0}
+          onClick={running ? onStop : counts.pending > 0 ? onTracePending : onTraceAll}
+        >
+          {running ? 'Stop tracing' : traceLabel(counts)}
+        </Button>
+        {!running && counts.pending > 0 && counts.retraceable > counts.pending && (
+          <button type="button" onClick={onTraceAll} className="btn btn-ghost mt-2 h-7 w-full gap-1.5 px-2 text-xs">
             <RefreshCw size={12} />
-            Re-trace {stale} out of date
+            Re-trace all {counts.retraceable}
           </button>
+        )}
+        {!running && handEdited > 0 && (
+          <p className="mt-2 text-center text-xs text-muted">
+            {plural(handEdited, 'icon')} edited by hand {handEdited === 1 ? 'stays as it is' : 'stay as they are'}
+          </p>
         )}
       </div>
     </>

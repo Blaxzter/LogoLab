@@ -54,3 +54,22 @@ test('every ported icon is wrapped in index.ts and has something that moves', ()
     assert.ok(moving.length > 0, `${icon.name}: nothing in it animates`)
   }
 })
+
+test('nothing lucide draws is hidden until the hover', async () => {
+  for (const icon of Object.values(data)) {
+    const lucide = await import(`lucide-react/dist/esm/icons/${icon.name}.mjs`)
+    // An alias module (circle-help) has no nodes of its own.
+    const drawn = new Set(((lucide.__iconNode ?? []) as [string, { d?: string }][]).map(([, a]) => a.d).filter(Boolean))
+    const walk = (els: typeof icon.elements) => {
+      for (const e of els) {
+        const rest = e.key ? icon.variants[e.key]?.initial : undefined
+        if (rest && typeof rest === 'object' && drawn.has(e.attrs.d as string)) {
+          const { opacity, scale } = rest as { opacity?: number; scale?: number }
+          assert.ok(opacity !== 0 && scale !== 0, `${icon.name}: ${e.attrs.d} is missing until the icon is hovered`)
+        }
+        if (e.children) walk(e.children)
+      }
+    }
+    walk(icon.elements)
+  }
+})

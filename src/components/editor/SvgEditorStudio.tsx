@@ -6,7 +6,7 @@
 // controls. The keyboard lives here rather than on the canvas so shortcuts
 // (notably Delete) also work while focus is in the layers list.
 
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { EditableDoc } from '../../lib/path/types'
 import {
   ancestorsOf,
@@ -26,7 +26,14 @@ import { unsupportedItemCount, type VectorFormat } from '../../lib/export/vector
 import { EditorStage } from './EditorStage'
 import { booleanBase } from '../../lib/editor/booleanOrder'
 import type { BooleanOp } from '../../lib/editor/boolean'
-import { layerRows } from '../../lib/editor/layerRows'
+import { layerRows, type LayerNumbers } from '../../lib/editor/layerRows'
+import { announce } from '../../lib/announce'
+import { notify } from '../../lib/notice'
+import { useIsMobile, useIsStudioCompact } from '../../hooks/useIsMobile'
+import { StudioActionBar } from '../studio/StudioBar'
+import { Button } from '../ui/Button'
+import { Layers, SlidersHorizontal } from '../ui/icons'
+import { Sheet } from '../ui/Sheet'
 import { itemLabel, toggleVisible } from './editorDoc'
 import { setSelectedNodesKind } from './selectionOps'
 import { leadPath, type SameWhat } from '../../lib/editor/paintMatch'
@@ -36,10 +43,11 @@ import { ContextMenu } from '../ui/ContextMenu'
 import { editorMenu, type EditorAction, type MenuTarget } from './studio/editorMenu'
 import type { StageMenuTarget } from './stage/useStageGestures'
 import { actionReasons } from './studio/actionReasons'
+import { DownloadButton, type DownloadButtonProps } from './studio/DownloadButton'
 import { EditorStatusBar } from './studio/EditorStatusBar'
 import { EditorToolbar } from './studio/EditorToolbar'
-import { LayersRail } from './studio/LayersRail'
-import { PropertiesRail } from './studio/PropertiesRail'
+import { LayersPanel, LayersRail, type LayersPanelProps } from './studio/LayersRail'
+import { PropertiesPanel, PropertiesRail, type PropertiesPanelProps } from './studio/PropertiesRail'
 import { canPaste, selectAllIds, useEditorModel } from './studio/useEditorModel'
 
 export interface SvgEditorStudioProps {
@@ -108,13 +116,49 @@ export function SvgEditorStudio({ initialDoc, fileName = 'drawing', onClose, onC
     const d = exportDoc()
     downloadVector(format, d, buildSvg(d), fileName)
   }
-  const copy = () => void navigator.clipboard?.writeText(buildSvg(exportDoc()))
+  const [copied, setCopied] = useState(false)
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(buildSvg(exportDoc()))
+      setCopied(true)
+      announce('SVG markup copied.')
+    } catch {
+      notify({ id: 'editor-copy', tone: 'error', message: 'The browser blocked copying to the clipboard.' })
+    }
+  }
+  useEffect(() => {
+    if (!copied) return
+    const t = setTimeout(() => setCopied(false), 2000)
+    return () => clearTimeout(t)
+  }, [copied])
   const exportToggles = vectorExportToggles(exportPrefs, setExportPref, selection.size > 0, {
     separateShapes: false,
     selectionNoun: 'objects',
   })
 
+  /* -------------------------------------------------------------- drop */
+
+  /** A file is being dragged over the studio. */
+  const [dropping, setDropping] = useState(false)
+  const dropFile = async (file: File) => {
+    const text = /svg/i.test(file.type) || /\.svg$/i.test(file.name) ? await file.text().catch(() => null) : null
+    if (text === null) {
+      notify({
+        id: 'editor-drop',
+        tone: 'error',
+        message: 'Only SVG files can go into a drawing. Trace a bitmap in Vectorize first.',
+      })
+    } else if (!ops.pasteText(text)) {
+      notify({ id: 'editor-drop', tone: 'error', message: `${file.name} isn’t valid SVG.` })
+    }
+  }
+
   /* ------------------------------------------------------------ render */
+
+  // Below `lg` the properties, and on a phone the layers too, open from the bar under the canvas.
+  const compact = useIsStudioCompact()
+  const phone = useIsMobile()
+  const [sheet, setSheet] = useState<'layers' | 'properties' | null>(null)
 
   const selectedCount = topLevelSelection(previewDoc.items, selection).length
 
@@ -162,15 +206,18 @@ export function SvgEditorStudio({ initialDoc, fileName = 'drawing', onClose, onC
     return found
   }, [previewDoc.items])
 
+  // The layers list and the base's label number the unnamed layers alike.
+  const [layerNumbers] = useState<LayerNumbers>(() => new Map())
+
   // The boolean base: marked on the canvas and named in the Shape section, so
   // it is never a guess what Subtract cuts from.
   const base = useMemo(() => {
     if (tool !== 'select') return null
     const id = booleanBase(previewDoc, selection)
     if (!id) return null
-    const row = layerRows(previewDoc.items).find((r) => r.item.id === id)
+    const row = layerRows(previewDoc.items, layerNumbers).find((r) => r.item.id === id)
     return { id, label: row ? itemLabel(row.item, row.number) : 'the first shape' }
-  }, [tool, previewDoc, selection])
+  }, [tool, previewDoc, selection, layerNumbers])
 
   /* ------------------------------------------------- hover + context menu */
 
@@ -381,8 +428,83 @@ export function SvgEditorStudio({ initialDoc, fileName = 'drawing', onClose, onC
     }
   }
 
+  const downloadProps: DownloadButtonProps = {
+    onDownload: download,
+    toggles: exportToggles,
+    svgOnlyItems: unsupportedItemCount(previewDoc),
+  }
+  const layers: LayersPanelProps = {
+    railDoc,
+    layerNumbers,
+    selection,
+    why,
+    selectRows: ops.selectRows,
+    rowToggleVisible: ops.rowToggleVisible,
+    rowToggleExpanded: ops.rowToggleExpanded,
+    rowRename: ops.rowRename,
+    doMove: ops.doMove,
+    rowDelete: ops.rowDelete,
+    doGroup: ops.doGroup,
+    doUngroup: ops.doUngroup,
+    reorder: ops.reorder,
+    duplicateSelection: ops.duplicateSelection,
+    deleteSelection: ops.deleteSelection,
+    hoverId: canvasHover,
+    onHover: setRailHover,
+    onRowMenu: openRowMenu,
+  }
+  const properties: PropertiesPanelProps = {
+    previewDoc,
+    selection,
+    selectedCount,
+    box,
+    why,
+    commit,
+    commitLive,
+    setGeometry: ops.setGeometry,
+    align: ops.align,
+    distribute: ops.distribute,
+    flip: ops.flip,
+    doReverse: ops.doReverse,
+    doSplit: ops.doSplit,
+    doCombine: ops.doCombine,
+    doOutlineStroke: ops.doOutlineStroke,
+    beginSimplify: () => {
+      // Its panel and the live preview are on the canvas, under the sheet.
+      setSheet(null)
+      simplify.begin()
+    },
+    simplifying: simplify.view !== null,
+    doBoolean: ops.doBoolean,
+    selectSame: ops.selectSame,
+    panelText,
+    baseLabel: base?.label ?? null,
+    text,
+    convertText: ops.convertText,
+    doBreak: ops.doBreak,
+    doJoin: ops.doJoin,
+  }
+
   return (
-    <div className="canvas-ui flex h-full min-h-0 w-full shrink-0 flex-col animate-in-fade">
+    <div
+      className="canvas-ui flex h-full min-h-0 w-full shrink-0 flex-col animate-in-fade"
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'copy'
+        setDropping(true)
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false)
+      }}
+      onDrop={(e) => {
+        setDropping(false)
+        const file = e.dataTransfer.files[0]
+        if (!file) return
+        e.preventDefault()
+        void dropFile(file)
+      }}
+    >
       <EditorToolbar
         tool={tool}
         pickTool={pickTool}
@@ -396,10 +518,10 @@ export function SvgEditorStudio({ initialDoc, fileName = 'drawing', onClose, onC
         enteredGroupId={enteredGroupId}
         setEnteredGroupId={setEnteredGroupId}
         pz={pz}
-        copy={copy}
-        download={download}
-        exportToggles={exportToggles}
-        svgOnlyItems={unsupportedItemCount(previewDoc)}
+        copy={() => void copy()}
+        copied={copied}
+        download={compact ? null : downloadProps}
+        compact={compact}
         hasText={hasText}
         textAs={textAs}
         setTextAs={setTextAs}
@@ -408,26 +530,7 @@ export function SvgEditorStudio({ initialDoc, fileName = 'drawing', onClose, onC
 
       {/* Body */}
       <div className="flex min-h-0 flex-1">
-        <LayersRail
-          railDoc={railDoc}
-          pathCount={stats.paths}
-          selection={selection}
-          why={why}
-          selectRows={ops.selectRows}
-          rowToggleVisible={ops.rowToggleVisible}
-          rowToggleExpanded={ops.rowToggleExpanded}
-          rowRename={ops.rowRename}
-          doMove={ops.doMove}
-          rowDelete={ops.rowDelete}
-          doGroup={ops.doGroup}
-          doUngroup={ops.doUngroup}
-          reorder={ops.reorder}
-          duplicateSelection={ops.duplicateSelection}
-          deleteSelection={ops.deleteSelection}
-          hoverId={canvasHover}
-          onHover={setRailHover}
-          onRowMenu={openRowMenu}
-        />
+        {!phone && <LayersRail {...layers} pathCount={stats.paths} />}
 
         <div className="relative min-w-0 flex-1 bg-bg">
           <EditorStage
@@ -471,6 +574,13 @@ export function SvgEditorStudio({ initialDoc, fileName = 'drawing', onClose, onC
             onPenPathChange={setPenPathId}
             onToolDone={() => setTool('select')}
           />
+          {dropping && (
+            <div className="pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-xl border-2 border-dashed border-accent bg-accent-soft/80">
+              <span className="rounded-lg bg-surface px-3 py-1.5 text-sm font-medium text-ink shadow-sm">
+                Drop an SVG to add it to the drawing
+              </span>
+            </div>
+          )}
           {simplify.view && (
             <SimplifyPanel
               view={simplify.view}
@@ -481,33 +591,7 @@ export function SvgEditorStudio({ initialDoc, fileName = 'drawing', onClose, onC
           )}
         </div>
 
-        <PropertiesRail
-          previewDoc={previewDoc}
-          selection={selection}
-          selectedCount={selectedCount}
-          box={box}
-          why={why}
-          commit={commit}
-          commitLive={commitLive}
-          setGeometry={ops.setGeometry}
-          align={ops.align}
-          distribute={ops.distribute}
-          flip={ops.flip}
-          doReverse={ops.doReverse}
-          doSplit={ops.doSplit}
-          doCombine={ops.doCombine}
-          doOutlineStroke={ops.doOutlineStroke}
-          beginSimplify={simplify.begin}
-          simplifying={simplify.view !== null}
-          doBoolean={ops.doBoolean}
-          selectSame={ops.selectSame}
-          panelText={panelText}
-          baseLabel={base?.label ?? null}
-          text={text}
-          convertText={ops.convertText}
-          doBreak={ops.doBreak}
-          doJoin={ops.doJoin}
-        />
+        {!compact && <PropertiesRail {...properties} />}
       </div>
 
       {/* Status */}
@@ -518,6 +602,50 @@ export function SvgEditorStudio({ initialDoc, fileName = 'drawing', onClose, onC
         tool={tool}
         hasSelection={selection.size > 0}
       />
+
+      <StudioActionBar>
+        {phone && (
+          <Button variant="secondary" className="h-10" icon={<Layers size={16} />} onClick={() => setSheet('layers')}>
+            Layers
+          </Button>
+        )}
+        <Button
+          variant="secondary"
+          className="h-10"
+          icon={<SlidersHorizontal size={16} />}
+          onClick={() => setSheet('properties')}
+        >
+          Properties
+        </Button>
+        <div className="flex-1" />
+        <DownloadButton {...downloadProps} large />
+      </StudioActionBar>
+
+      {phone && (
+        <Sheet
+          open={sheet === 'layers'}
+          onClose={() => setSheet(null)}
+          title="Layers"
+          side="bottom"
+          hideFrom="md"
+          className="pb-safe"
+        >
+          <LayersPanel {...layers} />
+        </Sheet>
+      )}
+      {compact && (
+        <Sheet
+          open={sheet === 'properties'}
+          onClose={() => setSheet(null)}
+          title="Properties"
+          side="bottom"
+          hideFrom="lg"
+        >
+          <div className="pb-safe min-h-0 flex-1 overflow-y-auto">
+            <PropertiesPanel {...properties} />
+          </div>
+        </Sheet>
+      )}
 
       {menu && menuEntries.length > 0 && (
         <ContextMenu

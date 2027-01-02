@@ -8,6 +8,7 @@
 
 import { traceImage } from './index.ts'
 import { analyzeStages } from './explainStages.ts'
+import { workerError } from '../worker/workerJob.ts'
 import type { VectorizeOptions } from '../../types'
 
 interface Req {
@@ -21,6 +22,9 @@ function toImageData(image: Req['image']): ImageData {
   id.data.set(image.data)
   return id
 }
+
+// A job that arrives unreadable fires this instead of `message`; unanswered, the page waits forever.
+self.onmessageerror = () => self.postMessage(workerError(new Error('The job could not be read by the worker')))
 
 self.onmessage = async (e: MessageEvent<Req>) => {
   const { type, image, options } = e.data
@@ -55,6 +59,6 @@ self.onmessage = async (e: MessageEvent<Req>) => {
       self.postMessage({ type: 'result', doc })
     }
   } catch (err) {
-    self.postMessage({ type: 'error', message: err instanceof Error ? err.message : String(err) })
+    self.postMessage(workerError(err))
   }
 }

@@ -2,6 +2,8 @@
 // node count it buys. Floats over the stage rather than living in the
 // properties rail, so the context menu can open it on a narrow screen too.
 
+import { useRef } from 'react'
+import { useDialogFocus } from '../../../hooks/useDialogFocus'
 import { percentSlider, sliderPercent } from '../../../lib/editor/simplify'
 import { Waypoints } from '../../ui/icons'
 import { RangeInput } from '../../ui/RangeInput'
@@ -23,11 +25,15 @@ export function SimplifyPanel({
   cancel: () => void
 }) {
   const saved = view.before - view.after
+  const ref = useRef<HTMLDivElement>(null)
+  useDialogFocus(ref, true, { modal: false })
   return (
     <div
+      ref={ref}
+      tabIndex={-1}
       role="dialog"
       aria-label="Simplify path"
-      className="absolute right-3 top-3 z-20 w-64 rounded-xl border border-line bg-surface p-3 shadow-lg animate-in-fade"
+      className="absolute right-3 top-3 z-20 w-64 rounded-xl border border-line bg-surface p-3 shadow-lg outline-none animate-in-fade"
       // The slider has focus while it is dragged; Enter, Esc and undo still
       // answer (the window's shortcuts skip a focused input). A focused button
       // answers Enter itself — Enter on Cancel cancels.
@@ -35,7 +41,7 @@ export function SimplifyPanel({
         const mod = e.ctrlKey || e.metaKey
         if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) {
           e.preventDefault()
-          apply()
+          if (saved > 0) apply()
         } else if (e.key === 'Escape' || (mod && (e.key.toLowerCase() === 'z' || e.key.toLowerCase() === 'y'))) {
           e.preventDefault()
           e.stopPropagation()
@@ -45,7 +51,7 @@ export function SimplifyPanel({
     >
       <div className="mb-2 flex items-center gap-1.5">
         <Waypoints size={14} className="text-accent" />
-        <h4 className="field-label">Simplify path</h4>
+        <h2 className="field-label">Simplify path</h2>
       </div>
       <div className="flex items-center gap-2">
         <span className="w-16 shrink-0 text-[0.7rem] text-muted">Tolerance</span>
@@ -64,6 +70,8 @@ export function SimplifyPanel({
             wheelStep={5}
             value={Math.round(percentSlider(view.percent))}
             aria-label="Simplify tolerance"
+            aria-valuetext={pct(view.percent)}
+            data-autofocus
             onValue={(v) => setPercent(sliderPercent(v))}
             className="min-w-0 flex-1 accent-[var(--color-accent)]"
           />
@@ -83,7 +91,7 @@ export function SimplifyPanel({
         <button type="button" className="btn btn-secondary h-7 px-2.5 text-xs" onClick={cancel}>
           Cancel
         </button>
-        <button type="button" className="btn btn-primary h-7 px-2.5 text-xs" onClick={apply}>
+        <button type="button" className="btn btn-primary h-7 px-2.5 text-xs" onClick={apply} disabled={saved <= 0}>
           Apply
         </button>
       </div>

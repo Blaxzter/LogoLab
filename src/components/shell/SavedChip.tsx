@@ -5,9 +5,12 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import { AlertTriangle, Check, Loader2, Trash2 } from '../ui/icons'
-import { getSaveStatus, startFreshSession, subscribeSaveStatus } from '../../lib/persist/session'
+import { AlertTriangle, Check, Loader2, RotateCcw } from '../ui/icons'
+import { useDialogFocus } from '../../hooks/useDialogFocus'
+import { announce } from '../../lib/announce'
+import { getSaveStatus, subscribeSaveStatus } from '../../lib/persist/session'
 import { Tooltip } from '../ui/Tooltip'
+import { useStartFresh } from './useStartFresh'
 
 const POPOVER_W = 268
 
@@ -28,9 +31,9 @@ function ago(at: number, now: number): string {
 }
 
 /** The same status and action as a row, for the mobile menu (the chip is hidden below md). */
-export function SavedStatusRow({ className = '', onAct }: { className?: string; onAct?: () => void }) {
+export function SavedStatusRow({ className = '' }: { className?: string }) {
   const status = useSaveStatus()
-  const [clearing, setClearing] = useState(false)
+  const fresh = useStartFresh()
   const [now, setNow] = useState(() => Date.now())
 
   // The mobile menu translates this row off-screen rather than unmounting it, so
@@ -47,35 +50,55 @@ export function SavedStatusRow({ className = '', onAct }: { className?: string; 
   if (status.savedAt === null && !status.failed && !status.pending) return null
 
   return (
-    <button
-      type="button"
-      disabled={clearing}
-      onClick={() => {
-        setClearing(true)
-        onAct?.()
-        void startFreshSession()
-      }}
-      className={className}
-    >
+    <button {...fresh.buttonProps} className={`${className} ${fresh.armed ? 'text-bad' : 'text-ink-2'}`}>
       <span className="grid h-5 w-5 place-items-center">
-        <Trash2 size={16} />
+        <RotateCcw size={16} />
       </span>
-      {clearing ? 'Clearing…' : 'Start fresh'}
-      <span className={`ml-auto text-xs ${status.failed ? 'text-warn' : 'text-faint'}`}>
-        {status.failed ? 'Not saved' : status.pending ? 'Saving…' : `Saved ${ago(status.savedAt!, now)}`}
+      {fresh.label}
+      <span className={`ml-auto text-xs ${fresh.armed ? '' : status.failed ? 'text-warn' : 'font-normal text-muted'}`}>
+        {fresh.armed
+          ? 'Tap again'
+          : status.failed
+            ? 'Not saved'
+            : status.pending
+              ? 'Saving…'
+              : `Saved ${ago(status.savedAt!, now)}`}
       </span>
     </button>
   )
 }
+
+/** The popover's "Start fresh". Its own component, so closing the popover takes the question back. */
+function StartFreshButton() {
+  const fresh = useStartFresh()
+  return (
+    <button
+      {...fresh.buttonProps}
+      className={`btn btn-secondary mt-3 h-9 w-full gap-2 text-sm ${fresh.armed ? 'border-bad text-bad' : ''}`}
+    >
+      <RotateCcw size={15} />
+      {fresh.label}
+    </button>
+  )
+}
+
+/** Told once per failure: the header, and the chip with it, remounts between the app and the labs. */
+let toldNotSaved = false
 
 export function SavedChip({ className = '' }: { className?: string }) {
   const status = useSaveStatus()
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
   const [now, setNow] = useState(() => Date.now())
-  const [clearing, setClearing] = useState(false)
   const btnRef = useRef<HTMLButtonElement>(null)
   const popRef = useRef<HTMLDivElement>(null)
+  // Not before `pos`: until then there is no card to focus.
+  useDialogFocus(popRef, open && pos !== null, { modal: false })
+
+  useEffect(() => {
+    if (status.failed && !toldNotSaved) announce("Not saved. This browser isn't letting LogoLab store anything.")
+    toldNotSaved = status.failed
+  }, [status.failed])
 
   // Tick only while there is a timestamp to age.
   useEffect(() => {
@@ -122,15 +145,8 @@ export function SavedChip({ className = '' }: { className?: string }) {
   // doesn't shift when the first save lands.
   const idle = status.savedAt === null && !status.failed && !status.pending
 
-  // The relative time is hidden below 2xl so the header wordmark doesn't
-  // truncate; the exact time stays in the tooltip and popover.
   const label = status.failed ? 'Not saved' : status.pending ? 'Saving…' : 'Saved'
   const when = status.failed || status.pending ? null : ago(status.savedAt!, now)
-
-  const startFresh = () => {
-    setClearing(true)
-    void startFreshSession()
-  }
 
   return (
     <>
@@ -165,18 +181,16 @@ export function SavedChip({ className = '' }: { className?: string }) {
           } ${className}`}
         >
           {status.failed ? (
-            <AlertTriangle size={13} className="shrink-0" />
+            <AlertTriangle size={15} className="shrink-0" />
           ) : status.pending ? (
-            <Loader2 size={13} className="shrink-0 animate-spin" />
+            <Loader2 size={15} className="shrink-0 animate-spin" />
           ) : (
-            <Check size={13} className="shrink-0 text-accent" />
+            <Check size={15} className="shrink-0 text-accent" />
           )}
-          {/* All states stacked in one grid cell, sized to the longest, so the chip
-              doesn't resize as its text changes and shift the centred tab nav. */}
-          <span className="grid text-left">
-            <span aria-hidden className="invisible col-start-1 row-start-1 whitespace-nowrap">
-              Not saved
-            </span>
+          {/* Below 2xl the icon alone: with the word, the cluster outgrows its half
+              of the header and pushes the tab nav off center. "Not saved" is worth
+              that. From 2xl a hidden copy of the longest text keeps the width. */}
+          <span className={`grid text-left ${status.failed ? '' : 'sr-only 2xl:not-sr-only'}`}>
             <span aria-hidden className="invisible col-start-1 row-start-1 hidden whitespace-nowrap 2xl:block">
               Saved 00 min ago
             </span>
@@ -194,9 +208,10 @@ export function SavedChip({ className = '' }: { className?: string }) {
         createPortal(
           <div
             ref={popRef}
+            tabIndex={-1}
             role="dialog"
             aria-label="Saved session"
-            className="fixed z-[55] rounded-xl border border-line bg-surface p-4 shadow-lg"
+            className="fixed z-[55] rounded-xl border border-line bg-surface p-4 shadow-lg outline-none"
             style={{ left: pos.left, top: pos.top, width: POPOVER_W }}
           >
             {status.failed ? (
@@ -223,18 +238,10 @@ export function SavedChip({ className = '' }: { className?: string }) {
                 </p>
               </>
             )}
-            <button
-              type="button"
-              onClick={startFresh}
-              disabled={clearing}
-              className="btn btn-secondary mt-3 h-9 w-full gap-2 text-sm disabled:opacity-60"
-            >
-              <Trash2 size={15} />
-              {clearing ? 'Clearing…' : 'Start fresh'}
-            </button>
-            <p className="mt-2 text-[0.68rem] leading-snug text-faint">
-              Start fresh discards everything stored here and reloads.
+            <p className="mt-3 border-t border-line pt-3 text-xs leading-relaxed text-muted">
+              Start fresh discards the logo, your work and all settings, then reloads.
             </p>
+            <StartFreshButton />
           </div>,
           document.body,
         )}

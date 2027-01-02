@@ -137,7 +137,13 @@ export function ShapeFlyout({
           {TOOL_ICON[def.id]}
         </ActionButton>
         <Tooltip
-          label={<TipLabel title="Shape tools" detail="Pick a different shape. Each one keeps its own letter key." />}
+          label={
+            open ? (
+              ''
+            ) : (
+              <TipLabel title="Shape tools" detail="Pick a different shape. Each one keeps its own letter key." />
+            )
+          }
         >
           <button
             type="button"
@@ -145,7 +151,7 @@ export function ShapeFlyout({
             aria-haspopup="menu"
             aria-expanded={open}
             onClick={() => setOpen((o) => !o)}
-            className="flex h-8 w-4 items-center justify-center rounded-r-md pr-0.5 transition-colors hover:text-ink"
+            className="flex h-8 w-6 items-center justify-center rounded-r-md transition-colors hover:text-ink"
           >
             <ChevronDown size={11} strokeWidth={2.5} />
           </button>

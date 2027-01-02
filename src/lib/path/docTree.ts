@@ -391,7 +391,8 @@ export function reorderItems(
   return reorderList(items)
 }
 
-function withChildren(g: GroupItem, children: DocItem[]): GroupItem {
+/** A group with new children (the same group when they did not change). */
+export function withChildren(g: GroupItem, children: DocItem[]): GroupItem {
   return children === g.children ? g : { ...g, children }
 }
 

@@ -14,6 +14,7 @@ import {
   hitRotate,
   marqueeItems,
   marqueeNodes,
+  onOutline,
   pickItem,
   pickNodePart,
   resolveTarget,
@@ -26,7 +27,7 @@ import { applyAppearance, makePath } from '../editorDoc'
 import type { EditorTool } from '../tools'
 import { dragGesture } from './dragGesture'
 import type { Gesture, Guides } from './gesture'
-import type { NodeHover } from './StageOverlays'
+import type { NodeHover, PenHover } from './StageOverlays'
 import { ANCHOR_PX, GRIP_PX, HANDLE_PX, HIT, ITEM_TOL_PX, ROTATE_OFFSET_PX, SEGMENT_PX } from './stageConstants'
 
 export interface StageGestureInput {
@@ -51,6 +52,7 @@ export interface StageGestureInput {
   onNodeSelChange: (keys: Set<string>) => void
   onDocChange: (doc: EditableDoc) => void
   onDocCommit: (doc: EditableDoc) => void
+  undo: () => void
   onPenPathChange: (id: string | null) => void
   onToolDone: () => void
   onEnterGroup: (id: string | null) => void
@@ -93,6 +95,7 @@ export function useStageGestures({
   onNodeSelChange,
   onDocChange,
   onDocCommit,
+  undo,
   onPenPathChange,
   onToolDone,
   onEnterGroup,
@@ -112,9 +115,11 @@ export function useStageGestures({
   const [hoverPart, setHoverPart] = useState<NodeHover | null>(null)
   /** The pointer is over the open text — the only place the I-beam belongs while typing. */
   const [hoverText, setHoverText] = useState(false)
+  /** Where the pen's next click would put a point, or that it would close the path. */
+  const [penHover, setPenHover] = useState<PenHover | null>(null)
   const longPress = useRef<{ timer: number; x: number; y: number } | null>(null)
   /** When a long press last opened the menu: Android follows it with its own contextmenu event. */
-  const longPressFiredAt = useRef(0)
+  const longPressFiredAt = useRef(-Infinity)
   const vw = doc.viewBox[2]
 
   /* ---------------------------------------------------------- pointers */
@@ -158,8 +163,7 @@ export function useStageGestures({
       const hit = pickItem(doc.items, p, r(ITEM_TOL_PX * HIT), { groupsAreAtomic: false })
       const it = hit ? findItem(doc.items, hit.leafId) : null
       if (it && isText(it)) text.begin(it.id, caretIndexAt(layoutGroup(it, lookupFace).layout.carets, p))
-      else if (it && it.kind === 'path') text.create(p, it.id)
-      else text.create(p)
+      else text.create(p, outlineAt(p)?.id)
       return
     }
 
@@ -183,7 +187,7 @@ export function useStageGestures({
 
     /* ---- drawing tools: rubber-band a new shape ---- */
     if (isDrawTool) {
-      setGesture({ kind: 'draw', start: p, current: p })
+      setGesture({ kind: 'draw', start: p, current: p, shift: e.shiftKey })
       return
     }
 
@@ -353,6 +357,17 @@ export function useStageGestures({
     return it ? sampledPath(it, p, tol) : null
   }
 
+  /**
+   * The path whose outline is under the pointer: where the Text tool types along
+   * the curve. Inside a fill it is null, so a word can go on top of a shape.
+   */
+  const outlineAt = (p: Vec): PathItem | null => {
+    const tol = r(SEGMENT_PX * HIT)
+    const hit = pickItem(doc.items, p, tol, { groupsAreAtomic: false })
+    const it = hit ? findItem(doc.items, hit.leafId) : null
+    return it?.kind === 'path' && onOutline(it, p, tol) ? it : null
+  }
+
   /** Over the open text (its box, or the caret of an empty one): where a click edits it. */
   const overOpenText = (p: Vec): boolean => {
     if (!text.edit || !text.layout) return false
@@ -369,12 +384,29 @@ export function useStageGestures({
     )
   }
 
-  const handlePenDown = (p: Vec) => {
-    const snapped = snap.enabled
+  /** The path the pen is extending; undo can take it away under the pen. */
+  const penItem = (): PathItem | null => {
+    const it = penPathId ? findItem(doc.items, penPathId) : null
+    return it?.kind === 'path' ? it : null
+  }
+
+  const penPoint = (p: Vec): Vec =>
+    snap.enabled
       ? snapPoint(p, collectTargets(doc.items, doc.viewBox, new Set(penPathId ? [penPathId] : []), snap), snap).point
       : p
 
-    if (!penPathId) {
+  /** A click at `p` lands on the path's first node and closes it. */
+  const closesPen = (item: PathItem, p: Vec): boolean => {
+    const { nodes } = item.subPaths[0]
+    return nodes.length > 2 && Math.hypot(nodes[0].x - p.x, nodes[0].y - p.y) <= r(ANCHOR_PX * HIT)
+  }
+
+  const handlePenDown = (p: Vec) => {
+    setPenHover(null)
+    const snapped = penPoint(p)
+    const open = penItem()
+
+    if (!open) {
       const item = makePath([{ nodes: [{ ...snapped, hIn: null, hOut: null, kind: 'corner' }], closed: false }])
       item.fill = 'none'
       item.stroke = { color: '#111827', width: Math.max(1, vw / 256), cap: 'round', join: 'round' }
@@ -386,21 +418,11 @@ export function useStageGestures({
       return
     }
 
-    const item = findItem(doc.items, penPathId)
-    if (!item || item.kind !== 'path') {
-      onPenPathChange(null)
-      return
-    }
+    const item = open
     const sp = item.subPaths[0]
-    const first = sp.nodes[0]
-    // Clicking the first node closes the loop and ends the path.
-    if (sp.nodes.length > 2 && Math.hypot(first.x - p.x, first.y - p.y) <= r(ANCHOR_PX * HIT)) {
-      const closed: PathItem = {
-        ...item,
-        subPaths: [{ ...sp, closed: true }],
-        fill: item.fill === 'none' ? '#4f46e5' : item.fill,
-      }
-      delete closed.stroke
+    // Clicking the first node closes the loop and ends the path; its paint stays.
+    if (closesPen(item, p)) {
+      const closed: PathItem = { ...item, subPaths: [{ ...sp, closed: true }] }
       onDocCommit({ ...doc, items: replaceIn(doc.items, closed) })
       onPenPathChange(null)
       onToolDone()
@@ -455,11 +477,20 @@ export function useStageGestures({
         // Outline the shape a click would sample (the text, for a text's glyphs).
         const hit = pickItem(doc.items, p, r(ITEM_TOL_PX * HIT), { groupsAreAtomic: false })
         setHoverId(hit ? hit.leafId : null)
+      } else if (tool === 'text') {
+        if (hoverGrip) setHoverGrip(null)
+        if (hoverPart) setHoverPart(null)
+        // Light up the curve a click would type along.
+        setHoverId(text.edit ? null : (outlineAt(p)?.id ?? null))
       } else {
         if (hoverId) setHoverId(null)
         if (hoverGrip) setHoverGrip(null)
         if (hoverPart) setHoverPart(null)
       }
+      if (tool === 'pen') {
+        const open = penItem()
+        setPenHover({ at: penPoint(p), closes: open !== null && closesPen(open, p) })
+      } else if (penHover) setPenHover(null)
       return
     }
     if (longPress.current) {
@@ -481,6 +512,7 @@ export function useStageGestures({
     setHoverPart(null)
     setHoverGrip(null)
     setHoverText(false)
+    setPenHover(null)
   }
 
   const onPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -542,11 +574,24 @@ export function useStageGestures({
     setGuides({ x: null, y: null })
   }
 
+  /** A second finger landed: the first one was the start of a pinch, not of an edit. */
+  const abortGesture = () => {
+    cancelLongPress()
+    if (!gesture) return
+    // The pen commits its point on the press, so that takes an undo.
+    if (gesture.kind === 'pen-handle') undo()
+    else if ('base' in gesture) onDocChange(gesture.base)
+    setGesture(null)
+    setGuides({ x: null, y: null })
+  }
+
   /** Escape abandons an in-flight gesture and restores the pre-drag document. */
   useEffect(() => {
     if (!gesture) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
+      // Shift changes the shape being drawn without the pointer moving.
+      if (e.key === 'Shift' && gesture.kind === 'draw') setGesture({ ...gesture, shift: e.type === 'keydown' })
+      if (e.key !== 'Escape' || e.type !== 'keydown') return
       e.preventDefault()
       e.stopPropagation()
       if ('base' in gesture) onDocChange(gesture.base)
@@ -554,7 +599,11 @@ export function useStageGestures({
       setGuides({ x: null, y: null })
     }
     window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
+    window.addEventListener('keyup', onKey, true)
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('keyup', onKey, true)
+    }
   }, [gesture, onDocChange])
 
   /* ------------------------------------------------------ hover + menu */
@@ -734,6 +783,8 @@ export function useStageGestures({
     hoverGrip,
     hoverPart,
     hoverText,
+    penHover,
+    abortGesture,
     onPointerDown,
     onPointerMove,
     onPointerUp,

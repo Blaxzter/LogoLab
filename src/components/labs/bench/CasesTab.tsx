@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
 import { ExternalLink } from '../../ui/icons'
 import { Badge, CaseRow } from '../CaseRow'
 import { LabCheck, LabSelect } from '../LabPage'
@@ -19,7 +19,7 @@ import {
 } from './benchData'
 import { type CaseMode, DiffArt, ModeSwitch, NodeCount, ScoreTable, SvgArt } from './figure'
 import { renderBox } from './benchSource'
-import { useBenchSource, useFetched, useRunUrl } from './ui'
+import { CorpusBadge, useBenchSource, useFetched, useRunUrl } from './ui'
 
 /**
  * Cases: every tool's output for one case side by side, under one camera per row (wheel to
@@ -59,6 +59,7 @@ export function CasesTab({
   view,
   setView,
   match,
+  named,
   page,
   setPage,
 }: {
@@ -69,6 +70,8 @@ export function CasesTab({
   view: CasesView
   setView: (p: Partial<CasesView>) => void
   match: (...fields: (string | undefined | null)[]) => boolean
+  /** The case the search names in full, if it is one: "adobe" also matches adobe-illustrator. */
+  named: string
   page: number
   setPage: (p: number) => void
 }) {
@@ -80,26 +83,37 @@ export function CasesTab({
 
   const ids = useMemo(() => {
     const list = [...table.keys()].filter((id) => match(id, meta.get(id)?.source))
-    if (view.sortDir === 'name') return list.sort()
+    const first = (sorted: string[]) =>
+      sorted.includes(named) ? [named, ...sorted.filter((id) => id !== named)] : sorted
+    if (view.sortDir === 'name') return first(list.sort())
     const v = (id: string) => num(table.get(id)?.get(sortTool), metric.key)
     // Missing values sink to the end in both directions — "worst first" must not lead
     // with cases that were never scored.
     const sign = (view.sortDir === 'worst') === (metric.better === 'lower') ? -1 : 1
-    return list.sort((a, b) => {
+    list.sort((a, b) => {
       const va = v(a)
       const vb = v(b)
       if (va === null) return vb === null ? 0 : 1
       if (vb === null) return -1
       return sign * (va - vb)
     })
-  }, [table, match, meta, view.sortDir, sortTool, metric])
+    return first(list)
+  }, [table, match, named, meta, view.sortDir, sortTool, metric])
 
   const pages = Math.max(1, Math.ceil(ids.length / PAGE))
   const p = Math.min(page, pages - 1)
   const shown = ids.slice(p * PAGE, p * PAGE + PAGE)
 
+  // A new page starts at its top. It has no address of its own, so the router's scroll
+  // handling never hears of it.
+  const root = useRef<HTMLDivElement>(null)
+  const turnPage = (to: number) => {
+    setPage(to)
+    root.current?.closest('main')?.scrollTo({ top: 0 })
+  }
+
   return (
-    <div className="pb-10">
+    <div ref={root} className="pb-10">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line px-4 py-2 text-xs">
         <ModeSwitch mode={view.mode} onMode={(mode) => setView({ mode })} />
         <LabSelect
@@ -127,9 +141,10 @@ export function CasesTab({
           hint="Show every tool in the run, not just one of each kind (LogoLab, VTracer, StarVector, Potrace)."
         />
         <span className="ml-auto text-faint">
-          {ids.length} cases{ids.length !== table.size && ` of ${table.size}`}
+          {ids.length} {ids.length === 1 ? 'case' : 'cases'}
+          {ids.length !== table.size && ` of ${table.size}`}
         </span>
-        <Pager page={p} pages={pages} setPage={setPage} />
+        <Pager page={p} pages={pages} setPage={turnPage} />
       </div>
       {shown.map((id) => (
         <CaseView
@@ -144,7 +159,7 @@ export function CasesTab({
       ))}
       {pages > 1 && (
         <div className="flex justify-end px-4 py-3 text-xs">
-          <Pager page={p} pages={pages} setPage={setPage} />
+          <Pager page={p} pages={pages} setPage={turnPage} />
         </div>
       )}
     </div>
@@ -157,6 +172,7 @@ function Pager({ page, pages, setPage }: { page: number; pages: number; setPage:
       <button
         type="button"
         className="btn btn-ghost h-7 px-2 text-xs"
+        aria-label="Previous page"
         disabled={page === 0}
         onClick={() => setPage(page - 1)}
       >
@@ -168,6 +184,7 @@ function Pager({ page, pages, setPage }: { page: number; pages: number; setPage:
       <button
         type="button"
         className="btn btn-ghost h-7 px-2 text-xs"
+        aria-label="Next page"
         disabled={page >= pages - 1}
         onClick={() => setPage(page + 1)}
       >
@@ -224,7 +241,7 @@ function CaseView({
       title={caseId.slice(caseId.indexOf('/') + 1)}
       badges={
         <>
-          {any && <Badge tone={any.heldOut ? 'ok' : 'warn'}>{any.heldOut ? 'held out' : 'in-sample'}</Badge>}
+          {any && <CorpusBadge corpus={any.corpus} />}
           {meta?.gtRefusal && <Badge tone="warn">geometry n/a: {meta.gtRefusal}</Badge>}
         </>
       }

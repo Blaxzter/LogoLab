@@ -7,9 +7,9 @@ export default function LabsIndex() {
     <div className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6">
       <h1 className="text-2xl font-bold tracking-tight text-ink">Under the hood</h1>
       <p className="mt-2 max-w-[70ch] text-sm leading-relaxed text-ink-2">
-        The harnesses the vectorizer is built and tested against. They run the real tracer, in your browser, on the same
-        corpora and the same gates the test suite uses — so what you see here is what CI measures. Nothing is
-        precomputed.
+        How the vectorizer works, how it compares, and the harnesses it is built and tested against. How it works and
+        the benchmark show recorded results. The others run the real tracer in your browser, on the same corpora and the
+        same gates the test suite uses, so what you see here is what CI measures.
       </p>
 
       <div className="mt-6 grid gap-3 sm:grid-cols-2">

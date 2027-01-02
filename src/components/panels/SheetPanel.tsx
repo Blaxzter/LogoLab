@@ -36,6 +36,17 @@ export default function SheetPanel() {
     }
   }, [hydrate])
 
+  // Loading or removing a sheet swaps the whole page without a route change, so
+  // the scroll position and the focus have to be put back by hand.
+  const pageRef = useRef<HTMLDivElement>(null)
+  const shown = useRef(source?.src)
+  useEffect(() => {
+    if (shown.current === source?.src || restoring) return
+    shown.current = source?.src
+    pageRef.current?.closest('main')?.scrollTo(0, 0)
+    if (document.activeElement === document.body) document.getElementById('view-title')?.focus({ preventScroll: true })
+  }, [source, restoring])
+
   if (restoring) {
     return (
       <div className="flex items-center justify-center gap-2 py-24 text-sm text-muted">
@@ -45,5 +56,9 @@ export default function SheetPanel() {
     )
   }
 
-  return source ? <SheetStudio /> : <SheetIntake />
+  return (
+    <div ref={pageRef} className="contents">
+      {source ? <SheetStudio /> : <SheetIntake />}
+    </div>
+  )
 }

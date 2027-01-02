@@ -13,9 +13,12 @@ export async function loadLogoFile(file: File): Promise<LoadedImage> {
   const isSvg = file.type === 'image/svg+xml' || /\.svg$/i.test(file.name)
 
   if (isSvg) {
-    const svgText = await file.text()
+    const svgText = withSvgNamespace(await file.text())
     const blob = new Blob([svgText], { type: 'image/svg+xml' })
     const src = URL.createObjectURL(blob)
+    // Cut-off or invalid markup never loads as an image, which is how every
+    // preview shows it: reject it here like a damaged PNG.
+    await decodeOrFree(src)
     const { width, height } = parseSvgSize(svgText)
     return {
       src,
@@ -31,7 +34,7 @@ export async function loadLogoFile(file: File): Promise<LoadedImage> {
   }
 
   const src = URL.createObjectURL(file)
-  const img = await loadImageElement(src)
+  const img = await decodeOrFree(src)
   return {
     src,
     originalSrc: src,
@@ -42,6 +45,24 @@ export async function loadLogoFile(file: File): Promise<LoadedImage> {
     naturalWidth: img.naturalWidth,
     naturalHeight: img.naturalHeight,
     isLight: await detectIsLight(src, null),
+  }
+}
+
+/** Markup copied out of a page has no namespace, and without one no browser draws it as an image. */
+export function withSvgNamespace(svgText: string): string {
+  // The first tag only: an <svg> nested inside it inherits.
+  return svgText.replace(/<svg(?=[\s/>])[^>]*/, (tag) =>
+    /\sxmlns\s*=/.test(tag) ? tag : tag.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"'),
+  )
+}
+
+/** The image behind a fresh object URL. The URL is freed when the browser can't read the file. */
+async function decodeOrFree(src: string): Promise<HTMLImageElement> {
+  try {
+    return await loadImageElement(src)
+  } catch (err) {
+    URL.revokeObjectURL(src)
+    throw err
   }
 }
 

@@ -95,7 +95,7 @@ export function Article({ onExplore }: { onExplore?: () => void }) {
         <Section title="What the standard benchmarks measure">
           <p>
             <a
-              className="text-accent underline-offset-2 hover:underline"
+              className="text-accent underline underline-offset-2"
               href="https://arxiv.org/abs/2312.11556"
               target="_blank"
               rel="noreferrer"
@@ -109,15 +109,15 @@ export function Article({ onExplore }: { onExplore?: () => void }) {
             <li>MSE and SSIM measure pixel and structural difference.</li>
             <li>LPIPS is a distance between deep-network features, tuned to how people judge similar photos.</li>
             <li>
-              The DINO score is the cosine similarity of DINOv2 embeddings, from a network trained to recognise what is
+              The DINO score is the cosine similarity of DINOv2 embeddings, from a network trained to recognize what is
               in an image.
             </li>
           </ul>
           <p>
             All four ask whether the rendered picture looks like the source picture, which is the right question for a
             photo. A vector file can pass it with three times the nodes it needs, a circle rebuilt as a lumpy polygon,
-            or curves that meet at a kink, and none of the four numbers moves much. DINO was trained to recognise
-            objects, and it will recognise a bat in grey or in black.
+            or curves that meet at a kink, and none of the four numbers moves much. DINO was trained to recognize
+            objects, and it will recognize a bat in gray or in black.
           </p>
         </Section>
 
@@ -134,7 +134,7 @@ export function Article({ onExplore }: { onExplore?: () => void }) {
 
         <Section title="A black silhouette scores 0.967">
           <p>
-            SVG-Bench runs Potrace the way Potrace works, on an image cut to black and white first. Every colour on this
+            SVG-Bench runs Potrace the way Potrace works, on an image cut to black and white first. Every color on this
             leg is wrong (ΔE 15, where 1 is barely visible), and DINO still gives it 0.967, higher than StarVector’s
             median across the whole set (0.930). StarVector’s own trace of the leg scores 0.998 with its outline 3.3 px
             from the drawing.
@@ -144,9 +144,9 @@ export function Article({ onExplore }: { onExplore?: () => void }) {
 
         <Section title="Where LogoLab loses">
           <p>
-            On these emoji, Trazor’s traces are closer to the source than LogoLab’s: in colour on{' '}
+            On these emoji, Trazor’s traces are closer to the source than LogoLab’s: in color on{' '}
             {trazorWins('meanDeltaE')} cases and in edge error on {trazorWins('chamfer')}. The gaps are small. The
-            median colour error is {medianFixed('trazor-auto', 'meanDeltaE', 3)} against{' '}
+            median color error is {medianFixed('trazor-auto', 'meanDeltaE', 3)} against{' '}
             {medianFixed('logolab-auto', 'meanDeltaE', 3)}, where 1 is barely visible, and the outline sits{' '}
             {medianFixed('trazor-auto', 'chamfer', 2)} px from the drawing against{' '}
             {medianFixed('logolab-auto', 'chamfer', 2)}. They come from a choice LogoLab makes on purpose: it keeps a
@@ -170,7 +170,7 @@ export function Article({ onExplore }: { onExplore?: () => void }) {
             against that drawing as well as against the picture:
           </p>
           <ul>
-            <li>Colour error (ΔE) is the mean CIE colour difference of the render. Under 1 is invisible.</li>
+            <li>Color error (ΔE) is the mean CIE color difference of the render. Under 1 is invisible.</li>
             <li>
               Edge error is the mean distance between the traced outline and the authored one, measured both ways, in
               pixels of a 512 px render.
@@ -195,7 +195,7 @@ export function Article({ onExplore }: { onExplore?: () => void }) {
         <Section title="One number: mean rank">
           <p>
             On every case, each metric ranks the tools from 1 (best) down, and a failed or unreadable output comes last.
-            A tool’s mean rank is the average of its ranks over every case and metric. Ranks have no units, so a colour
+            A tool’s mean rank is the average of its ranks over every case and metric. Ranks have no units, so a color
             error, a distance in pixels and a node count combine without a threshold or a weight that someone had to
             pick.
           </p>
@@ -231,7 +231,7 @@ export function Article({ onExplore }: { onExplore?: () => void }) {
               .
             </li>
             <li>
-              LogoLab runs as its MCP server ships. It picks mono or colour, and gradients or not, by probing the image,
+              LogoLab runs as its MCP server ships. It picks mono or color, and gradients or not, by probing the image,
               then traces each of those choices and keeps the probes’ pick unless another is clearly closer to the
               source. Nothing is set by hand for any image. Trazor runs with its own per-image recommendation, the one
               its studio applies on load. Inkvec runs at its defaults and with stroke detection off, the row whose
@@ -239,7 +239,7 @@ export function Article({ onExplore }: { onExplore?: () => void }) {
               sweep; AutoTrace and ImageTracer run at the best of their own sweeps (32 and 24 configurations). Every
               sweep was picked on the in-sample cases only. StarVector and OmniSVG use the generation settings from
               their own repositories; StarVector’s 8B model does not fit in 16 GB of GPU memory. Potrace gets a
-              binarised image, as in SVG-Bench.
+              binarized image, as in SVG-Bench.
             </li>
             <li>
               A tool that returns no file, or a file that fails to parse or render, counts as a failure and is scored as
@@ -263,7 +263,7 @@ export function Article({ onExplore }: { onExplore?: () => void }) {
           <p>
             The harness, the case list and the scorer are open source in{' '}
             <a
-              className="text-accent underline-offset-2 hover:underline"
+              className="text-accent underline underline-offset-2"
               href="https://github.com/Blaxzter/LogoLab/tree/main/bench/compare"
               target="_blank"
               rel="noreferrer"
@@ -288,7 +288,7 @@ export function Article({ onExplore }: { onExplore?: () => void }) {
         <p className="mt-10 border-t border-line pt-4 text-[0.7rem] leading-relaxed text-faint">
           Emoji: Twemoji, Copyright 2019 Twitter, Inc and other contributors, licensed under{' '}
           <a
-            className="text-accent underline-offset-2 hover:underline"
+            className="text-accent underline underline-offset-2"
             href="https://creativecommons.org/licenses/by/4.0/"
             target="_blank"
             rel="noreferrer"
@@ -297,7 +297,7 @@ export function Article({ onExplore }: { onExplore?: () => void }) {
           </a>{' '}
           (
           <a
-            className="text-accent underline-offset-2 hover:underline"
+            className="text-accent underline underline-offset-2"
             href="https://github.com/jdecked/twemoji"
             target="_blank"
             rel="noreferrer"
@@ -407,7 +407,7 @@ function ToolsList() {
         return (
           <li key={key}>
             <a
-              className="font-medium text-accent underline-offset-2 hover:underline"
+              className="font-medium text-accent underline underline-offset-2"
               href={ref.code}
               target="_blank"
               rel="noreferrer"
@@ -418,7 +418,7 @@ function ToolsList() {
             {ref.paper &&
               (ref.paperUrl ? (
                 <a
-                  className="text-accent underline-offset-2 hover:underline"
+                  className="text-accent underline underline-offset-2"
                   href={ref.paperUrl}
                   target="_blank"
                   rel="noreferrer"
@@ -434,7 +434,7 @@ function ToolsList() {
       })}
       <li>
         <a
-          className="font-medium text-accent underline-offset-2 hover:underline"
+          className="font-medium text-accent underline underline-offset-2"
           href="https://github.com/dedoardo/polyfit"
           target="_blank"
           rel="noreferrer"
@@ -445,7 +445,7 @@ function ToolsList() {
         88–98% of the 59 benchmark cases it was run on, depending on how the input is prepared, in its region
         segmentation and polygon stitching (
         <a
-          className="text-accent underline-offset-2 hover:underline"
+          className="text-accent underline underline-offset-2"
           href="https://github.com/dedoardo/polyfit/issues/6"
           target="_blank"
           rel="noreferrer"
@@ -454,7 +454,7 @@ function ToolsList() {
         </a>
         ); a row from the few cases it finishes would not be comparable.{' '}
         <a
-          className="text-accent underline-offset-2 hover:underline"
+          className="text-accent underline underline-offset-2"
           href="https://doi.org/10.1145/3386569.3392401"
           target="_blank"
           rel="noreferrer"
@@ -478,7 +478,7 @@ function PairedNote() {
   return (
     <p>
       Paired case by case against VTracer (VTracer minus LogoLab, the mean and its 95% interval), the SVG-Bench metrics
-      favour LogoLab by a hundredth or less: DINO {s('sbDino', 4)}, LPIPS {s('sbLpips', 4)}. On the drawing the same
+      favor LogoLab by a hundredth or less: DINO {s('sbDino', 4)}, LPIPS {s('sbLpips', 4)}. On the drawing the same
       pairs differ by ΔE {s('meanDeltaE', 2)}, an edge error of {s('chamfer', 2)} px, {s('docNodes', 0)} nodes and{' '}
       {s('tangentBreaks', 0)} kinks per emoji.
     </p>

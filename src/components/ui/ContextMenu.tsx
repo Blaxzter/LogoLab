@@ -65,17 +65,18 @@ export function ContextMenu({
     const onDown = (e: PointerEvent) => {
       if (!ref.current?.contains(e.target as Node)) close()
     }
+    // A menu taller than the window scrolls in itself.
     const onScroll = (e: Event) => {
       if (!ref.current?.contains(e.target as Node)) close()
     }
     window.addEventListener('pointerdown', onDown, true)
-    window.addEventListener('wheel', close, { passive: true })
+    window.addEventListener('wheel', onScroll, { passive: true })
     window.addEventListener('scroll', onScroll, true)
     window.addEventListener('resize', close)
     window.addEventListener('blur', close)
     return () => {
       window.removeEventListener('pointerdown', onDown, true)
-      window.removeEventListener('wheel', close)
+      window.removeEventListener('wheel', onScroll)
       window.removeEventListener('scroll', onScroll, true)
       window.removeEventListener('resize', close)
       window.removeEventListener('blur', close)
@@ -87,6 +88,12 @@ export function ContextMenu({
     return e?.kind === 'item' && !e.reason
   }
   const selectable = (i: number) => entries[i]?.kind === 'item'
+
+  /** Move by key: unlike the pointer, a key can land on an entry that is scrolled away. */
+  const moveTo = (i: number) => {
+    setActive(i)
+    ref.current?.querySelector(`#ctx-item-${i}`)?.scrollIntoView({ block: 'nearest' })
+  }
 
   const pick = (i: number) => {
     const e = entries[i]
@@ -110,10 +117,10 @@ export function ContextMenu({
   // While the menu is open every key is the menu's.
   const onKeyDown = (e: KeyboardEvent) => {
     e.stopPropagation()
-    if (e.key === 'ArrowDown') setActive((a) => step(a, 1))
-    else if (e.key === 'ArrowUp') setActive((a) => step(a < 0 ? 0 : a, -1))
-    else if (e.key === 'Home') setActive(step(-1, 1))
-    else if (e.key === 'End') setActive(step(0, -1))
+    if (e.key === 'ArrowDown') moveTo(step(active, 1))
+    else if (e.key === 'ArrowUp') moveTo(step(active < 0 ? 0 : active, -1))
+    else if (e.key === 'Home') moveTo(step(-1, 1))
+    else if (e.key === 'End') moveTo(step(0, -1))
     else if (e.key === 'Enter' || e.key === ' ') {
       if (enabled(active)) pick(active)
     } else if (e.key === 'Escape' || e.key === 'Tab' || e.key === 'ContextMenu') onClose()
@@ -140,7 +147,7 @@ export function ContextMenu({
       aria-label={label}
       aria-activedescendant={active >= 0 ? `ctx-item-${active}` : undefined}
       onContextMenu={(e) => e.preventDefault()}
-      className="animate-in-fade fixed z-[60] w-60 rounded-xl border border-line bg-surface p-1 shadow-lg outline-none"
+      className="animate-in-fade fixed z-[60] max-h-[calc(100dvh-16px)] w-60 overflow-y-auto overscroll-contain rounded-xl border border-line bg-surface p-1 shadow-lg outline-none"
       // Measured unplaced on the first frame, then shown where it fits.
       style={pos ? { left: pos.left, top: pos.top } : { left: 0, top: 0, visibility: 'hidden' }}
     >

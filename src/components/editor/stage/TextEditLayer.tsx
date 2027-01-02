@@ -109,7 +109,8 @@ export function TextInput({
     const raf = requestAnimationFrame(() => {
       // Not while another control is being used (a font picked in the rail).
       const active = document.activeElement
-      if (active && active !== document.body && active !== ref.current && active.closest('aside')) return
+      if (active && active !== document.body && active !== ref.current && active.closest('aside, [role="dialog"]'))
+        return
       ref.current?.focus({ preventScroll: true })
     })
     return () => cancelAnimationFrame(raf)

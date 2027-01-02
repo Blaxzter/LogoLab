@@ -206,3 +206,14 @@ test('moveItems takes a selected group along with its children', () => {
   const g = next.find((it) => it.id === 'g1')!
   assert.ok(isGroup(g) && ids(g.children).join() === 'c1,c2', 'the child rode along inside')
 })
+
+test('a numbered layer keeps its number when the order changes', () => {
+  const numbers = new Map<string, number>()
+  const doc = [path('a'), path('b'), path('c')]
+  const numberOf = (items: DocItem[]) => Object.fromEntries(layerRows(items, numbers).map((r) => [r.item.id, r.number]))
+
+  assert.deepEqual(numberOf(doc), { a: 1, b: 2, c: 3 })
+  assert.deepEqual(numberOf([doc[2], doc[0], doc[1]]), { a: 1, b: 2, c: 3 }, 'reordered')
+  // A new shape never takes the number of one that is there, wherever it lands.
+  assert.deepEqual(numberOf([path('d'), doc[0], doc[2]]), { a: 1, c: 3, d: 4 })
+})

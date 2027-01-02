@@ -68,6 +68,13 @@ export function stack(host: HTMLElement, tiles: StackTile[], color: string, redu
   tag.className = 'stk__tag'
   const cap = document.createElement('p')
   cap.className = 'stk__cap'
+  const name = document.createElement('span')
+  const pause = document.createElement('button')
+  pause.type = 'button'
+  pause.className = 'stk__pause'
+  cap.append(name)
+  // Nothing cycles under reduced motion, so there is nothing to pause.
+  if (!reduceMotion) cap.append(pause)
   // The layers panel every vector editor has: top of the stack first.
   const panel = document.createElement('ol')
   panel.className = 'stk__panel'
@@ -81,6 +88,16 @@ export function stack(host: HTMLElement, tiles: StackTile[], color: string, redu
   let visible = true
   // Pointing at the stack holds it where it is, so the layers panel can be read.
   let held = false
+  let paused = false
+  const showPaused = () => {
+    host.classList.toggle('is-paused', paused)
+    pause.setAttribute('aria-label', paused ? 'Play the animation' : 'Pause the animation')
+  }
+  showPaused()
+  pause.addEventListener('click', () => {
+    paused = !paused
+    showPaused()
+  })
   host.addEventListener('pointerenter', () => {
     held = true
   })
@@ -140,11 +157,11 @@ export function stack(host: HTMLElement, tiles: StackTile[], color: string, redu
           li.style.setProperty('--i', String(i))
           const sw = document.createElement('i')
           sw.style.background = l.colour
-          const name = document.createElement('span')
-          name.textContent = `Path ${String(i + 1).padStart(2, '0')}`
+          const label = document.createElement('span')
+          label.textContent = `Path ${String(i + 1).padStart(2, '0')}`
           const n = document.createElement('b')
           n.textContent = `${l.nodes} nodes`
-          li.append(sw, name, n)
+          li.append(sw, label, n)
           // Point at a row, and its plane stands out of the stack.
           li.addEventListener('pointerenter', () => planes[i].classList.add('is-hot'))
           li.addEventListener('pointerleave', () => planes[i].classList.remove('is-hot'))
@@ -152,7 +169,7 @@ export function stack(host: HTMLElement, tiles: StackTile[], color: string, redu
         })
         .reverse(),
     )
-    cap.textContent = tile.title
+    name.textContent = tile.title
     return ls.length
   }
 
@@ -177,7 +194,7 @@ export function stack(host: HTMLElement, tiles: StackTile[], color: string, redu
       }
       const step = async (ms: number) => {
         await wait(ms)
-        while (!visible || document.hidden || held) await wait(300)
+        while (!visible || document.hidden || held || paused) await wait(300)
       }
       await step(1300)
       set('tilt')

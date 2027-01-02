@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { EditableDoc } from '../../lib/path/types'
 import { docStats, parseSvg, serializeDoc } from '../../lib/path/model'
-import { useStore } from '../../state/store'
+import { keepAcrossClear, useStore } from '../../state/store'
 import { debounce } from '../../lib/persist/local'
 import { claim, saveSlot, SLOTS, type StoredEditor } from '../../lib/persist/session'
 import { EditorIntake } from '../editor/EditorIntake'
@@ -46,6 +46,33 @@ const APPLY_MS = 500
  * the drawing and show the intake screen.
  */
 let session: EditorSession | null = null
+
+const storeSession = (s: EditorSession, ms: number) =>
+  saveSlot(
+    SLOTS.editor,
+    s.open ? ({ ...s.open, seenKey: s.seenKey } satisfies Omit<StoredEditor, 'v'>) : null,
+    s.open ? ms : 0,
+  )
+
+/** An edit is waiting out `APPLY_MS` and has not reached the logo yet. */
+let unwritten = false
+
+/** The undo of a Clear put `session` back: the panel has to open it again, and finish a write the Clear cut off. */
+let revived: { unwritten: boolean } | null = null
+
+// The logo alone would bring a drawing back as outlines: its live text and the
+// names of its layers are only in the session.
+keepAcrossClear(() => {
+  const kept = session
+  const pending = unwritten
+  return () => {
+    if (!kept) return
+    // The store restores the logo right after this, and counts that as one more epoch.
+    session = { ...kept, seenEpoch: useStore.getState().studioEpoch + 1 }
+    revived = { unwritten: pending }
+    storeSession(session, 0)
+  }
+})
 
 /**
  * Opened documents whose edits this tab has already written into the logo.
@@ -91,34 +118,26 @@ function initialSession(): EditorSession {
 }
 
 export default function EditorPanel() {
-  // Resolved during render so the studio mounts with the document in hand; the
-  // ref makes it idempotent under StrictMode's double render.
+  // Resolved during render so the studio mounts with the document in hand. Into
+  // the module slot at once: React may throw a first render away and start over
+  // with fresh refs, and the stored drawing can be claimed only once — the second
+  // render then opened the logo's SVG instead, with every text as outlines.
   const initial = useRef<EditorSession | null>(null)
-  if (!initial.current) initial.current = initialSession()
+  if (!initial.current) initial.current = session = initialSession()
 
   const [state, setStateRaw] = useState<EditorSession>(initial.current)
   // Mirrored into the module slot (and storage) so the next mount finds it.
   const setState = useCallback((next: EditorSession) => {
     session = next
     setStateRaw(next)
-    saveSlot(
-      SLOTS.editor,
-      next.open ? ({ ...next.open, seenKey: next.seenKey } satisfies Omit<StoredEditor, 'v'>) : null,
-      next.open ? 900 : 0,
-    )
+    storeSession(next, 900)
   }, [])
-  useEffect(() => {
-    if (initial.current !== session) setState(initial.current!)
-  }, [setState])
 
-  // The working logo can change while this tab is open too (Clear in the header).
-  const assetKey = useStore((s) => s.assetKey)
-  const studioEpoch = useStore((s) => s.studioEpoch)
+  // Nothing to show: a stored drawing that the logo has moved on from goes too
+  // (an open one is stored by the studio's first `onChange`).
   useEffect(() => {
-    const cur = session ?? initial.current!
-    const next = follow(cur)
-    if (next !== cur) setState(next)
-  }, [assetKey, studioEpoch, setState])
+    if (session && !session.open) storeSession(session, 0)
+  }, [])
 
   const setProcessedSvg = useStore((s) => s.setProcessedSvg)
   // The document the studio was seeded with, for the debounced write to record.
@@ -126,6 +145,7 @@ export default function EditorPanel() {
 
   const applyToLogo = useRef(
     debounce((doc: EditableDoc) => {
+      unwritten = false
       // An empty artboard is a place to draw, not a logo.
       if (docStats(doc).paths === 0) return
       const svgText = serializeDoc(doc, 2)
@@ -140,9 +160,7 @@ export default function EditorPanel() {
       // is outlines only, so live text would come back as shapes.
       if (session) {
         session = { ...session, seenKey: useStore.getState().assetKey }
-        if (session.open) {
-          saveSlot(SLOTS.editor, { ...session.open, seenKey: session.seenKey } satisfies Omit<StoredEditor, 'v'>, 0)
-        }
+        if (session.open) storeSession(session, 0)
       }
     }, APPLY_MS),
   ).current
@@ -150,8 +168,32 @@ export default function EditorPanel() {
   // Apply any pending edit on unmount rather than letting it land later.
   useEffect(() => () => applyToLogo.flush(), [applyToLogo])
 
+  // The working logo can change while this tab is open too (Clear in the header, and its undo).
+  const assetKey = useStore((s) => s.assetKey)
+  const studioEpoch = useStore((s) => s.studioEpoch)
+  useEffect(() => {
+    const cur = session ?? initial.current!
+    const next = follow(cur)
+    const back = revived
+    revived = null
+    if (next === cur && !back) return
+    // An edit still waiting belongs to the drawing that just went: writing it
+    // would undo the Clear half a second later.
+    unwritten = false
+    applyToLogo.cancel()
+    // The brought-back drawing is ahead of the logo: its seed is a change to follow.
+    if (next === cur && back?.unwritten && next.open) wroteFor.add(next.open.doc)
+    setState(next)
+  }, [assetKey, studioEpoch, setState, applyToLogo])
+
   const open = state.open
   const name = open?.name ?? 'drawing'
+  // The start screen scrolls; the studio must not open where it was left. Not a
+  // layout effect, for the reason in VectorizePanel.
+  const hasDrawing = open !== null
+  useEffect(() => {
+    if (hasDrawing) document.querySelector('main')?.scrollTo(0, 0)
+  }, [hasDrawing])
   // The document the studio was seeded with; `onChange` fires once with this
   // exact object before any edit.
   const opened = open?.doc ?? null
@@ -164,19 +206,24 @@ export default function EditorPanel() {
         seenKey: session?.seenKey ?? useStore.getState().assetKey,
         seenEpoch: session?.seenEpoch ?? useStore.getState().studioEpoch,
       }
-      saveSlot(SLOTS.editor, { doc, name, seenKey: session.seenKey } satisfies Omit<StoredEditor, 'v'>, 900)
+      storeSession(session, 900)
       // Don't treat the initial seed firing as an edit: a parseSvg → serializeDoc
       // round-trip yields different markup for the same drawing, so applying it
       // would reissue the working image, bump `assetKey` and drop the trace and
       // cleanup keyed to it. Don't swap this for a text comparison against
       // `logo.svgText` either; that doesn't survive the round-trip.
-      if (doc !== opened) applyToLogo(doc)
+      if (doc !== opened || wroteFor.has(doc)) {
+        unwritten = true
+        applyToLogo(doc)
+      }
       // Back on the seed after edits already reached the logo (undo to the
-      // start): the logo follows. Back on it before any did (Esc on a first
-      // drag, whose preview frames armed the write): drop the pending write, or
-      // the cancelled edit lands in the logo half a second later.
-      else if (wroteFor.has(doc)) applyToLogo(doc)
-      else applyToLogo.cancel()
+      // start): the logo follows, above. Back on it before any did (Esc on a
+      // first drag, whose preview frames armed the write): drop the pending
+      // write, or the cancelled edit lands in the logo half a second later.
+      else {
+        unwritten = false
+        applyToLogo.cancel()
+      }
     },
     [name, opened, applyToLogo],
   )

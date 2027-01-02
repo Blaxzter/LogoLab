@@ -129,7 +129,7 @@ export function TextPanel({
 
         {/* Weight + italic */}
         <div className="flex items-center gap-1.5">
-          <span className="w-8 shrink-0 text-[0.7rem] text-muted">Weight</span>
+          <span className="w-12 shrink-0 text-[0.7rem] text-muted">Weight</span>
           {wght ? (
             <Tooltip
               label={<TipLabel title="Weight" detail="This is a variable font, so any weight in its range works." />}
@@ -200,7 +200,7 @@ export function TextPanel({
           {(
             [
               ['left', 'Align left', <AlignLeft key="l" size={13} />],
-              ['center', 'Centre', <AlignCenter key="c" size={13} />],
+              ['center', 'Align center', <AlignCenter key="c" size={13} />],
               ['right', 'Align right', <AlignRight key="r" size={13} />],
             ] as const
           ).map(([id, label, icon]) => (
@@ -268,7 +268,7 @@ export function TextPanel({
         {/* On a path */}
         {data.onPath && (
           <div className="flex items-center gap-1.5">
-            <span className="w-8 shrink-0 text-[0.7rem] text-muted">Start</span>
+            <span className="w-12 shrink-0 text-[0.7rem] text-muted">Start</span>
             <Tooltip label={<TipLabel title="Start on path" detail="Slides the text along its curve." />}>
               <RangeInput
                 aria-label="Start on path"

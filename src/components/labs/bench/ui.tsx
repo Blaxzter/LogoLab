@@ -1,9 +1,11 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import { createContext, Fragment, useCallback, useContext, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import { ChevronDown } from '../../ui/icons'
 import { Tooltip } from '../../ui/Tooltip'
 import { Badge } from '../CaseRow'
 import { LabSelect } from '../LabPage'
+import { BENCH_BASE } from './benchRoute'
 import { HEADLINE_TOOL, corpusInfo, corpusStatus, toolInfo } from './benchData'
 import { HUB_PAGE, LOCAL_SOURCE, sourceUrl, type BenchSource } from './benchSource'
 
@@ -47,13 +49,27 @@ export function useFetched<T>(url: string | null, as: 'json' | 'text'): T | null
   return v
 }
 
+/** benchData's texts mark code with backticks: they also go into the dataset card's Markdown. */
+export function Ticked({ text }: { text: string }) {
+  return text.split(/`([^`]+)`/).map((part, i) =>
+    // Split with one capture group alternates text, code, text, …
+    i % 2 ? <code key={i}>{part}</code> : <Fragment key={i}>{part}</Fragment>,
+  )
+}
+
+/** What a corpus's numbers can stand for, wherever one of its cases or scores is shown. */
+export function CorpusBadge({ corpus }: { corpus: string }) {
+  const status = corpusStatus(corpus)
+  return <Badge tone={status === 'held out' ? 'ok' : 'warn'}>{status}</Badge>
+}
+
 export function ToolName({ tool }: { tool: string }) {
   const info = toolInfo(tool)
   return (
     <Tooltip
       label={
         <>
-          <b>{tool}</b>: {info.blurb}
+          <b>{tool}</b>: <Ticked text={info.blurb} />
         </>
       }
     >
@@ -108,7 +124,7 @@ export function CorpusLine({ corpus, n }: { corpus: string; n: number }) {
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs">
       <b className="text-ink">{info.label}</b>
-      <Badge tone={corpusStatus(corpus) === 'held out' ? 'ok' : 'warn'}>{corpusStatus(corpus)}</Badge>
+      <CorpusBadge corpus={corpus} />
       <span className="text-faint">
         {n} cases · {info.license}
       </span>
@@ -145,25 +161,53 @@ export function ToolSelect({
   )
 }
 
-export function HowToRun({ compact = false }: { compact?: boolean }) {
-  return (
-    <div className={`mx-auto max-w-3xl px-4 text-sm leading-relaxed text-ink-2 ${compact ? 'py-6' : 'py-10'}`}>
-      <h2 className="text-base font-semibold text-ink">This tab reads a local run</h2>
-      <p className="mt-2">
-        The full results drive four classic tracers and two image-to-SVG models that need a GPU, so they never ship with
-        the site. The hosted page reads published runs from the{' '}
-        <a href={HUB_PAGE} target="_blank" rel="noreferrer" className="text-accent hover:underline">
-          logolab-bench dataset
-        </a>{' '}
-        on Hugging Face, and none could be loaded just now. The Overview tab is the frozen summary. To explore every
-        case, make a run from a checkout:
-      </p>
-      <pre className="mt-3 overflow-x-auto rounded-lg border border-line bg-surface-2 p-3 font-mono text-xs">
-        {`bash bench/compare/py/setup.sh            # vtracer, potrace, StarVector venv, pinned
+/** In the place of a tab whose run could not be read. */
+export function HowToRun() {
+  const hub = useBenchSource().source.kind === 'hub'
+  const commands = (
+    <pre className="mt-3 overflow-x-auto rounded-lg border border-line bg-surface-2 p-3 font-mono text-xs">
+      {`bash bench/compare/py/setup.sh            # vtracer, potrace, StarVector venv, pinned
 .bench-tools/starvector-venv/Scripts/python.exe -I bench/compare/py/fetch_svgbench.py
 node --experimental-strip-types bench/compare/run.ts --run my-run
 pnpm dev                                   # then open /labs/bench`}
-      </pre>
+    </pre>
+  )
+  return (
+    <div className="mx-auto max-w-3xl px-4 py-6 text-sm leading-relaxed text-ink-2">
+      {hub ? (
+        <>
+          <h2 className="text-base font-semibold text-ink">The results could not be loaded</h2>
+          <p className="mt-2">
+            They come from the{' '}
+            <a href={HUB_PAGE} target="_blank" rel="noreferrer" className="text-accent hover:underline">
+              logolab-bench dataset
+            </a>{' '}
+            on Hugging Face, which did not answer. Check your connection and try again. The Overview is part of this
+            site and works without it.
+          </p>
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => location.reload()} className="btn btn-primary h-9 px-4 text-sm">
+              Try again
+            </button>
+            <Link to={BENCH_BASE} className="btn btn-ghost h-9 px-4 text-sm">
+              Read the Overview
+            </Link>
+          </div>
+          <details className="mt-8 border-t border-line pt-3 text-xs text-muted">
+            <summary className="cursor-pointer select-none">Make a run of your own from a checkout</summary>
+            {commands}
+          </details>
+        </>
+      ) : (
+        <>
+          <h2 className="text-base font-semibold text-ink">No run to read yet</h2>
+          <p className="mt-2">
+            A full run drives classic tracers and image-to-SVG models that need a GPU. Its results stay in{' '}
+            <code>.bench-tools/results/</code>. To make one:
+          </p>
+          {commands}
+        </>
+      )}
     </div>
   )
 }

@@ -1,19 +1,23 @@
 // Runs the trace (or the SVG clean): progress, errors, Stop, and the debounced auto-run.
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { announce } from '../../../lib/announce'
 import { getImageData } from '../../../lib/image'
-import { parseSvg } from '../../../lib/path/model'
+import { docStats, parseSvg } from '../../../lib/path/model'
 import type { EditableDoc } from '../../../lib/path/types'
 import type { TraceScore } from '../../../lib/render/scoreOffThread'
 import { logError } from '../../../lib/report/errorLog'
-import { clearFailure, raiseFailure } from '../../../lib/report/failureNotice'
+import { failureAdvice } from '../../../lib/report/failureAdvice'
+import { clearFailure, getFailure, raiseFailure } from '../../../lib/report/failureNotice'
 import { toImageData, upscaleImageData } from '../../../lib/sheet/crop'
+import { repaintDoc } from '../../../lib/sheet/traceTile'
 import { cleanSvg } from '../../../lib/export/svgClean'
 import { traceImage } from '../../../lib/trace'
 import { canTraceOffThread, traceImageOffThread } from '../../../lib/trace/traceOffThread'
 import { aiUpscale, aiUpscaleFactor } from '../../../lib/traceInput/aiUpscale'
 import { monoTraceScale, rasterCapFor, type MonoUpscalePlan } from '../../../lib/traceInput/traceCaps'
 import type { VectorizeOptions } from '../../../types'
+import { count } from './count'
 import type { VectorizeSource } from './types'
 
 const DEBOUNCE_MS = 400
@@ -32,6 +36,8 @@ export function useTraceRun({
   setScore,
   inputKey,
   docKeyRef,
+  uneditedRef,
+  monoInk,
 }: {
   logo: VectorizeSource
   opts: VectorizeOptions
@@ -48,7 +54,12 @@ export function useTraceRun({
   inputKey: string
   /** Set to the key a landed run started on: which image the doc now belongs to. */
   docKeyRef: RefObject<string | null>
+  /** Gets every landed trace: a document without hand edits. */
+  uneditedRef: RefObject<WeakSet<EditableDoc>>
+  /** The color a mono trace is painted in; black without it. */
+  monoInk?: string | null
 }) {
+  // Settings changed while the document carried hand edits, so no trace was started.
   const [staleEdits, setStaleEdits] = useState(false)
   // Settings changed since the last completed trace but not applied: set when a
   // trace is stopped mid-flight.
@@ -73,6 +84,10 @@ export function useTraceRun({
   // Pending debounced auto-run timer, shared so Stop can cancel it (otherwise a
   // re-trace armed just before Stop fires ~DEBOUNCE_MS later and clobbers the doc).
   const autoRunTimerRef = useRef<number | null>(null)
+  /** The newest `run`: a "Try again" pressed later must use the settings of that moment. */
+  const runRef = useRef<(() => Promise<void>) | null>(null)
+  /** A trace is running, or was armed and dropped by the change being handled. */
+  const dueRef = useRef(false)
   // Read at run start rather than a dependency of `run`: the key moves with the
   // image, and the image (logo) already re-creates `run`.
   const inputKeyRef = useRef(inputKey)
@@ -81,6 +96,7 @@ export function useTraceRun({
   // biome-ignore lint/correctness/useExhaustiveDependencies(precision): a constant
   // biome-ignore lint/correctness/useExhaustiveDependencies(dirtyRef): a ref, read when the code runs
   // biome-ignore lint/correctness/useExhaustiveDependencies(docKeyRef): a ref, read when the code runs
+  // biome-ignore lint/correctness/useExhaustiveDependencies(uneditedRef.current.add): a ref, read when the code runs
   // biome-ignore lint/correctness/useExhaustiveDependencies(setScore): a state setter, stable
   // biome-ignore lint/correctness/useExhaustiveDependencies(setSelectedNodes): a state setter, stable
   const run = useCallback(async () => {
@@ -90,6 +106,7 @@ export function useTraceRun({
     abortRef.current?.abort()
     const controller = new AbortController()
     abortRef.current = controller
+    dueRef.current = true
     setBusy(true)
     setError(null)
     setFailure(null)
@@ -180,7 +197,14 @@ export function useTraceRun({
         )
       }
       if (runId !== runIdRef.current) return
+      // A mono trace comes back black; an icon of a sheet has the sheet's ink.
+      if (next && monoInk && !cleanFromExisting && opts.mode === 'mono') next = repaintDoc(next, monoInk)
+      if (next) uneditedRef.current.add(next)
       historyReset(next)
+      if (next) {
+        const { paths, nodes } = docStats(next)
+        announce(`${cleanFromExisting ? 'Cleaned' : 'Traced'}: ${count(paths, 'path')}, ${count(nodes, 'node')}.`)
+      }
       docKeyRef.current = key
       handleSelectPath(null)
       setSelectedNodes(new Set())
@@ -190,20 +214,44 @@ export function useTraceRun({
       if (err instanceof DOMException && err.name === 'AbortError') return
       logError('trace', err)
       if (runId === runIdRef.current) {
-        const message = 'Could not vectorize this image. Try other settings or another file.'
+        // A tracer that never started says nothing about the image or the settings.
+        const advice = failureAdvice(err)
+        const message = advice?.message ?? 'Could not vectorize this image. Try other settings or another file.'
         setError(message)
         setFailure(err)
-        // Also ask whether to report it; the status line alone is easy to miss.
-        raiseFailure('the vectorizer', message, err)
+        // Also a toast: the status line is easy to miss, and narrow windows have none.
+        raiseFailure(
+          'the vectorizer',
+          message,
+          err,
+          advice?.recovery === 'reload'
+            ? { kind: 'reload' }
+            : advice?.recovery === 'retry'
+              ? { kind: 'retry', run: () => void runRef.current?.() }
+              : undefined,
+        )
       }
     } finally {
       if (runId === runIdRef.current) {
+        dueRef.current = false
         setBusy(false)
         setProgress('')
         setProgressFraction(0)
       }
     }
-  }, [logo.src, logo.isSvg, logo.svgText, opts, cleanFromExisting, cleanPrecision, historyReset, handleSelectPath])
+  }, [
+    logo.src,
+    logo.isSvg,
+    logo.svgText,
+    opts,
+    cleanFromExisting,
+    cleanPrecision,
+    monoInk,
+    historyReset,
+    handleSelectPath,
+  ])
+
+  runRef.current = run
 
   // Cancel an in-flight trace: clear any pending debounced auto-run (it would
   // otherwise replace the doc shortly after), bump the run id so late results are
@@ -218,10 +266,12 @@ export function useTraceRun({
     runIdRef.current++
     abortRef.current?.abort()
     abortRef.current = null
+    dueRef.current = false
     setBusy(false)
     setProgress('')
     setProgressFraction(0)
     setStaleOpts(true)
+    announce('Tracing stopped.')
   }, [])
 
   // Auto-run (debounced) whenever the source or parameters change — unless
@@ -231,11 +281,11 @@ export function useTraceRun({
   // biome-ignore lint/correctness/useExhaustiveDependencies(dirtyRef.current): a ref, read when the code runs
   useEffect(() => {
     // An opacity-only palette edit already recoloured the canvas live (geometry
-    // is unchanged), so the trace would be wasted work — skip this one run.
-    if (skipRetraceRef.current) {
-      skipRetraceRef.current = false
-      return
-    }
+    // is unchanged), so the trace would be wasted work — skip this one run. Not while
+    // another change's trace is due: it would land without the opacity, or not at all.
+    const skip = skipRetraceRef.current
+    skipRetraceRef.current = false
+    if (skip && !dueRef.current) return
     if (dirtyRef.current) {
       setStaleEdits(true)
       return
@@ -246,12 +296,20 @@ export function useTraceRun({
     }, DEBOUNCE_MS)
     autoRunTimerRef.current = id
     return () => {
+      if (autoRunTimerRef.current === id) dueRef.current = true
       window.clearTimeout(id)
       autoRunTimerRef.current = null
     }
   }, [run])
 
-  useEffect(() => () => abortRef.current?.abort(), [])
+  useEffect(
+    () => () => {
+      abortRef.current?.abort()
+      // A "Try again" left on screen would have no studio to run in.
+      if (getFailure()?.recovery?.kind === 'retry') clearFailure()
+    },
+    [],
+  )
 
   return {
     staleEdits,

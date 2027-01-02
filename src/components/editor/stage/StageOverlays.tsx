@@ -1,7 +1,7 @@
 // The stage's non-interactive SVG overlays: grid, selection outlines, transform box, nodes, snap guides.
 
 import { useId } from 'react'
-import type { EditableDoc, PathItem } from '../../../lib/path/types'
+import type { EditableDoc, PathItem, Vec } from '../../../lib/path/types'
 import { allPaths, findItem, isGroup } from '../../../lib/path/docTree'
 import { GRIPS, gripPoint, itemBox, type Box } from '../../../lib/editor/transform'
 import type { SnapCandidate } from '../../../lib/editor/snapping'
@@ -229,12 +229,10 @@ export function NodeOverlay({
   path,
   nodeSel,
   r,
-  penTip,
 }: {
   path: PathItem
   nodeSel: ReadonlySet<string>
   r: (px: number) => number
-  penTip: boolean
 }) {
   const handles: React.ReactNode[] = []
   const anchors: React.ReactNode[] = []
@@ -288,17 +286,54 @@ export function NodeOverlay({
     })
   })
 
-  const last = penTip ? path.subPaths[0]?.nodes.at(-1) : null
-
   return (
     <g style={{ pointerEvents: 'none' }}>
       <path d={pathD(path)} fill="none" stroke={ACCENT} strokeWidth={r(0.9)} opacity={0.55} />
       {handles}
       {anchors}
-      {last && <circle cx={last.x} cy={last.y} r={r(5.5)} fill="none" stroke={ACCENT_SEL} strokeWidth={r(1.4)} />}
     </g>
   )
 }
+
+/** Where the pen's next click lands, and whether it closes the path. */
+export type PenHover = { at: Vec; closes: boolean }
+
+/** The path the pen is drawing: its nodes, the last one's handles, and the segment the next click would add. */
+export function PenOverlay({
+  path,
+  hover,
+  r,
+}: {
+  path: PathItem
+  /** Null while the pointer is down or off the canvas. */
+  hover: PenHover | null
+  r: (px: number) => number
+}) {
+  const { nodes } = path.subPaths[0]
+  const first = nodes[0]
+  const last = nodes[nodes.length - 1]
+  const to = hover?.closes ? first : hover?.at
+  const c1 = last.hOut ?? last
+  const c2 = (hover?.closes ? first.hIn : null) ?? to
+  return (
+    <g style={{ pointerEvents: 'none' }}>
+      {to && c2 && (
+        <g fill="none" strokeWidth={r(1.25)}>
+          {/* White under the dashes, or they vanish on art in the accent's own color. */}
+          <path d={rubberBand(last, c1, c2, to)} stroke="#fff" />
+          <path d={rubberBand(last, c1, c2, to)} stroke={ACCENT} strokeDasharray={`${r(4)} ${r(3)}`} />
+        </g>
+      )}
+      <NodeOverlay path={path} nodeSel={new Set([nodeKey(path.id, 0, nodes.length - 1)])} r={r} />
+      {hover?.closes && (
+        <circle cx={first.x} cy={first.y} r={r(8)} fill="none" stroke={ACCENT_SEL} strokeWidth={r(2)} />
+      )}
+    </g>
+  )
+}
+
+const rubberBand = (from: Vec, c1: Vec, c2: Vec, to: Vec) =>
+  `M${from.x} ${from.y}C${c1.x} ${c1.y} ${c2.x} ${c2.y} ${to.x} ${to.y}`
 
 export function SnapGuides({
   guides,

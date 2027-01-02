@@ -25,10 +25,10 @@ const html = fillLegalTokens(bodyOf(rawHtml))
 
 export default function Datenschutz() {
   return (
-    <LegalShell>
+    <LegalShell lang="de">
       <div dangerouslySetInnerHTML={{ __html: html }} />
       {!legalInfoComplete && (
-        <p className="note">
+        <p className="note" lang="en">
           Operator details come from the <code>VITE_LEGAL_*</code> build environment variables (see{' '}
           <code>.env.example</code>); set them in the Cloudflare Workers Builds settings, and have the text reviewed
           before publishing.

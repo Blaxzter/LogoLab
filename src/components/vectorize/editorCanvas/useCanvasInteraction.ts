@@ -1,6 +1,7 @@
 // Pointer, drag, marquee and hover state for the node-edit canvas (EditorCanvas).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { shapeAt, shapeUnder } from '../../../lib/path/shapeSelection'
 import type { EditableDoc, Vec } from '../../../lib/path/types'
 import { nearestGrab } from '../nodeOverlay'
 import { DRAG_THRESHOLD_PX, HIT, MARKER_HIT_PX } from './constants'
@@ -23,14 +24,18 @@ export interface CanvasInteractionArgs {
   doc: EditableDoc
   tool: 'pan' | 'node' | 'mark'
   editable: boolean
+  /** The one path selected, when only one is: node editing works on it. */
   selectedPathId: string | null
+  /** Anything selected (paths or shapes, possibly several). */
+  hasSelection: boolean
   selectedNodes: ReadonlySet<string>
   markers?: RegionMarker[]
   markMode: 'separate' | 'flat' | 'remove'
   preMerge?: PreMerge | null
   onSelectPath: (id: string | null) => void
   onSelectNodes: (keys: Set<string>) => void
-  onRegionSeed?: (id: string, pt: Vec) => void
+  /** A click picked shape `shape` of path `id`; `additive` with Shift / Ctrl / ⌘. */
+  onPickShape: (id: string, shape: number, additive: boolean) => void
   onDocChange: (doc: EditableDoc) => void
   onDocCommit: (doc: EditableDoc) => void
   onAddMarker?: (x: number, y: number) => void
@@ -42,13 +47,14 @@ export function useCanvasInteraction({
   tool,
   editable,
   selectedPathId,
+  hasSelection,
   selectedNodes,
   markers,
   markMode,
   preMerge,
   onSelectPath,
   onSelectNodes,
-  onRegionSeed,
+  onPickShape,
   onDocChange,
   onDocCommit,
   onAddMarker,
@@ -58,6 +64,8 @@ export function useCanvasInteraction({
   const boxRef = useRef<HTMLDivElement | null>(null)
   const svgRef = useRef<SVGSVGElement | null>(null)
   const dragRef = useRef<DragState | null>(null)
+  // The shape a press on a path body would pick if it ends as a click (no drag).
+  const pendingPickRef = useRef<{ id: string; shape: number } | null>(null)
   // Key of the anchor/handle currently under the cursor ('sub:idx' or
   // 'sub:idx:in|out'), for hover feedback in node mode.
   const [hoveredKey, setHoveredKey] = useState<string | null>(null)
@@ -197,9 +205,10 @@ export function useCanvasInteraction({
     const pt = toVb(e.clientX, e.clientY)
     if (!pt) return
 
-    // Remember the click as the "remove & heal" seed, so a later ⌫ dissolves
-    // the blob under it rather than the whole colour.
-    onRegionSeed?.(item.id, pt)
+    // The shape under the press: a click picks it (on pointerup, since a press
+    // may turn into a drag or a marquee).
+    const pick = { id: item.id, shape: shapeAt(item, pt, doc.viewBox) }
+    pendingPickRef.current = pick
 
     if (interactive) {
       // Dragging on the selected path moves it.
@@ -229,7 +238,8 @@ export function useCanvasInteraction({
       return
     }
 
-    onSelectPath(id)
+    pendingPickRef.current = null
+    onPickShape(pick.id, pick.shape, isAdditive(e))
     beginDrag(e, {
       type: 'path',
       origDoc: doc,
@@ -397,25 +407,32 @@ export function useCanvasInteraction({
         }
         return
       }
-      // Pure click (no drag) — select the hit path, or clear selection
-      if (m.hitPathId) {
-        onSelectPath(m.hitPathId)
-      } else {
+      // Pure click (no drag) — pick the shape under it, or clear the selection
+      const pick = pendingPickRef.current
+      pendingPickRef.current = null
+      if (m.hitPathId && pick?.id === m.hitPathId) {
+        onPickShape(pick.id, pick.shape, isAdditive(e))
+      } else if (!isAdditive(e)) {
         if (selectedNodes.size > 0) onSelectNodes(new Set())
-        if (selectedPathId) onSelectPath(null)
+        if (hasSelection) onSelectPath(null)
       }
       return
     }
 
     // --- existing drag logic ---
     const drag = endDrag()
+    const pick = pendingPickRef.current
+    pendingPickRef.current = null
     if (!drag) return
+    // A click (no drag) on the selected path picks the shape under it.
+    if (!drag.moved && drag.type === 'path' && pick) onPickShape(pick.id, pick.shape, isAdditive(e))
     if (drag.moved && drag.lastDoc) onDocCommit(drag.lastDoc)
     // Pure click after an alt pre-edit: revert the uncommitted preview.
     else if (drag.preDoc !== drag.origDoc) onDocChange(drag.preDoc)
   }
 
   const handleSvgPointerCancel = () => {
+    pendingPickRef.current = null
     endMarquee()
     const drag = endDrag()
     if (drag) onDocChange(drag.preDoc)
@@ -456,7 +473,36 @@ export function useCanvasInteraction({
       return // defer selection clearing until pointerup (may become a marquee)
     }
     if (selectedNodes.size > 0) onSelectNodes(new Set())
-    if (selectedPathId) onSelectPath(null)
+    if (hasSelection) onSelectPath(null)
+  }
+
+  /**
+   * Pan tool: the drawing takes no pointer events (a drag pans the surface beneath),
+   * so a CLICK — a press released within the drag threshold — is hit-tested here and
+   * picks the shape under it. The surface captures the pointer, so the release is
+   * read on the window.
+   */
+  const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (tool !== 'pan' || !editable || e.button !== 0 || !e.isPrimary) return
+    const start = { x: e.clientX, y: e.clientY }
+    const additive = isAdditive(e)
+    const id = e.pointerId
+    const done = (u: PointerEvent) => {
+      if (u.pointerId !== id) return
+      window.removeEventListener('pointerup', done)
+      window.removeEventListener('pointercancel', done)
+      if (u.type !== 'pointerup' || Math.hypot(u.clientX - start.x, u.clientY - start.y) >= DRAG_THRESHOLD_PX) return
+      const pt = toVb(u.clientX, u.clientY)
+      if (!pt) return
+      const hit = shapeUnder(doc, pt, (4 * HIT) / liveScale())
+      if (hit) onPickShape(hit.id, hit.shape, additive)
+      else if (!additive) {
+        if (selectedNodes.size > 0) onSelectNodes(new Set())
+        if (hasSelection) onSelectPath(null)
+      }
+    }
+    window.addEventListener('pointerup', done)
+    window.addEventListener('pointercancel', done)
   }
 
   const handleSvgPointerLeave = () => {
@@ -467,6 +513,7 @@ export function useCanvasInteraction({
   }
 
   return {
+    handleStagePointerDown,
     boxRef,
     svgRef,
     interactive,
@@ -486,4 +533,9 @@ export function useCanvasInteraction({
     handleSvgPointerLeave,
     handleSvgDoubleClick,
   }
+}
+
+/** Shift, Ctrl or ⌘ held: the click adds to the selection (or takes out) instead of replacing it. */
+function isAdditive(e: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }): boolean {
+  return e.shiftKey || e.ctrlKey || e.metaKey
 }

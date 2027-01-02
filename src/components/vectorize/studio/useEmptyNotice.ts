@@ -1,7 +1,7 @@
 // Explains an empty trace on the canvas, with a one-click fix when there is one.
 
 import { useMemo, type RefObject } from 'react'
-import type { docStats } from '../../../lib/path/model'
+import { isPaper } from '../../../lib/path/paper'
 import type { EditableDoc } from '../../../lib/path/types'
 import type { InkColorMode, InkModePlan } from '../../../lib/traceInput/ink'
 import type { VectorizeOptions } from '../../../types'
@@ -16,7 +16,7 @@ export interface EmptyNotice {
 export function useEmptyNotice({
   busy,
   derivedDoc,
-  stats,
+  edited,
   inkPlan,
   monoGuide,
   opts,
@@ -29,7 +29,8 @@ export function useEmptyNotice({
 }: {
   busy: boolean
   derivedDoc: EditableDoc | null
-  stats: ReturnType<typeof docStats> | null
+  /** Hand edits: an empty document may be what the user made of the trace. */
+  edited: boolean
   inkPlan: InkModePlan | null
   monoGuide: ReturnType<typeof useInkDecision>['monoGuide']
   opts: VectorizeOptions
@@ -49,7 +50,9 @@ export function useEmptyNotice({
   // biome-ignore lint/correctness/useExhaustiveDependencies(setColorMode): a state setter, stable
   // biome-ignore lint/correctness/useExhaustiveDependencies(setOpts): a state setter, stable
   return useMemo((): EmptyNotice | null => {
-    if (busy || !derivedDoc || !stats || stats.paths > 0) return null
+    if (busy || !derivedDoc || edited) return null
+    // The paper alone (an opaque ground, `path/paper.ts`) is a blank page, not a trace.
+    if (derivedDoc.items.some((it) => !isPaper(it) && !(it.kind === 'raw' && it.inert))) return null
 
     // Nothing in the source to begin with; no setting recovers that.
     if (inkPlan?.inks === 0) {
@@ -63,7 +66,9 @@ export function useEmptyNotice({
     if (opts.mode === 'mono' && monoGuide) {
       const here = opts.invert ? monoGuide.fracOn : monoGuide.fracOff
       const there = opts.invert ? monoGuide.fracOff : monoGuide.fracOn
-      if (here === 0 && there > 0) {
+      // Only where the image reads the other way round: with Invert already right,
+      // it is the threshold that is off, and flipping would trace the ground.
+      if (here === 0 && there > 0 && inkPlan?.invert !== (opts.invert ?? false)) {
         return {
           text: `This cut selects no pixels, so nothing was traced. Inverted, it would select ${
             there < 0.01 ? (there * 100).toFixed(1) : Math.round(there * 100)
@@ -97,5 +102,16 @@ export function useEmptyNotice({
             }
           : undefined,
     }
-  }, [busy, derivedDoc, stats, inkPlan, monoGuide, opts.mode, opts.invert, colorMode, useMeasuredCut, applyInkDecision])
+  }, [
+    busy,
+    derivedDoc,
+    edited,
+    inkPlan,
+    monoGuide,
+    opts.mode,
+    opts.invert,
+    colorMode,
+    useMeasuredCut,
+    applyInkDecision,
+  ])
 }

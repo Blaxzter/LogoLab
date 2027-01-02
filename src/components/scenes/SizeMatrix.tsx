@@ -16,10 +16,10 @@ function SizeCell({ size, kind }: { size: number; kind: RowKind }) {
   const app = useAppearance()
   return (
     <div className="flex flex-col items-center gap-2">
-      <div className="grid place-items-center" style={{ width: 128, height: 128 }}>
+      <div className="grid place-items-center" style={{ width: Math.max(size, 40), height: 128 }}>
         <LogoMark size={size} showCard={app.cardInFlat} placeholder />
       </div>
-      <span className="font-mono text-[11px] tabular-nums" style={{ color: kind === 'dark' ? '#9aa3b2' : '#8b93a3' }}>
+      <span className="font-mono text-[11px] tabular-nums" style={{ color: kind === 'dark' ? '#9aa3b2' : '#5b6270' }}>
         {size}px
       </span>
     </div>
@@ -47,7 +47,7 @@ function SwatchRow({ kind }: { kind: RowKind }) {
         />
         <span
           className="text-[11px] font-semibold uppercase tracking-wide"
-          style={{ color: isDark ? '#9aa3b2' : '#8b93a3' }}
+          style={{ color: isDark ? '#9aa3b2' : '#5b6270' }}
         >
           {isDark ? 'On dark' : 'On light'}
         </span>

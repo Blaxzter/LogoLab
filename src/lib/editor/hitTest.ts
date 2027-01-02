@@ -165,6 +165,11 @@ export function distToSegment(p: Vec, a: Vec, b: Vec): number {
 export function itemHitBy(item: PathItem, p: Vec, tol: number): boolean {
   const filled = item.fill !== 'none'
   if (filled && pointInPath(item, p)) return true
+  return onOutline(item, p, tol)
+}
+
+/** Whether `p` is within `tol` of the item's outline (on its ink, for a stroked one), wherever its fill is. */
+export function onOutline(item: PathItem, p: Vec, tol: number): boolean {
   const slack = tol + (item.stroke ? item.stroke.width / 2 : 0)
   for (const sp of item.subPaths) {
     if (sp.nodes.length < 2) continue

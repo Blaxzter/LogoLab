@@ -69,16 +69,26 @@ html {
   scroll-behavior: smooth;
   /* The scrollbar's room stays when the inspector hides it, so nothing shifts. */
   scrollbar-gutter: stable;
+  /* main.ts sets the stage's height itself; the browser making up for it as well would double it. */
+  overflow-anchor: none;
   -webkit-text-size-adjust: 100%;
 }
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
   }
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 /* The inspector is modal: the page behind it holds still. */
 html:has(dialog[open]) {
   overflow: hidden;
+  /* Its backdrop does not reach the scrollbar's gutter, which shows this. */
+  background: color-mix(in srgb, var(--paper) 45%, #121317);
 }
 body {
   margin: 0;
@@ -131,6 +141,10 @@ p {
   z-index: 50;
   background: var(--card);
   padding: 8px 12px;
+}
+/* A place the skip link lands on, not a control. */
+#start:focus {
+  outline: none;
 }
 .kicker {
   font-family: var(--mono);
@@ -262,6 +276,13 @@ p {
 .bar__nav a:hover {
   color: var(--ink);
 }
+.bar__nav a[aria-current] {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 6px;
+}
 @media (max-width: 760px) {
   .bar__nav {
     display: none;
@@ -289,6 +310,7 @@ p {
 .wall__view {
   position: absolute;
   inset: 0;
+  z-index: -1;
   overflow: hidden;
   filter: blur(calc(max(0, 1 - var(--p) * 1.6) * 3px));
   user-select: none;
@@ -401,9 +423,9 @@ p {
   list-style: none;
   padding: 0;
   margin: 28px 0 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 18px;
+  display: grid;
+  grid-template-columns: repeat(3, max-content);
+  gap: 6px 24px;
   font: 13px/1.4 var(--mono);
   color: var(--muted);
 }
@@ -533,8 +555,15 @@ p {
 .hint-chip__k:first-child {
   margin-left: 0;
 }
-.hint-chip__touch {
+.hint-chip__touch,
+.hint-chip__keys {
   display: none;
+}
+.stage:has(.tile:focus-visible) + .hint-chip .hint-chip__desk {
+  display: none;
+}
+.stage:has(.tile:focus-visible) + .hint-chip .hint-chip__keys {
+  display: inline;
 }
 @media (hover: none), (max-width: 700px) {
   .hint-chip__desk {
@@ -634,6 +663,7 @@ p {
 }
 .stk:has(.stk__rig[data-state='lift']) .stk__sway {
   animation: sway 7s ease-in-out infinite;
+  animation-play-state: var(--sway, running);
 }
 @keyframes sway {
   0%,
@@ -727,8 +757,44 @@ p {
 }
 .stk__cap {
   margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font: 12px/1.4 var(--mono);
   color: var(--muted);
+}
+.stk__pause {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.stk__pause:hover {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+/* Two bars, or a triangle while paused. */
+.stk__pause::before {
+  content: '';
+  width: 8px;
+  height: 10px;
+  border: solid currentColor;
+  border-width: 0 2.5px;
+}
+.stk.is-paused .stk__pause::before {
+  width: 9px;
+  border: 0;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+.stk.is-paused {
+  --sway: paused;
 }
 @media (max-width: 860px) {
   .hero {
@@ -943,10 +1009,15 @@ p {
 .tile.is-in img {
   opacity: 1;
 }
-.stage__pin.is-past .tile:hover {
+.stage__pin.is-past .tile:hover,
+.tile:focus-visible {
   z-index: 1;
   outline: 2px solid var(--accent);
   outline-offset: -1px;
+}
+.tile:focus-visible {
+  outline-width: 3px;
+  border-radius: 0;
 }
 .tile[hidden] {
   display: none;
@@ -1244,7 +1315,7 @@ p {
   gap: 12px;
   margin-top: 14px;
   font: 12px var(--mono);
-  color: var(--muted);
+  color: var(--ink-2);
 }
 .insp__zoom input {
   flex: 1;
@@ -1308,15 +1379,13 @@ p {
   }
 }
 
-/* On a phone the whole wall is several screens of tiles: show a window of it that scrolls. */
-
 .insp__nodes {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   margin-top: 10px;
   font: 12px/1 var(--mono);
-  color: var(--muted);
+  color: var(--ink-2);
   cursor: pointer;
 }
 .insp__nodes input {
@@ -1346,7 +1415,6 @@ p {
   gap: 0;
 }
 .cmpx__head h1 {
-  margin-top: 14px;
   font-size: clamp(2.3rem, 5vw, 3.6rem);
   font-variation-settings: 'opsz' 144;
   font-weight: 350;
@@ -1389,7 +1457,6 @@ p {
 .cmpx__sec .faq {
   margin-top: 0;
 }
-/* The comparison table scrolls inside its own box on a phone; the page never does. */
 .tbl {
   overflow-x: auto;
   border: 1px solid var(--line);
@@ -1410,11 +1477,11 @@ p {
   border-bottom: 1px solid var(--line);
   color: var(--ink-2);
 }
-.tbl thead th {
+.tbl thead > tr > * {
   font: 600 11px/1.3 var(--mono);
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--ink-2);
   background: var(--paper-2);
 }
 .tbl tbody th {
@@ -1429,7 +1496,7 @@ p {
   background: var(--accent-soft);
   color: var(--ink);
 }
-.tbl .num {
+.tbl--num td {
   font-family: var(--mono);
   font-size: 13px;
   white-space: nowrap;
@@ -1477,43 +1544,72 @@ p {
 .cmpx__more a:hover {
   border-color: var(--accent);
 }
-/* A two-tool table reads as cards on a phone: each question, then both answers, labelled. */
+/* On a phone every row is a card: what it is about, then each cell with its column's name. */
 @media (max-width: 640px) {
-  .tbl--vs table {
+  .tbl table {
     min-width: 0;
   }
-  .tbl--vs thead {
+  .tbl thead {
     display: none;
   }
-  .tbl--vs tr,
-  .tbl--vs th,
-  .tbl--vs td {
+  .tbl caption,
+  .tbl tbody,
+  .tbl tr,
+  .tbl th,
+  .tbl td {
     display: block;
   }
-  .tbl--vs tr {
+  .tbl table {
+    display: flex;
+    flex-direction: column;
+  }
+  .tbl caption {
+    order: 1;
+  }
+  .tbl tr {
     padding: 12px 14px;
     border-bottom: 1px solid var(--line);
   }
-  .tbl--vs tr:last-child {
+  .tbl tr.is-us {
+    background: var(--accent-soft);
+  }
+  .tbl tr:last-child {
     border-bottom: 0;
   }
-  .tbl--vs th,
-  .tbl--vs td {
+  .tbl th,
+  .tbl td {
     padding: 0;
     border: 0;
   }
-  .tbl--vs tbody th {
+  .tbl tbody th {
     margin-bottom: 6px;
+    white-space: normal;
+  }
+  .tbl td {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 12px;
+    white-space: normal;
+  }
+  .tbl td + td {
+    margin-top: 6px;
+  }
+  .tbl td::before {
+    content: attr(data-label);
+    font: 600 11px/1.5 var(--mono);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--ink-2);
+    padding-top: 2px;
+  }
+  /* Two answers in sentences: each under its tool's name, at full width. */
+  .tbl--vs td {
+    display: block;
+  }
+  .tbl--vs td::before {
+    display: block;
   }
   .tbl--vs td + td {
     margin-top: 8px;
-  }
-  .tbl--vs td::before {
-    content: attr(data-label);
-    display: block;
-    font: 600 10.5px/1.4 var(--mono);
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--muted);
   }
 }

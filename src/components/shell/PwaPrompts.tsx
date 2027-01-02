@@ -1,6 +1,6 @@
 // The "Install app" button. The service worker's notices live in Toasts.tsx.
 
-import { Download } from '../ui/icons'
+import { MonitorDown } from '../ui/icons'
 import { usePwa } from '../../pwa/register'
 import { Tooltip } from '../ui/Tooltip'
 
@@ -30,7 +30,7 @@ export function InstallAppButton({
     return (
       <button type="button" onClick={run} className={className}>
         <span className="grid h-5 w-5 place-items-center">
-          <Download size={16} />
+          <MonitorDown size={16} />
         </span>
         Install app
       </button>
@@ -45,7 +45,7 @@ export function InstallAppButton({
         aria-label="Install LogoLab as an app"
         className={`flex h-8 w-8 items-center justify-center rounded-lg text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink ${className}`}
       >
-        <Download size={16} />
+        <MonitorDown size={18} />
       </button>
     </Tooltip>
   )

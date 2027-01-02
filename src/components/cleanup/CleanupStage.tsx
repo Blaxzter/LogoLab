@@ -11,16 +11,36 @@ const KEEP_FILL = '#10b981'
 const REMOVE_FILL = '#ef4444'
 const PIN_HALO = '#ffffff'
 
+interface Size {
+  w: number
+  h: number
+}
+
+/** The box a picture is fitted into: a size container, so `fitStyle` can measure both its sides. */
+const FIT_AREA = 'absolute inset-0 flex items-center justify-center p-4 [container-type:size]'
+
+/** Own size, or as large as fits. Percentages could not see the height, and a tall image ran off the stage. */
+const fitStyle = (size: Size | null): React.CSSProperties | undefined =>
+  size
+    ? {
+        width: `min(${size.w}px, 100cqw, ${(100 * size.w) / size.h}cqh)`,
+        aspectRatio: `${size.w} / ${size.h}`,
+        flexShrink: 0,
+      }
+    : undefined
+
 /**
  * The stage: split / result / original / overlay. Layered, not branched, so the
  * painting canvas (passed in as `canvas`) stays mounted in every view.
  */
 export function CleanupStage({
   setStage,
+  setPane,
   checkerClass,
   isMarker,
   view,
   originalSrc,
+  originalSize,
   dims,
   frame,
   markers,
@@ -33,14 +53,22 @@ export function CleanupStage({
   aiStatus,
   tool,
   onDone,
+  spacePan,
+  failed,
+  onPointerDown,
+  onPointerMove,
+  onPointerEnd,
 }: {
   setStage: (el: HTMLDivElement | null) => void
+  /** The result's own pane: what the zoom buttons zoom around. */
+  setPane: React.RefCallback<HTMLDivElement>
   checkerClass: string
   isMarker: boolean
   view: ViewMode
   originalSrc: string | null
+  originalSize: Size | null
   /** The working buffer's size and where it sits in pristine — places the overlay ghost. */
-  dims: { w: number; h: number } | null
+  dims: Size | null
   frame: CleanupFrame | null
   markers: KeepRemoveMarker[]
   pz: PanZoom
@@ -52,31 +80,51 @@ export function CleanupStage({
   aiStatus: string
   tool: CleanupTool
   onDone: () => void
+  /** Space is held: a drag anywhere moves the view. */
+  spacePan: boolean
+  /** The image could not be opened, or the last action failed. */
+  failed: boolean
+  /** Moving the view; heard before the canvas gets the press. */
+  onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => void
+  onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => void
+  onPointerEnd: (e: React.PointerEvent<HTMLDivElement>) => void
 }) {
+  // The marker frame and its banner speak for the result, which this view hides.
+  const marking = isMarker && !canvasHidden
   return (
     <div
       ref={setStage}
-      className={`relative min-h-0 flex-1 overflow-hidden ${checkerClass} ${
-        isMarker ? 'ring-2 ring-inset ring-emerald-400/70' : ''
-      }`}
+      onPointerDownCapture={onPointerDown}
+      onPointerMoveCapture={onPointerMove}
+      onPointerUpCapture={onPointerEnd}
+      onPointerCancelCapture={onPointerEnd}
+      onMouseDown={(e) => {
+        if (e.button === 1) e.preventDefault() // suppress middle-click autoscroll while panning
+      }}
+      className={`relative min-h-0 flex-1 touch-none overflow-hidden ${checkerClass} ${
+        spacePan ? 'cursor-grab active:cursor-grabbing' : ''
+      } ${marking ? `ring-2 ring-inset ${tool === 'keep' ? 'ring-emerald-400/70' : 'ring-red-400/70'}` : ''}`}
     >
       {/* Source pane: left half in split, whole stage in original. In overlay
           the source is drawn as a ghost inside the canvas host instead. */}
       {(view === 'split' || view === 'original') && (
         <div
           data-zoom-pane
+          data-source-pane
           className={`absolute inset-y-0 left-0 overflow-hidden ${
             view === 'split' ? 'right-1/2 border-r border-line' : 'right-0'
-          }`}
+          } ${spacePan ? '' : 'cursor-not-allowed'}`}
         >
-          <div className="absolute inset-0 flex items-center justify-center p-4" style={pz.contentStyle}>
-            <FitImage src={originalSrc} markers={markers} scale={pz.scale} />
+          <div className={FIT_AREA} style={pz.contentStyle}>
+            <FitImage src={originalSrc} size={originalSize} markers={markers} scale={pz.scale} />
           </div>
           <Chip>Original</Chip>
         </div>
       )}
 
       <CanvasHost
+        paneRef={setPane}
+        size={dims}
         half={view === 'split'}
         hidden={canvasHidden}
         ghostOpacity={ghostOpacity}
@@ -94,13 +142,13 @@ export function CleanupStage({
       </CanvasHost>
 
       {/* The canvas is blank until the first decode finishes. */}
-      {!ready && !aiBusy && (
+      {!ready && !aiBusy && !failed && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 text-sm text-muted">
           <Loader2 size={16} className="animate-spin" /> Loading image…
         </div>
       )}
 
-      {/* AI-in-progress overlay (blocks the canvas, keeps zoom/pan dead). */}
+      {/* AI-in-progress overlay (blocks the canvas). */}
       {aiBusy && (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-surface/70 backdrop-blur-sm">
           <Loader2 size={28} className="animate-spin text-accent" />
@@ -109,8 +157,12 @@ export function CleanupStage({
       )}
 
       {/* Tells the user the canvas is now click-to-place a marker. */}
-      {isMarker && !aiBusy && (
-        <div className="animate-in-fade pointer-events-none absolute left-1/2 top-3 z-10 -translate-x-1/2">
+      {marking && !aiBusy && (
+        <div
+          className={`animate-in-fade pointer-events-none absolute z-10 w-max -translate-x-1/2 ${
+            view === 'split' ? 'left-3/4 top-10' : 'left-1/2 top-3'
+          }`}
+        >
           <span
             className={`flex items-center gap-2 rounded-full border bg-surface/90 px-3 py-1 text-xs font-medium shadow-sm backdrop-blur ${
               tool === 'keep'
@@ -119,7 +171,7 @@ export function CleanupStage({
             }`}
           >
             <MapPin size={13} />
-            {tool === 'keep' ? 'Click the image to restore that region' : 'Click the image to remove that region'}
+            {tool === 'keep' ? 'Click to bring a region back' : 'Click to remove a region'}
             <button
               type="button"
               onClick={onDone}
@@ -167,22 +219,17 @@ export function PaintingCanvas({
       onPointerMove={onPointerMove}
       onPointerUp={onPointerEnd}
       onPointerCancel={onPointerEnd}
-      onMouseDown={(e) => {
-        if (e.button === 1) e.preventDefault() // suppress middle-click autoscroll while panning
-      }}
       onPointerLeave={onPointerLeave}
-      className={`max-h-full max-w-full rounded-md ${
+      className={`block h-full w-full rounded-md ${
         aiBusy
           ? 'pointer-events-none opacity-60'
           : spacePan
-            ? 'cursor-grab'
+            ? 'cursor-grab active:cursor-grabbing'
             : isBrush
               ? 'cursor-none'
               : 'cursor-crosshair'
       }`}
       style={{
-        width: 'auto',
-        height: 'auto',
         // Pixelated when magnified so individual edge pixels are visible.
         imageRendering: scale > 1 ? 'pixelated' : 'auto',
         touchAction: 'none',
@@ -198,6 +245,8 @@ export function PaintingCanvas({
  * share its transform.
  */
 function CanvasHost({
+  paneRef,
+  size,
   half,
   hidden,
   ghostOpacity,
@@ -209,6 +258,8 @@ function CanvasHost({
   scale,
   children,
 }: {
+  paneRef: React.RefCallback<HTMLDivElement>
+  size: Size | null
   half: boolean
   hidden: boolean
   ghostOpacity: number
@@ -222,14 +273,15 @@ function CanvasHost({
 }) {
   return (
     <div
+      ref={paneRef}
       data-zoom-pane
       className={`absolute inset-y-0 overflow-hidden ${half ? 'left-1/2 right-0' : 'inset-x-0'} ${
         hidden ? 'pointer-events-none opacity-0' : ''
       }`}
       aria-hidden={hidden}
     >
-      <div className="absolute inset-0 flex items-center justify-center p-4" style={contentStyle}>
-        <div className="relative">
+      <div className={FIT_AREA} style={contentStyle}>
+        <div className="relative" style={fitStyle(size)}>
           {ghostSrc && (
             // Clipped to the canvas box: the trimmed-away margin stays out of view.
             <div className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -255,17 +307,21 @@ function CanvasHost({
  * The source image fitted into the centered box, matching the canvas framing so
  * split view lines up. Renders the same counter-scaled marker pins over it.
  */
-function FitImage({ src, markers, scale }: { src: string | null; markers: KeepRemoveMarker[]; scale: number }) {
+function FitImage({
+  src,
+  size,
+  markers,
+  scale,
+}: {
+  src: string | null
+  size: Size | null
+  markers: KeepRemoveMarker[]
+  scale: number
+}) {
   if (!src) return null
   return (
-    <div className="relative">
-      <img
-        src={src}
-        alt=""
-        draggable={false}
-        className="pointer-events-none max-h-full max-w-full select-none rounded-md"
-        style={{ width: 'auto', height: 'auto' }}
-      />
+    <div className="relative" style={fitStyle(size)}>
+      <img src={src} alt="" draggable={false} className="pointer-events-none h-full w-full select-none rounded-md" />
       <MarkerPins markers={markers} scale={scale} />
     </div>
   )

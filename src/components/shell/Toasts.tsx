@@ -1,20 +1,32 @@
 // The app's transient notices, stacked in one container at the bottom centre,
 // out of the layout, lifted clear of the studios' bottom action bar.
 
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { AlertTriangle, History, Loader2, RefreshCw, WifiOff, X } from '../ui/icons'
+import { useEffect, useState, useSyncExternalStore, type HTMLAttributes, type ReactNode } from 'react'
+import { AlertTriangle, Check, History, Loader2, RefreshCw, WifiOff, X } from '../ui/icons'
 import { sessionWasRestored } from '../../lib/persist/session'
 import { dismissFailure, getFailure, subscribeFailure } from '../../lib/report/failureNotice'
+import { dismissNotice, getNotice, runNoticeAction, subscribeNotice } from '../../lib/notice'
 import { ReportIssueLink } from '../report/ReportIssue'
 import { usePwa } from '../../pwa/register'
 
 /** How long informational notices stay up. */
 const RESTORE_MS = 9000
 
-function Toast({ icon, children, onDismiss }: { icon: ReactNode; children: ReactNode; onDismiss: () => void }) {
+function Toast({
+  icon,
+  children,
+  onDismiss,
+  hold,
+}: {
+  icon: ReactNode
+  children: ReactNode
+  onDismiss: () => void
+  /** Handlers that stop the clock while the pointer or the focus is on the notice. */
+  hold?: HTMLAttributes<HTMLDivElement>
+}) {
   return (
     <div
-      role="status"
+      {...hold}
       className="animate-in-fade pointer-events-auto flex max-w-full items-center gap-2.5 rounded-xl border border-line bg-surface px-3 py-2 text-sm shadow-lg"
     >
       <span className="shrink-0 text-accent">{icon}</span>
@@ -114,14 +126,31 @@ function PwaToast() {
 /**
  * "Something failed — report it?" Doesn't time out, since it asks a question.
  * A dismissed failure stays dismissed for the session (see lib/report/failureNotice).
+ * A failure with a way out leads with that, and the report steps back to second place.
  */
 function FailureToast() {
   const failure = useSyncExternalStore(subscribeFailure, getFailure)
+  const updating = usePwa((s) => s.updating)
+  const reloadToNewest = usePwa((s) => s.reloadToNewest)
   if (!failure) return null
+  const { recovery } = failure
   return (
     <Toast icon={<AlertTriangle size={15} className="text-bad" />} onDismiss={dismissFailure}>
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="min-w-0">{failure.message} Report it?</span>
+        <span className="min-w-0">
+          {failure.message}
+          {!recovery && ' Report it?'}
+        </span>
+        {recovery && (
+          <button
+            type="button"
+            onClick={recovery.kind === 'reload' ? reloadToNewest : recovery.run}
+            disabled={recovery.kind === 'reload' && updating}
+            className="btn btn-primary h-7 shrink-0 gap-1.5 px-2.5 text-xs"
+          >
+            {recovery.kind === 'retry' ? 'Try again' : updating ? 'Reloading…' : 'Reload'}
+          </button>
+        )}
         <ReportIssueLink
           subject={{ what: failure.what, kind: 'failure', error: failure.error }}
           className="btn btn-secondary h-7 shrink-0 gap-1.5 px-2.5 text-xs"
@@ -135,10 +164,55 @@ function FailureToast() {
   )
 }
 
+/** What an action just did, and its undo (lib/notice). */
+function ActionToast() {
+  const notice = useSyncExternalStore(subscribeNotice, getNotice)
+  const [held, setHeld] = useState(false)
+  useEffect(() => {
+    if (!notice) return setHeld(false)
+    if (held) return
+    const id = setTimeout(() => dismissNotice(notice.id), notice.ms)
+    return () => clearTimeout(id)
+  }, [notice, held])
+
+  if (!notice) return null
+  return (
+    <Toast
+      icon={notice.tone === 'error' ? <AlertTriangle size={15} className="text-bad" /> : <Check size={15} />}
+      onDismiss={() => dismissNotice(notice.id)}
+      hold={{
+        onPointerEnter: () => setHeld(true),
+        onPointerLeave: () => setHeld(false),
+        onFocus: () => setHeld(true),
+        onBlur: () => setHeld(false),
+      }}
+    >
+      <span className="flex items-center gap-2">
+        <span className="min-w-0">{notice.message}</span>
+        {notice.action && (
+          <button
+            type="button"
+            onClick={() => runNoticeAction(notice.id)}
+            className="btn btn-secondary h-7 shrink-0 px-2.5 text-xs"
+          >
+            {notice.action.label}
+          </button>
+        )}
+      </span>
+    </Toast>
+  )
+}
+
 export function Toasts() {
   return (
-    <div className="pointer-events-none fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-1/2 z-50 flex w-[min(24rem,calc(100vw-2rem))] -translate-x-1/2 flex-col items-center gap-2">
+    // Always mounted, so it is a live region before the first notice lands in it.
+    <div
+      role="status"
+      aria-live="polite"
+      className="pointer-events-none fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-1/2 z-50 flex w-[min(26rem,calc(100vw-2rem))] -translate-x-1/2 flex-col items-center gap-2"
+    >
       <FailureToast />
+      <ActionToast />
       <RestoreToast />
       <PwaToast />
     </div>

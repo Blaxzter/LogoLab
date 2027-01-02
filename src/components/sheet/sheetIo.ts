@@ -47,6 +47,9 @@ export async function readSheetFile(file: File): Promise<SheetIntake> {
   }
 }
 
+/** Said wherever a file that is no image was picked for a sheet. */
+export const NOT_AN_IMAGE = 'That is not an image. Choose a PNG, SVG, JPG or WebP file.'
+
 export function isImageFile(file: File): boolean {
   return /^image\//.test(file.type) || /\.svg$/i.test(file.name)
 }

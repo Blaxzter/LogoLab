@@ -162,7 +162,6 @@ export function LabPage({
               <h1 className="truncate text-sm font-semibold leading-tight text-ink">{title}</h1>
               <p className="truncate text-[0.7rem] leading-tight text-muted">{subtitle}</p>
             </div>
-            <div className="hidden h-5 w-px shrink-0 bg-line sm:block" />
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
               {search && <LabSearchBox {...search} inputRef={searchRef} />}
               {controls}
@@ -239,7 +238,7 @@ export function LabPage({
           )}
         </div>
 
-        <main>
+        <div>
           <LabDarkContext.Provider value={ui.dark}>
             {search && search.state.active && search.matched === 0 && search.total > 0 && (
               <div className="px-4 py-10 text-center text-sm text-muted">
@@ -261,7 +260,7 @@ export function LabPage({
             )}
             {children}
           </LabDarkContext.Provider>
-        </main>
+        </div>
       </div>
     </LabZoomContext.Provider>
   )
