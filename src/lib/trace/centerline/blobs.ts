@@ -393,6 +393,15 @@ export interface StrokeRun {
   source: Centreline
 }
 
+/** A stretch no more than this many times as long as its chord is bridged by the chord. */
+export const BRIDGE_ARC = 1.25
+
+function ranStraight(pts: { x: number; y: number }[], i: number, j: number): boolean {
+  let arc = 0
+  for (let k = i + 1; k <= j; k++) arc += Math.hypot(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y)
+  return arc <= BRIDGE_ARC * Math.hypot(pts[j].x - pts[i].x, pts[j].y - pts[i].y) + 1
+}
+
 export function strokeRuns(lines: Centreline[], split: BlobSplit, width: number): StrokeRun[] {
   const out: StrokeRun[] = []
   const onBlob = (p: { x: number; y: number }): boolean => {
@@ -432,12 +441,13 @@ export function strokeRuns(lines: Centreline[], split: BlobSplit, width: number)
     if (pts.length < 2) continue
     // A run cut back at a fill keeps the node beyond it: the two halves of a staff
     // line meeting at a junction inside a note head still pair through it (bridged
-    // straight under the fill), and a stem that ends in the head ends at the meet.
+    // straight under the fill), and a stem that ends in the head ends at the meet. Only where
+    // the stretch it lost ran straight, though: round a bend that bridge is a chord across paper.
     out.push({
       pts,
       w: Float32Array.from(w),
-      a: l.a,
-      b: l.b,
+      a: ranStraight(l.pts, 0, lo) ? l.a : -1,
+      b: ranStraight(l.pts, hi, n - 1) ? l.b : -1,
       closed: l.closed,
       blobAtA: lo > 0,
       blobAtB: hi < n - 1,

@@ -12,16 +12,19 @@
 //             (spread ≥ 2.2, junction density ≥ 0.2). Line art that mixes widths — a
 //             width ladder, a thin line hanging off a bar — is junction-sparse (≤ 0.11).
 //   broken    a small mark (a skeleton of at most 20 widths) whose strokes, drawn at
-//             their widths, leave 8% of its ink uncovered: a mangled letter, a keyhole
-//             read as a bar. A long stroke that misses a miter tip, or an icon that lost
+//             their widths, leave 8% of its ink uncovered, or lose a piece of it as wide
+//             as a stroke (lostInk.ts), or whose edge no solve could bring to the ink's
+//             (solve.ts): a mangled letter, a keyhole read as a bar. A long stroke that misses a miter tip, or an icon that lost
 //             a handle, is not small, and stays.
-//   caption   three or more glyph-sized marks in a row, one of them broken: a line of
-//             text goes to the fills whole, not letter by letter as each happens to read.
+//   caption   three or more glyph-sized marks in a row, one of them broken or nearly
+//             (4% of its ink uncovered): a line of text goes to the fills whole, not
+//             letter by letter as each happens to read.
 //             A row with no broken mark is a trash can's bars or a broadcast's arcs.
 //
 // Each component's ink then joins the fill mask and its strokes are dropped.
 
 import type { StrokePath } from './assemble.ts'
+import { drawnLine } from './lostInk.ts'
 import { distanceTransform } from './distance.ts'
 import type { SkeletonGraph } from './graph.ts'
 import type { Centreline } from './profile.ts'
@@ -31,6 +34,13 @@ export const TEXTURE_SPREAD = 2.2
 export const TEXTURE_JUNCTIONS = 0.2
 /** Share of a small mark's ink its strokes leave uncovered that says the reading broke. */
 export const BROKEN_MISS = 0.08
+/** …or a spot half a width across where this share of the picture is wrong, solved: over 1213 open
+ *  icons the strokes that read right have 0.14 at most, the mangled ones 0.21 and up. */
+export const BROKEN_OFF = 0.18
+/** …and, for a mark that stands in a row of them, that it reads as text. An `h` whose shoulder the
+ *  strokes used to lose carried a whole caption over the bar above; drawn right, the worst
+ *  letter of the same line misses 5.5%, and the worst mark in a row on 201 open icons 2.2%. */
+export const CAPTION_MISS = 0.04
 /** A mark at most this many of its widths of skeleton is small. */
 export const SMALL_MARK_LW = 20
 /** A glyph is this many of its widths tall, at least and at most… */
@@ -60,50 +70,25 @@ interface Feature {
   miss: number
 }
 
-/**
- * Read every ink component and decide which go to the fills. `paths` are the assembled
- * strokes (their polylines and widths), `blobMask` the fills already decided.
- */
-export function readComponents(
-  ink: Uint8Array,
-  width: number,
-  height: number,
-  g: SkeletonGraph,
-  lines: Centreline[],
-  paths: StrokePath[],
-  blobMask: Uint8Array | null,
-): ComponentReading {
+export interface InkComponents {
+  /** 8-connected ink component per pixel, -1 on paper. */
+  comp: Int32Array
+  count: number
+}
+
+export function inkComponents(ink: Uint8Array, width: number, height: number): InkComponents {
   const n = width * height
   const comp = new Int32Array(n).fill(-1)
-  const feats: Feature[] = []
+  let count = 0
   const stack: number[] = []
   for (let s = 0; s < n; s++) {
     if (!ink[s] || comp[s] >= 0) continue
-    const id = feats.length
-    const f: Feature = {
-      x0: width,
-      y0: height,
-      x1: 0,
-      y1: 0,
-      px: 0,
-      len: 0,
-      ws: [],
-      nodes: new Set(),
-      ends: 0,
-      strokes: 0,
-      miss: 0,
-    }
-    comp[s] = id
+    comp[s] = count
     stack.push(s)
     while (stack.length) {
       const p = stack.pop()!
       const x = p % width
       const y = (p / width) | 0
-      f.px++
-      if (x < f.x0) f.x0 = x
-      if (y < f.y0) f.y0 = y
-      if (x > f.x1) f.x1 = x
-      if (y > f.y1) f.y1 = y
       for (let dy = -1; dy <= 1; dy++)
         for (let dx = -1; dx <= 1; dx++) {
           const qx = x + dx
@@ -111,12 +96,58 @@ export function readComponents(
           if (qx < 0 || qy < 0 || qx >= width || qy >= height) continue
           const q = qy * width + qx
           if (ink[q] && comp[q] < 0) {
-            comp[q] = id
+            comp[q] = count
             stack.push(q)
           }
         }
     }
-    feats.push(f)
+    count++
+  }
+  return { comp, count }
+}
+
+/**
+ * Read every ink component and decide which go to the fills. `paths` are the assembled
+ * strokes (their polylines and widths), `blobMask` the fills already decided, `torn` one pixel
+ * of every piece of full-width ink the strokes lost (lostInk.ts), `off` each component's worst
+ * spot after the solve (solve.ts).
+ */
+export function readComponents(
+  labelled: InkComponents,
+  width: number,
+  height: number,
+  g: SkeletonGraph,
+  lines: Centreline[],
+  paths: StrokePath[],
+  blobMask: Uint8Array | null,
+  torn: number[] = [],
+  off?: Float64Array,
+): ComponentReading {
+  const n = width * height
+  const { comp, count } = labelled
+  const feats: Feature[] = Array.from({ length: count }, () => ({
+    x0: width,
+    y0: height,
+    x1: 0,
+    y1: 0,
+    px: 0,
+    len: 0,
+    ws: [],
+    nodes: new Set(),
+    ends: 0,
+    strokes: 0,
+    miss: 0,
+  }))
+  for (let i = 0; i < n; i++) {
+    if (comp[i] < 0) continue
+    const f = feats[comp[i]]
+    const x = i % width
+    const y = (i / width) | 0
+    f.px++
+    if (x < f.x0) f.x0 = x
+    if (y < f.y0) f.y0 = y
+    if (x > f.x1) f.x1 = x
+    if (y > f.y1) f.y1 = y
   }
   // Skeleton features: length, widths, junctions and free ends per component.
   for (const l of lines) {
@@ -143,7 +174,7 @@ export function readComponents(
   paths.forEach((p, k) => {
     if (owner[k] >= 0) feats[owner[k]].strokes++
     const r = p.width / 2
-    const pts = p.polyline
+    const pts = drawnLine(p)
     for (let k = 0; k < pts.length; k++) {
       const a = pts[k]
       const b = pts[Math.min(pts.length - 1, k + 1)]
@@ -168,6 +199,8 @@ export function readComponents(
     if (toDrawn[i] > Math.max(1.5, 0.2 * wc[c])) missed[c]++
   }
 
+  const lostOf = new Set(torn.map((i) => comp[i]))
+
   const routed: ComponentReading['routed'] = new Map()
   const small: number[] = []
   feats.forEach((f, c) => {
@@ -178,7 +211,8 @@ export function readComponents(
     const spread = f.ws.length >= 5 ? q(0.9) / Math.max(0.1, q(0.1)) : 1
     const jd = (f.nodes.size + f.ends) / Math.max(1, lw)
     if (spread >= TEXTURE_SPREAD && jd >= TEXTURE_JUNCTIONS) routed.set(c, 'texture')
-    else if (lw <= SMALL_MARK_LW && f.miss >= BROKEN_MISS) routed.set(c, 'broken')
+    else if (lw <= SMALL_MARK_LW && (f.miss >= BROKEN_MISS || lostOf.has(c) || (off?.[c] ?? 0) >= BROKEN_OFF))
+      routed.set(c, 'broken')
     const h = (f.y1 - f.y0 + 1) / wc[c]
     if (lw <= SMALL_MARK_LW && h >= GLYPH_MIN_H && h <= GLYPH_MAX_H && f.x1 - f.x0 <= 2 * (f.y1 - f.y0 + 1))
       small.push(c)
@@ -213,7 +247,7 @@ export function readComponents(
   // A row of like marks is also a row of bars, of a broadcast's arcs, of a link's pieces:
   // it is a caption only once one of its marks reads as text the strokes cannot hold.
   for (const row of rows.values())
-    if (row.length >= CAPTION_MIN && row.some((c) => routed.get(c) === 'broken'))
+    if (row.length >= CAPTION_MIN && row.some((c) => routed.get(c) === 'broken' || feats[c].miss >= CAPTION_MISS))
       for (const c of row) if (!routed.has(c)) routed.set(c, 'caption')
 
   return { comp, routed }

@@ -128,3 +128,29 @@ test('dashes are painted where a browser paints them', () => {
     assert.ok(off <= 64, `${name}: ${off}/255 apart at the worst pixel`)
   }
 })
+
+test('a round join paints its outer arc and nothing past a flat end beside it', () => {
+  // A disc at the last vertex of a flattened curve stuck out past the curve's flat end.
+  const bow: PathNode[] = [
+    { x: 14, y: 8, hIn: null, hOut: { x: 46, y: 18 }, kind: 'corner' },
+    { x: 20, y: 50, hIn: { x: 44, y: 36 }, hOut: null, kind: 'corner' },
+  ]
+  const hairpin = [node(10, 20), node(50, 20), node(12, 24)]
+  const corner = [node(12, 50), node(32, 14), node(52, 50)]
+  for (const [id, nodes] of Object.entries({ bow, hairpin, corner })) {
+    const d = doc([stroke(id, nodes, 12, 'butt', 'round')])
+    const ours = rasterizeDoc(d, 64, 64)
+    const theirs = decodePng(new Resvg(serializeDoc(d, 3), { background: 'white' }).render().asPng()).data
+    let worst = 0
+    for (let y = 0; y + 4 <= 64; y += 2)
+      for (let x = 0; x + 4 <= 64; x += 2) {
+        let off = 0
+        for (let k = 0; k < 16; k++) {
+          const i = (y + (k >> 2)) * 64 + x + (k & 3)
+          off += Math.abs(ours[i * 4] - theirs[i * 4]) / 255 / 16
+        }
+        worst = Math.max(worst, off)
+      }
+    assert.ok(worst < 0.1, `${id}: a 4 px square is ${(worst * 100).toFixed(0)}% off`)
+  }
+})

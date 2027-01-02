@@ -250,6 +250,28 @@ runs the fixture lane. **Cases** in the lab switches lane (the gallery doubles t
 in variants mode every case costs one trace per variant); `AB_LOGOS` in `bench/abCorpus.ts`
 is the list, and `pnpm gen:absnapshot <name> --logos all|a,b|none` overrides it for one run.
 
+**Cases from a list.** A review often needs icons that are in no corpus: the ones a user reported, a random
+draw, drawings made for one defect. `pnpm gen:absnapshot before-x --list icons.json` stamps the entries of that
+file instead of the corpus. An entry is
+
+```json
+{ "id": "file-type", "file": "path/to/icon.svg", "name": "file-type @512", "group": "Reported", "note": "the small T", "res": 512, "lanes": ["line"], "focus": [0.28, 0.45, 0.44] }
+```
+
+where only `id` and `file` are needed. `lanes` defaults to the centreline lane, `res` to the lane's own, and `focus` is a
+square (its corner and its side, in shares of the width). The stamp carries group, note and focus in its
+manifest, so the lab needs neither the list nor the files: it shows the listed cases alone, under their
+headings, with the source the stamp recorded. `bench/abCorpus.ts` (`readCaseList`, `casesOutside`) owns the format.
+
+**Another revision's tracer.** `--engine main` (any git revision, or a folder that holds a `src/lib/trace`) traces with
+that tracer while cases, lanes and rasterizer stay this tree's. So a `before-` stamp can be made after the change, and
+for a list that did not exist before it. The manifest names the revision that traced.
+
+**Zoom to change.** On a 2048 raster a change of a few pixels is a speck in a panel. The toggle opens every row on the
+place its two traces differ most (`src/components/labs/abFocus.ts`: the square of 1/16 of the width with most of the
+difference in it), and the crosshair in a row's header does it for that row. A list entry's `focus` is used instead where
+there is one. `/labs/ab?base=before-x&vs=after-x` links to a comparison.
+
 **Stamps are not committed.** `test/ab-snapshots/` is gitignored (its README explains the
 lifecycle): a stamp is a local working artifact — regenerable from any revision, and what you
 freeze depends on what you are about to change — and the gallery lane's inputs are trademarked

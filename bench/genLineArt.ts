@@ -228,6 +228,17 @@ const SYNTHETIC: Case[] = [
     },
   },
   {
+    name: 'la-rules',
+    note: 'strokes of two widths that end at one corner: a table of 1.5 u lines between 3 u rules, and a 2 u stem into a 3.5 u bow',
+    make: () =>
+      svg(
+        strokes(1.5, 'butt', 'miter', path('M20,40 H120 M20,86 H120 M20,132 H120 M20,178 H120 M20,224 H120')) +
+          strokes(3, 'butt', 'miter', path('M20,40 V224 M70,40 V224 M120,40 V224')) +
+          strokes(2, 'butt', 'miter', path('M156,224 V56')) +
+          strokes(3.5, 'butt', 'miter', path('M156,56 C204,72 230,104 206,148')),
+      ),
+  },
+  {
     name: 'la-hairline',
     note: '0.5–1.25 u strokes (1–2.5 px @512): at and below the sub-pixel floor, plus a 0.75 u circle',
     make: () =>
@@ -364,6 +375,45 @@ const SYNTHETIC: Case[] = [
     },
   },
   {
+    name: 'la-mid-corner',
+    note: 'an envelope whose V ends in the MIDDLE of small rounded corners: both arms of the outline are arcs of the corner the V lands on, and it is neither sharp nor cut (#69)',
+    make: () => {
+      const r = 20
+      const d = r - r / Math.SQRT2
+      return svg(
+        strokes(
+          16,
+          'round',
+          'round',
+          path(roundedRect(40, 64, 176, 128, r)) +
+            path(`M${f(40 + d)},${f(64 + d)} L128,134 L${f(216 - d)},${f(64 + d)}`),
+        ),
+      )
+    },
+  },
+  {
+    name: 'la-fold',
+    note: 'a page with a sharp folded corner: the outline turns 45° where the fold meets it, so of three arms no two are in line, and it is one stroke all the same (#69)',
+    make: () => svg(strokes(16, 'round', 'round', path('M150,30 H60 V226 H196 V76 Z') + path('M150,30 V76 H196'))),
+  },
+  {
+    name: 'la-nubs',
+    note: 'a dollar sign whose bar stands half a width out of the S at both ends, and a bar with a loop hanging from it: ink that thinning and the crossing weld used to drop (#69)',
+    make: () =>
+      svg(
+        strokes(
+          16,
+          'round',
+          'round',
+          path('M100,60 H72 a18,18 0 0 0 0,36 H88 a18,18 0 0 1 0,36 H60') +
+            path('M80,48 V60') +
+            path('M80,132 V144') +
+            path('M130,96 H240') +
+            path('M160,96 a25,25 0 0 0 50,0'),
+        ),
+      ),
+  },
+  {
     name: 'la-hybrid',
     note: 'a QR-like block of filled modules and a bold caption ("Pro Shop", Inter Bold outlines) beside clean strokes: block and caption come back as fills, the strokes — and the finder squares, clean square rings — as strokes',
     make: () => {
@@ -426,6 +476,9 @@ const LUCIDE: { name: string; why: string }[] = [
   { name: 'settings', why: 'a 12-lobed gear outline around a small circle' },
   { name: 'search', why: 'a circle with a handle: a stroke leaving a ring tangentially' },
   { name: 'mail', why: 'a rounded rect crossed by a V — three junctions on one edge' },
+  { name: 'mail-open', why: 'an envelope whose flap meets its sides where the rounded corners begin (#69)' },
+  { name: 'file-text', why: 'a page whose outline turns 45° through a small arc where its fold ends (#69)' },
+  { name: 'clipboard', why: 'a board whose outline ends on the short sides of its clip, all corner arc (#69)' },
   { name: 'heart', why: 'a single closed curve with one sharp cusp' },
   { name: 'git-branch', why: 'three small rings joined by short straight and curved runs' },
   { name: 'shopping-cart', why: 'two solid dots (stroked r=1 at width 2) under an open polyline' },

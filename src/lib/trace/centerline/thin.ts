@@ -67,7 +67,8 @@ export function thinZhangSuen(mask: Uint8Array, width: number, height: number): 
     }
     if (!changed) break
   }
-  removeSimplePoints(s, width, height)
+  removeSimplePoints(s, width, height, true)
+  removeSimplePoints(s, width, height, false)
   return s
 }
 
@@ -102,8 +103,12 @@ export function connectivity8(s: Uint8Array, i: number, w: number): number {
  * step, and each elbow pixel reads as a three-neighbour junction to any graph walker.
  * Removal is in place, in scan order, so every test sees the current image and no two
  * adjacent removals can break a line.
+ *
+ * The last pixel of a two-pixel diagonal has two neighbours as well, side by side. Take it and the
+ * next one is the last, further along the same scan: a stroke at exactly 45° went that way whole,
+ * an arrow's upper left arm. `keepEnds` leaves it until the diagonal behind it is thin.
  */
-function removeSimplePoints(s: Uint8Array, width: number, height: number): void {
+function removeSimplePoints(s: Uint8Array, width: number, height: number, keepEnds: boolean): void {
   const w = width
   for (;;) {
     let removed = 0
@@ -115,6 +120,8 @@ function removeSimplePoints(s: Uint8Array, width: number, height: number): void 
           s[i - w] + s[i - w + 1] + s[i + 1] + s[i + w + 1] + s[i + w] + s[i + w - 1] + s[i - 1] + s[i - w - 1]
         if (count < 2) continue
         if (connectivity8(s, i, w) !== 1) continue
+        // Of two neighbours one straight and one diagonal: an end. Two straight ones are an elbow.
+        if (keepEnds && count === 2 && s[i - w] + s[i + 1] + s[i + w] + s[i - 1] < 2) continue
         s[i] = 0
         removed++
       }

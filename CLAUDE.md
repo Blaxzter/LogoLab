@@ -41,6 +41,15 @@ exactly as that page does. The gallery lane needs `npm run fetch:logos`; without
 is empty and everything else still works. `--logos all|a,b|none` overrides the slice for one
 run. Judge a tracer change on BOTH — the defects get reported on the marks.
 
+**Review icons that are in no corpus in the lab too, not on a page of your own.** `pnpm gen:absnapshot
+before-x --list icons.json --engine main` stamps the cases of a list INSTEAD of the corpus (`AbListedCase`:
+`id`, `file`, and if wanted `name`, `group`, `note`, `res`, `lanes`, `focus`; default lane `line`, white
+paper), and `--engine <rev | folder>` traces them with another revision's tracer, so the before half can
+be made after the change. The lab shows such a stamp alone, under the list's headings and with its
+notes. **Zoom to change** opens every row on the place its two traces differ most (or the list's `focus`),
+and `/labs/ab?base=<stamp>&vs=<stamp>` is a link to the pair. The list travels in the manifest, so a stamp
+needs nothing else. Gate: `test/ab-listed-cases.test.ts`.
+
 Snapshots live in `test/ab-snapshots/<name>/`, several coexist, and they are **gitignored**:
 a stamp is a local working artifact (regenerable from any revision), and the gallery lane
 traces trademarked art that is not redistributed. Re-bless (`pnpm gen:absnapshot <name>`)
@@ -644,6 +653,85 @@ fail only the gates its prefix names.
 * **A free end's hook goes only where the end reads flat** (`dropEndHook`): thinning curls a
   butt end into its cap's corner. A round cap has none, and on a curve the same test eats
   the curvature.
+* **On a tight bend the POINT moves, not the reach** (`climbRidge`, `settle` in `profile.ts`,
+  §51). Thinning drifts by a twentieth of the width, 9 px at 2048, past the profile's 2.5 px of slack.
+  The displacement is smoothed, never the position, and only above 12 px of half-width (which an
+  icon's stroke at 512 px is).
+* **The tight-arc reading of an arm is a SECOND look** (`runsInto`), taken only where three arms
+  meet and nothing pairs. As the first reading it broke `la-junctions` and `la-cup`.
+* **A short stub at a corner is a stroke only if its end sits in a full stroke of ink**
+  (`endsInInk`), and on the corner's bisector only if it also has the stroke's width along it: a
+  spur into a round corner passes the first test alone.
+* **Three arms, none in line, can still be one stroke that BENDS** (`bentPair`): a page's outline
+  turns 45° where its fold starts, an envelope's 90° where its V lands inside a rounded corner. Only
+  the pair clearly nearer than the third is to either, and the distance transform picks corner, arc
+  or curve; without that check a Y becomes a bend.
+* **A pair in line still has to have ink between it** (`throughBridge`, `secondLook`): a clipboard's board
+  reads in line with one corner arc of its clip and tore the clip open. Only a pair the ink refuses is
+  given up, and only there are the chains read right up to the node (`refineChain`'s `close`). Read all
+  chains that way and pages lose the corner beside their fold.
+* **Ink as wide as a stroke that no stroke paints comes back** (`lostInk.ts`): a round nub as a short
+  stroke (a dollar sign's bar ends), anything else as a fill. Components are read BEFORE the nubs
+  join, and a small mark that lost a piece goes to the fills whole: with its pieces put back, an M
+  drawn as an H passes for a good reading.
+* **A corner's second reading must reach the full depth of the ink** (`SECOND_APEX_R`). At the first
+  reading's 0.85 it made as many icons worse as better.
+* **Of two ways between two junctions only the SHORT one can be a split crossing's link**
+  (`weldCrossings`): a bell's clapper leaves the bar and comes back, and was welded away.
+* **Judge a change here on icons at 512 AND 2048, and on whole families** (all `file-*`, `*dollar*`,
+  `bell*`). The first round's sample hid a cut fold in 60 of 82 Lucide file icons behind a falling
+  mean ΔE.
+
+### The strokes are SOLVED against the ink's edge, and the solve is judged by the picture
+
+`centerline/solve.ts` (benchmarks §51.4) runs after the assembly: every node, handle and width
+of one ink component moves at once until the painted strokes meet the ink's edge
+(Gauss-Newton on the edge points of `edge.ts`). Twelve things that are easy to undo:
+
+* **One ink component at a time.** Solved together, a stroke was pulled to the edge of a mark
+  it does not touch.
+* **`paintError` decides, never the residual**: the strokes are painted and held against the raster.
+  Several starts run only while none is good, and the assembly's own strokes stay when no start
+  beats them. A start with ROUND ends is one of them: two hooks facing each other over a gap were
+  drawn into one line without it.
+* **A flat end cuts the paint of the whole last half-width**, not of the last segment. With the
+  curve's own joints left round, every clean bar read as mangled and went to the fills.
+* **A joint's kind is its actual turn** (under 25° is one tangent), not what the fit called it.
+* **Nodes only leave when the picture is as good without them** (`dropNodes`, `unclumped`: a knot
+  of nodes is one corner or none). The user reads extra nodes as damage before any ΔE does.
+* **`spot` excuses the tip of a sharp corner and the corners of a flat end**: a round join cannot
+  paint them, and they are no misreading. What stays over `BROKEN_OFF` sends a small mark to the fills.
+* **`offInk.ts` cuts a stroke out of the paper** and tucks an end under the fill it stops at. Not under
+  3 px of width: a hairline's own centre can lie on pixels less than half covered.
+* **`thin.ts` keeps the ends in its first cleanup pass**: a stroke at exactly 45° was eaten whole
+  by the scan order.
+* **A small error can hide a nonsense drawing** (`reknit.ts`). Given two arms joined wrongly at a
+  crossing, the solve meets the edge by running out along a line and back. So strokes are also tried
+  joined the other ways, and turning, folds and strokes have a price (`TURN_PX`). `noWorse` holds
+  every half-width tile against itself: judged by the worst spot alone, a good corner paid for a bad one.
+* **One stroke, one width** (`widthSteps`, `isStep`): where a line's width steps, at a junction or at a
+  plain corner, it is two strokes. One width for both is wrong for both, and the solve waved
+  the line to make up for it (la-cup, la-score). Only between stretches of STEADY width, or the
+  point of every wedge is split off.
+* **Strokes of DIFFERENT widths that end at one corner are set onto it together** (`corners`, `squared`):
+  the short tails go, each arm runs straight to where the lines cross, with one cap for both. Tried for a
+  whole frame first, because a line has one cap for both its ends and a corner fixed alone makes its
+  other corner worse. The gate for it is `la-rules`; `la-score` had passed on the mean with every corner hooked.
+* **A width step has a stretch in between that counts for neither side** (`widthSteps`): round a corner the
+  reading climbs for half a width, and read up to the step both sides came out unsteady and nothing was cut.
+* **A flat end that stands out of a corner is not tied to the stroke it meets** (`facesOut`), but never to its
+  OWN stroke: without that a closed letter B comes back open (feather-framer, the bitcoin sign).
+* **A round join is an ARC, not a disc** (`strokePolygons` in `src/lib/render/raster.ts`): a curve is flattened
+  into short pieces, and a disc at the last one sticks out past a flat end. The studio's ΔE then shows an
+  error the SVG does not have.
+* **Handles are held to their chord only as hard as `CHORD_PULL`**, and five times that on the second
+  try for strokes that came out folded. The harder value for all of them broke shapes that were right.
+* **A mean hides local damage.** The first version had ΔE better on 1197 of 1213 icons and a
+  T with notches. Look at `spot` and `wiggle` (`bench/centerlineScore.ts`, both gated) before the mean.
+
+In colour, `cutAtInkChange` puts a node where the ink changes, votes count only pixels no other
+stroke covers, and a run that comes back to its own CORNER is closed there (`closeLoop`: a kite with
+its string). Only at a corner: two arcs of crossing rings end just as near each other.
 
 ## Path data is written COMPACT, and the A/B lab reads the old form
 

@@ -40,33 +40,9 @@ const RESOLUTIONS = [512, 2048]
  * Delete an entry the moment its case passes; the test will tell you when.
  */
 const KNOWN_DEFECTS: Record<string, string> = {
-  // The 14° chevron's miter exceeds SVG's default limit, so the ink is bevelled 0.7 px
-  // short of the authored apex; the apex rebuild's raster check (the distance transform
-  // must read a full half-width at the apex) rejects it as a smooth bend and the
-  // corner stays at the skeleton's own turn, ~12 px inside. Bevel joins are rare in
-  // icons; a check that separates a bevel from a tight bend is open (§39.4).
-  'la-caps@512': 'missed: the over-limit miter tip is drawn from the skeleton turn, 12 px short of the apex',
-  'la-caps@2048': 'missed: the same miter tip, 73 px short at four times the raster',
-  // Lucide's star rounds every vertex with a 0.53 u arc — 8.5 px at 512, HALF the stroke's
-  // 16 px half-width. A centreline arc tighter than r has no inner boundary, so the
-  // skeleton (any medial axis) rounds it wider, and the fit follows the skeleton (§39.4).
-  'lucide-star@512': 'centre, p95: authored corner radii below the half-width round wider than drawn',
-  'lucide-star@2048': 'p95: the same radii (34 px against a 64 px half-width), p95 18 px',
-  // The field report's three defects (§39.8), each with its fixture. Entries leave this
-  // list with the fix that clears them.
-  // NOT a regression, and listed knowingly against "only shrinks" (§39.8): the score
-  // always had a 3 px miss at the last stem's top (the flag's corner apex stops short of
-  // the ink's tip, the §39.4 apex rule). `missed` is a mean over the MISSED samples, and
-  // 39 sub-pixel misses along the top staff line at the barline's T averaged it to 0.81.
-  // The tangent bridge at that T covers them; the 5 stem-top samples now average 2.38.
-  'la-score@512': 'missed: the 3 px stem-top apex miss the barline T fix no longer averages away (§39.8)',
-  // A V ending ON a rect's rounded corner (the style-reference sheet's mail): top, side
-  // and V meet at one node and no two are in line, so nothing pairs and the rect comes
-  // back as two open strokes, its corner arc cut to a chord into the node. The wedges
-  // the butt ends left there are filled (round caps on a junction nothing crosses); the
-  // pairing is open.
-  'la-y-corner@512': 'ends: the rect is not paired round the corner the V ends on — two open strokes, a chord',
-  'la-y-corner@2048': 'ends: the same corner, the same two strokes',
+  // All three came with the `spot` and `wiggle` gates (§51.5), which nothing had been held to before.
+  'la-caps@2048': 'spot: a bevelled point (a miter past its limit) comes back round, half a width short of its corners',
+  'la-cup@2048': 'wiggle: the two sides of the straw are one line that turns back at its tip',
 }
 
 for (const RES of RESOLUTIONS)
@@ -85,7 +61,7 @@ for (const RES of RESOLUTIONS)
         invert: plan.invert,
       })
       const s = scoreCenterline(svg, doc, img, centerlineTol(RES))
-      const line = `centre ${s.centreMean.toFixed(2)}/${s.centreP95.toFixed(2)} missed ${s.missedMean.toFixed(2)} width ${(s.widthErr * 100).toFixed(0)}% ends ${s.endsDelta} paths ${s.pathsDelta} turns ${s.turns} fills ${Number.isFinite(s.fillIoU) ? s.fillIoU.toFixed(2) : '—'} ΔE ${s.deltaE.toFixed(2)}`
+      const line = `centre ${s.centreMean.toFixed(2)}/${s.centreP95.toFixed(2)} missed ${s.missedMean.toFixed(2)} width ${(s.widthErr * 100).toFixed(0)}% ends ${s.endsDelta} paths ${s.pathsDelta} turns ${s.turns} fills ${Number.isFinite(s.fillIoU) ? s.fillIoU.toFixed(2) : '—'} spot ${s.spot.toFixed(2)} at ${Math.round(s.spotAt.x)},${Math.round(s.spotAt.y)} wiggle ${s.wiggle.toFixed(0)}° ΔE ${s.deltaE.toFixed(2)}`
       const known = KNOWN_DEFECTS[`${c.id}@${RES}`]
       if (known) {
         assert.ok(

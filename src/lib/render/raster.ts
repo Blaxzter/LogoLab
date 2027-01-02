@@ -128,7 +128,7 @@ export function flattenItem(item: PathItem, vbx: number, vby: number, scale = 1)
  * way, so wherever they overlap — at every join, and along a curve where consecutive
  * quads splay — the winding adds rather than cancelling to a hole.
  *
- * Joins: `round` is a disc; `bevel` the triangle across the outer corner; `miter` that
+ * Joins: `round` is the arc round the outer corner; `bevel` the triangle across the outer corner; `miter` that
  * triangle extended to the miter point unless the miter limit (SVG's default 4) is
  * exceeded, where SVG itself falls back to bevel. Caps: `round` a disc, `square` a
  * half-width extension, `butt` nothing. A dash pattern is
@@ -142,10 +142,11 @@ function strokePolygons(item: PathItem, vbx: number, vby: number, scale: number)
   const push = (poly: Vec[]): void => {
     if (poly.length >= 3) polys.push(ccw(poly))
   }
+  // Chord error hw·(1−cos(π/n)) stays under ~0.05px for any stroke width, and the
+  // area under 1.5% of the true disc's (an octagon on a 4 px cap was 10% short).
+  const discSides = Math.max(12, Math.min(96, Math.ceil(hw * 4)))
   const disc = (c: Vec): Vec[] => {
-    // Chord error hw·(1−cos(π/n)) stays under ~0.05px for any stroke width, and the
-    // area under 1.5% of the true disc's (an octagon on a 4 px cap was 10% short).
-    const n = Math.max(12, Math.min(96, Math.ceil(hw * 4)))
+    const n = discSides
     const out: Vec[] = []
     for (let i = 0; i < n; i++) {
       const a = (i / n) * 2 * Math.PI
@@ -207,12 +208,22 @@ function strokePolygons(item: PathItem, vbx: number, vby: number, scale: number)
       const v = pts[i]
       const p = pts[(i - 1 + n) % n]
       const q = pts[(i + 1) % n]
-      if (s.join === 'round') {
-        push(disc(v))
-        continue
-      }
       const n1 = normal(p, v)
       const n2 = normal(v, q)
+      if (s.join === 'round') {
+        // Only the wedge the turn opens on its outer side. A whole disc at the last vertex of a
+        // flattened curve would stick out past its flat end.
+        const turn = Math.atan2(n1.x * n2.y - n1.y * n2.x, n1.x * n2.x + n1.y * n2.y)
+        const side = turn > 0 ? -1 : 1
+        const steps = Math.max(1, Math.ceil((Math.abs(turn) / (2 * Math.PI)) * discSides))
+        const wedge: Vec[] = [v]
+        for (let k = 0; k <= steps; k++) {
+          const [c, d] = [Math.cos((turn * k) / steps), Math.sin((turn * k) / steps)]
+          wedge.push({ x: v.x + side * (n1.x * c - n1.y * d), y: v.y + side * (n1.x * d + n1.y * c) })
+        }
+        push(wedge)
+        continue
+      }
       // The outer side is where the two offset lines diverge: the side the turn is away from.
       const cross = (v.x - p.x) * (q.y - v.y) - (v.y - p.y) * (q.x - v.x)
       const sgn = cross > 0 ? -1 : 1
