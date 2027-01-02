@@ -49,6 +49,8 @@ export { precisionForViewBox, type PathForm } from './pathData.ts'
 
 /** Stable <defs> id for a path's gradient paint server. */
 const gradientId = (itemId: string): string => 'grad-' + itemId
+/** The id a path with fills over its own carries, for its overlays' `<use>`s to point at. */
+const shapeRefId = (itemId: string): string => 'shape-' + itemId
 
 /** Stable <defs> id for a group's clipping path. */
 const clipId = (groupId: string): string => 'clip-' + groupId
@@ -1203,6 +1205,12 @@ function walkUse(el: Element, ctx: PaintContext, w: WalkContext): boolean {
   } finally {
     w.useStack.delete(target)
   }
+  // A `<use>` repeating, in place, the shape just before it with only another fill is
+  // that shape's next fill (the form `serializeDoc` writes `overlays` in): folded back.
+  if (foldRepeat(w.items, start, humanId(id))) {
+    if (inDefsOrSymbol(target)) w.consumedRefs.add(id)
+    return true
+  }
   // The instance is named by the use when the use says something, else by what it
   // instances (which the walk already did). Several items from one use are one
   // layer when groups are kept.
@@ -1217,6 +1225,64 @@ function walkUse(el: Element, ctx: PaintContext, w: WalkContext): boolean {
   // is lifted; the finalize pass drops it unless a raw item still points at it.
   if (inDefsOrSymbol(target)) w.consumedRefs.add(id)
   return true
+}
+
+/**
+ * Fold the items a `<use>` just made (`items[start…]`) into the shape(s) right before
+ * them when they repeat those shapes' outlines exactly and add only paint: a gradient
+ * fill becomes the next of `overlays`, a stroke-only copy the stroke. With groups kept,
+ * the shapes before may be the paint group `serializeDoc` wraps them in; a group of
+ * one path is unwrapped onto it. `idName` is the name the target's id alone gave the
+ * shapes (`shape-trace-3`): that is the writer's reference, not a name anyone chose.
+ */
+function foldRepeat(items: DocItem[], start: number, idName: string | null): boolean {
+  const made = items.slice(start)
+  if (made.length === 0 || start === 0) return false
+  const prev = items[start - 1]
+  const plainGroup =
+    prev.kind === 'group' && !prev.clip && prev.opacity === undefined && !prev.text && prev.children.length > 0
+  const bases: DocItem[] =
+    prev.kind === 'path' ? items.slice(start - made.length, start) : plainGroup ? leafItems(prev.children) : []
+  if (bases.length !== made.length) return false
+  for (let k = 0; k < made.length; k++) {
+    const b = bases[k]
+    const m = made[k]
+    if (b.kind !== 'path' || m.kind !== 'path' || b.fillRule !== m.fillRule || !sameOutline(b.subPaths, m.subPaths)) {
+      return false
+    }
+    const fillOnly = m.gradient && !m.stroke && m.fillOpacity === undefined
+    const strokeOnly = m.fill.trim().toLowerCase() === 'none' && m.stroke && !b.stroke && !m.gradient
+    if (!fillOnly && !strokeOnly) return false
+  }
+  for (let k = 0; k < made.length; k++) {
+    const b = bases[k] as PathItem
+    const m = made[k] as PathItem
+    if (m.gradient && !m.stroke) b.overlays = [...(b.overlays ?? []), m.gradient]
+    else b.stroke = m.stroke
+    if (idName && b.name === idName) delete b.name
+  }
+  items.length = start
+  if (plainGroup && prev.kind === 'group' && prev.children.length === 1 && prev.children[0].kind === 'path') {
+    const only = prev.children[0]
+    if (prev.name && !only.name) only.name = prev.name
+    items[start - 1] = only
+  }
+  return true
+}
+
+/** Two outlines that are the same points (a `<use>` in place copies its target exactly). */
+function sameOutline(a: SubPath[], b: SubPath[]): boolean {
+  if (a.length !== b.length) return false
+  const eq = (p: { x: number; y: number } | null, q: { x: number; y: number } | null) =>
+    p === q || (p !== null && q !== null && Math.abs(p.x - q.x) <= 1e-9 && Math.abs(p.y - q.y) <= 1e-9)
+  return a.every((sp, i) => {
+    const sq = b[i]
+    if (sp.closed !== sq.closed || sp.nodes.length !== sq.nodes.length) return false
+    return sp.nodes.every((n, j) => {
+      const o = sq.nodes[j]
+      return eq(n, o) && eq(n.hIn, o.hIn) && eq(n.hOut, o.hOut)
+    })
+  })
 }
 
 function inDefsOrSymbol(el: Element): boolean {
@@ -1743,11 +1809,18 @@ export function serializeDoc(doc: EditableDoc, precision = 2, opts: SerializeOpt
   const gradIds = new Map<GradientFill, string>()
   let defs = ''
   for (const item of leafItems(doc.items)) {
-    if (item.kind === 'path' && item.gradient && !gradIds.has(item.gradient)) {
+    if (item.kind !== 'path') continue
+    if (item.gradient && !gradIds.has(item.gradient)) {
       const id = gradientId(item.id)
       gradIds.set(item.gradient, id)
       defs += gradientToSvgDef(item.gradient, id, precision)
     }
+    item.overlays?.forEach((ov, k) => {
+      if (gradIds.has(ov)) return
+      const id = `${gradientId(item.id)}-o${k}`
+      gradIds.set(ov, id)
+      defs += gradientToSvgDef(ov, id, precision)
+    })
   }
   const extraDefs: string[] = []
   const body = serializeItems(doc.items, gradIds, precision, fmt, opts, extraDefs, doc.viewBox)
@@ -1834,33 +1907,50 @@ function serializeItems(
           ? separateShapes(item.subPaths, item.fillRule, item.fill, touch)
           : null
       // Separated, the paint goes on a group and each shape is a bare path under it.
-      let attrs = ''
       // Only a name someone gave it: the layers list's "Path 12" is never stored.
-      if (item.name) attrs += ` data-name="${escapeAttr(item.name)}"`
-      attrs += ` fill="${fill}"`
+      const name = item.name ? ` data-name="${escapeAttr(item.name)}"` : ''
+      let paint = ` fill="${fill}"`
       if (item.fillOpacity !== undefined && item.fillOpacity < 1) {
-        attrs += ` fill-opacity="${Number(item.fillOpacity.toFixed(4))}"`
+        paint += ` fill-opacity="${Number(item.fillOpacity.toFixed(4))}"`
       }
-      if (item.fillRule === 'evenodd') attrs += ' fill-rule="evenodd"'
+      const rule = item.fillRule === 'evenodd' ? ' fill-rule="evenodd"' : ''
+      let stroke = ''
       const s = item.stroke
       if (s && s.width > 0) {
-        attrs += ` stroke="${escapeAttr(s.color)}" stroke-width="${fmt(s.width)}"`
-        if (s.cap !== 'butt') attrs += ` stroke-linecap="${s.cap}"`
-        if (s.join !== 'miter') attrs += ` stroke-linejoin="${s.join}"`
-        else if (s.miterLimit !== undefined && s.miterLimit !== 4) attrs += ` stroke-miterlimit="${fmt(s.miterLimit)}"`
+        stroke += ` stroke="${escapeAttr(s.color)}" stroke-width="${fmt(s.width)}"`
+        if (s.cap !== 'butt') stroke += ` stroke-linecap="${s.cap}"`
+        if (s.join !== 'miter') stroke += ` stroke-linejoin="${s.join}"`
+        else if (s.miterLimit !== undefined && s.miterLimit !== 4) stroke += ` stroke-miterlimit="${fmt(s.miterLimit)}"`
         if (s.dash && s.dash.length > 0) {
-          attrs += ` stroke-dasharray="${s.dash.map(fmt).join(' ')}"`
+          stroke += ` stroke-dasharray="${s.dash.map(fmt).join(' ')}"`
         }
         if (s.opacity !== undefined && s.opacity < 1) {
-          attrs += ` stroke-opacity="${Number(s.opacity.toFixed(4))}"`
+          stroke += ` stroke-opacity="${Number(s.opacity.toFixed(4))}"`
         }
       }
-      if (pieces) {
-        out += `<g${attrs}>`
-        for (const piece of pieces) out += `<path d="${subPathsToD(piece, precision, opts.pathForm, frame)}"/>`
+      const d = (sp: SubPath[]): string => subPathsToD(sp, precision, opts.pathForm, frame)
+      const overlays = item.overlays ?? []
+      if (overlays.length > 0) {
+        // Fills over this one, on the same outline: the outline is written ONCE, with an id
+        // and no paint of its own (it takes the base fill from the group around it), and
+        // each further fill is a `<use>` of it — a clone inherits paint from its `<use>`
+        // only where the element it copies sets none. A stroke paints over every fill, so
+        // it goes on a last `<use>`. parseSvg folds this back into one item.
+        const ref = shapeRefId(item.id)
+        // The name goes where a reader without groups still finds it: on the one path, or
+        // (separated) on the paint group, as a plain separated shape has it.
+        const geometry = pieces
+          ? `<g id="${ref}"${rule}>${pieces.map((piece) => `<path d="${d(piece)}"/>`).join('')}</g>`
+          : `<path id="${ref}"${name}${rule} d="${d(item.subPaths)}"/>`
+        out += `<g${pieces ? name : ''}${paint}>${geometry}</g>`
+        for (const ov of overlays) out += `<use href="#${ref}" fill="url(#${gradIds.get(ov)})"/>`
+        if (stroke) out += `<use href="#${ref}" fill="none"${stroke}/>`
+      } else if (pieces) {
+        out += `<g${name}${paint}${rule}${stroke}>`
+        for (const piece of pieces) out += `<path d="${d(piece)}"/>`
         out += '</g>'
       } else {
-        out += `<path${attrs} d="${subPathsToD(item.subPaths, precision, opts.pathForm, frame)}"/>`
+        out += `<path${name}${paint}${rule}${stroke} d="${d(item.subPaths)}"/>`
       }
     } else {
       const inherited = item.inherited ?? {}

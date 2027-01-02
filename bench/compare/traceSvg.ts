@@ -94,6 +94,13 @@ export function resolvePaint(svg: string): string {
   const translucentStops =
     [...svg.matchAll(/stop-opacity\s*[=:]\s*["']?\s*([\d.]+)/g)].some((m) => Number.parseFloat(m[1]) < 1) ||
     /stop-color\s*[=:]\s*["']?\s*(?:rgba|hsla)/i.test(svg)
+  // Ids of drawn shapes and groups (outside stencils is not checked: a `<use>` of a stencil
+  // child is not a repeat of anything drawn, and stays unmodelled).
+  const shapeIds = new Set(
+    [...svg.matchAll(/<\s*(?:path|g|circle|ellipse|rect|polygon)\b[^>]*?\bid\s*=\s*["']([^"']+)["']/g)].map(
+      (x) => x[1],
+    ),
+  )
   let inStencil = 0
   let out = ''
   let last = 0
@@ -128,6 +135,19 @@ export function resolvePaint(svg: string): string {
       if (close) {
         if (stack.length > 1) stack.pop()
       } else if (!selfClose) stack.push(ctxOf(attrs(body)))
+      continue
+    }
+    if (tag === 'use' && !close) {
+      // A `<use>` that repeats a shape in place is another FILL on that outline (LogoLab's
+      // overlays: the path once, one `<use>` per see-through layer over it). The outline is
+      // already counted on its target, so the copy is dropped here; the render keeps it.
+      const u = attrs(body)
+      const href = (u.href ?? u['xlink:href'] ?? '').trim()
+      const inPlace = !u.transform && num(u.x ?? '0', 1) === 0 && num(u.y ?? '0', 1) === 0
+      if (href.startsWith('#') && inPlace && shapeIds.has(href.slice(1))) {
+        out += svg.slice(last, m.index)
+        last = m.index + whole.length
+      }
       continue
     }
     if (close || !SHAPES.has(tag)) continue

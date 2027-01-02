@@ -131,11 +131,12 @@ export function gradientCss(g: GradientFill): string {
   return `linear-gradient(${angle}deg, ${stops})`
 }
 
-/** Recolor: a solid fill replaces any gradient the path carried. */
+/** Recolor: a solid fill replaces any gradient the path carried, and the fills over it. */
 export function setFill(doc: EditableDoc, ids: ReadonlySet<string>, fill: string): EditableDoc {
   const next = patchSelected(doc, ids, (it) => {
     const p: PathItem = { ...it, fill }
     delete p.gradient
+    delete p.overlays
     return p
   })
   return syncTextFill(next, ids, fill)

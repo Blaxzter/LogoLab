@@ -104,13 +104,27 @@ export const PathView = memo(function PathView({
   scope?: string
 }) {
   const gid = item.gradient ? gradIdOf(item.id, scope) : null
+  const overlays = item.overlays ?? []
   const s = item.stroke
   const stroked = s !== undefined && s.width > 0
+  const strokeLast = stroked && overlays.length > 0
+  const strokeProps = {
+    stroke: stroked ? s.color : undefined,
+    strokeWidth: stroked ? s.width : undefined,
+    strokeLinecap: s?.cap,
+    strokeLinejoin: s?.join,
+    strokeMiterlimit: s?.miterLimit,
+    strokeDasharray: s?.dash && s.dash.length > 0 ? s.dash.join(' ') : undefined,
+    strokeOpacity: s?.opacity,
+  }
   return (
     <>
-      {item.gradient && (
+      {(item.gradient || overlays.length > 0) && (
         <defs>
-          <GradientDef id={gid!} gradient={item.gradient} />
+          {item.gradient && <GradientDef id={gid!} gradient={item.gradient} />}
+          {overlays.map((ov, k) => (
+            <GradientDef key={k} id={gradIdOf(`${item.id}-o${k}`, scope)} gradient={ov} />
+          ))}
         </defs>
       )}
       <path
@@ -119,22 +133,34 @@ export const PathView = memo(function PathView({
         fill={gid ? `url(#${gid})` : item.fill}
         fillOpacity={item.fillOpacity}
         fillRule={item.fillRule}
-        stroke={stroked ? s.color : undefined}
-        strokeWidth={stroked ? s.width : undefined}
-        strokeLinecap={s?.cap}
-        strokeLinejoin={s?.join}
-        strokeMiterlimit={s?.miterLimit}
-        strokeDasharray={s?.dash && s.dash.length > 0 ? s.dash.join(' ') : undefined}
-        strokeOpacity={s?.opacity}
+        {...(strokeLast ? {} : strokeProps)}
         style={
           interactive
-            ? {
-                pointerEvents: stroked ? 'visibleStroke' : 'visiblePainted',
-                cursor: 'move',
-              }
+            ? { pointerEvents: stroked && !strokeLast ? 'visibleStroke' : 'visiblePainted', cursor: 'move' }
             : undefined
         }
       />
+      {/* The fills over this one, on the same outline. Never a pointer target: the path
+          under them is the shape, and a click anywhere on it already lands there. */}
+      {overlays.map((_, k) => (
+        <path
+          key={k}
+          d={pathD(item)}
+          fill={`url(#${gradIdOf(`${item.id}-o${k}`, scope)})`}
+          fillRule={item.fillRule}
+          style={{ pointerEvents: 'none' }}
+        />
+      ))}
+      {/* A stroke paints over every fill, as the export writes it (model.ts). */}
+      {strokeLast && (
+        <path
+          data-id={item.id}
+          d={pathD(item)}
+          fill="none"
+          {...strokeProps}
+          style={interactive ? { pointerEvents: 'visibleStroke', cursor: 'move' } : { pointerEvents: 'none' }}
+        />
+      )}
     </>
   )
 })

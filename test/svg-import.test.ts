@@ -830,3 +830,84 @@ test('a non-painting <use> target written twice does not repeat its id', () => {
   )
   assert.ok((out.match(/id="hit"/g) ?? []).length <= 1, out)
 })
+
+// --- a shape with several fills (PathItem.overlays) --------------------------------------
+
+const RAMP = (color: string, a0: number, a1: number) => ({
+  type: 'linear' as const,
+  x1: 0,
+  y1: 0,
+  x2: 10,
+  y2: 0,
+  stops: [
+    { offset: 0, color, opacity: a0 },
+    { offset: 1, color, opacity: a1 },
+  ],
+})
+const layered = (extra: Partial<Extract<Item, { kind: 'path' }>> = {}): Doc => {
+  const square = parse(`<path ${SQ}/><path d="M20 0H30V10H20ZM22 2V8H28V2Z" fill-rule="evenodd"/>`)
+  const [a, b] = paths(square)
+  return {
+    viewBox: [0, 0, 100, 100],
+    items: [
+      { ...a, id: 'trace-1', fill: '#336699', overlays: [RAMP('#ff0000', 0.5, 0), RAMP('#00ff00', 0, 0.4)], ...extra },
+      { ...b, id: 'trace-2', fill: '#000000', fillRule: 'evenodd' },
+    ],
+  }
+}
+
+test('fills over a shape are written as ONE outline and a <use> per fill', () => {
+  const out = serializeDoc(layered())
+  // The outline once (with the id its uses point at, no paint of its own), the base fill on
+  // the group around it, one use per overlay; the shape without overlays is written as ever.
+  assert.equal((out.match(/M0 0/g) ?? []).length, 1, out)
+  assert.match(out, /<g fill="#336699"><path id="shape-trace-1" d="[^"]+"\/><\/g>/)
+  assert.match(
+    out,
+    /<use href="#shape-trace-1" fill="url\(#grad-trace-1-o0\)"\/><use href="#shape-trace-1" fill="url\(#grad-trace-1-o1\)"\/>/,
+  )
+  assert.match(out, /<path fill="#000000" fill-rule="evenodd" d="/)
+})
+
+test('the <use> fills read back as the one shape they were written from', () => {
+  for (const preserveGroups of [false, true]) {
+    for (const separateShapes of [false, true]) {
+      const doc = parseSvg(serializeDoc(layered(), 2, { separateShapes }), { preserveGroups })!
+      const ps = paths(doc)
+      assert.equal(
+        doc.items.length,
+        2,
+        `groups ${preserveGroups} separate ${separateShapes}: ${doc.items.map((i) => i.kind)}`,
+      )
+      assert.equal(ps[0].overlays?.length, 2)
+      assert.equal(ps[0].overlays?.[1].stops[1].opacity, 0.4)
+      assert.equal(ps[0].fill, '#336699')
+      // The id is the writer's reference, not a name anyone gave the shape.
+      assert.equal(ps[0].name, undefined)
+      assert.equal(ps[1].overlays, undefined)
+    }
+  }
+})
+
+test('a named shape with fills and a stroke round-trips its name, fills and stroke', () => {
+  const stroke = { color: '#112233', width: 2, cap: 'round' as const, join: 'round' as const }
+  const out = serializeDoc(layered({ name: 'Face', stroke }))
+  // The stroke paints over every fill: it is the last use.
+  assert.match(out, /fill="url\(#grad-trace-1-o1\)"\/><use href="#shape-trace-1" fill="none" stroke="#112233"/)
+  for (const preserveGroups of [false, true]) {
+    const [p] = paths(parseSvg(out, { preserveGroups })!)
+    assert.equal(p.name, 'Face')
+    assert.equal(p.overlays?.length, 2)
+    assert.equal(p.stroke?.color, '#112233')
+  }
+})
+
+test('a <use> that is not the same outline in place stays a shape of its own', () => {
+  const doc = parse(
+    `<defs><linearGradient id="g"><stop stop-color="#f00" stop-opacity=".5"/></linearGradient></defs>` +
+      `<path id="s" ${SQ} fill="#00f"/><use href="#s" x="20" fill="url(#g)"/><path id="t" ${SQ} fill="#0f0"/><circle r="3" fill="#000"/><use href="#t" fill="url(#g)"/>`,
+  )
+  // Moved by x: a copy. Not right after its target: a copy (folding it would reorder paint).
+  assert.equal(paths(doc).length, 5)
+  assert.ok(paths(doc).every((p) => p.overlays === undefined))
+})

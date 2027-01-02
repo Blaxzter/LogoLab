@@ -242,13 +242,19 @@ function rawRefs(raw: RawItem): string[] {
 
 /**
  * Every id the drawing already puts in the DOM: raw markup's own, and the
- * paint server each gradient path is serialized with.
+ * paint server each gradient path is serialized with (and, for a path with fills
+ * over its own, those fills' servers and the id its `<use>`s point at).
  */
 export function takenIds(items: readonly DocItem[]): Set<string> {
   const taken = new Set<string>()
   walkItems(items, (it) => {
     if (it.kind === 'raw') for (const id of rawDefinedIds(it)) taken.add(id)
-    else if (it.kind === 'path' && it.gradient) taken.add(`grad-${it.id}`)
+    else if (it.kind === 'path') {
+      if (it.gradient) taken.add(`grad-${it.id}`)
+      const overlays = it.overlays ?? []
+      if (overlays.length > 0) taken.add(`shape-${it.id}`)
+      overlays.forEach((_, k) => taken.add(`grad-${it.id}-o${k}`))
+    }
   })
   return taken
 }

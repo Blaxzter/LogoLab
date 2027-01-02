@@ -126,15 +126,15 @@ const KNOWN_DEFECTS: Record<string, string> = {
   // briefly satisfied by a ZERO-AREA path (bar 7 fitted as a degenerate 2-node loop that
   // renders as nothing) — a passing gate here does not prove the case RENDERS right; the
   // area guard in planarAssemble now prevents that collapse, but judge renders too.
-
   // smooth-radii (two 66° junction pulls, §42.6) came off with the boundary solve, which moves
   // the junction and its handles onto the raster together.
-
   // --- tier 1 (Fluent Emoji) ------------------------------------------------------------
   // The gradient-banding defect: Fluent stacks several translucent gradients on ONE path, and
   // the tracer splits that smooth shading into regions the art does not contain. It is the
   // headline tier-1 finding — see docs/vectorization-benchmarks.md §8.
-  'fluent-olive': 'chamfer 7.0px, p95 97px — invents interior edges across a 3-gradient stack',
+  // fluent-olive ("chamfer 7.0px, p95 97px — invents interior edges across a 3-gradient
+  // stack") was here until 2026-12-16: with the radial centre searched for and the jump limit
+  // on the merge (§47.9) it passes every gate.
   // shaded-ink (issue #15, authored deliberately RED 2026-08-23, "chamfer 3.41px, p95
   // 35.5px — the colour path carves one shaded ink into pieces") was here until 2026-09-05:
   // the tones of one softly shaded ink each carry flat-interior evidence and sit at the

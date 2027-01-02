@@ -8581,10 +8581,8 @@ nebula and petals stay inside their tolerances and were not re-blessed.
   not noise: resvg's green is one to four levels higher across the shape, which points at its
   8-bit blend rounding once per translucent layer (not checked in its source). The comparison
   scores resvg, so its numbers carry that; a browser's compositor was not measured.
-- **An overlay duplicates its region's outline** as a path item, as the glow stack did. One
-  outline with several paints (`<use>`, or overlays on the item) would make a layer cost a
-  gradient definition instead of the nodes again; it touches the model, both renderers, the
-  serializer and the importer.
+- **An overlay duplicated its region's outline** as a path item, as the glow stack did.
+  Closed in §47.8: the layers are fills of one path and the outline is written once.
 - **Google Meet's glow keeps its hard rim** (§47.4): the segmenter draws an edge the art does
   not have, and the two paints meeting there differ by a visible step.
 - **nodejs-icon-alt's facets** are fused by Step 3c into two regions; the layers blur the
@@ -8594,6 +8592,187 @@ Gate: `test/paint-layers.test.ts` (the fit on synthetic fields, what it emits, t
 veto, and the fixture end to end: one shape, layered, under 3 ΔE and closer than bands).
 Census: `bench/freeformDiag.ts` (`--ladder key=value` measures a threshold off and on);
 `bench/abVsSource.ts` scores two stamps against their inputs in a terminal.
+
+### 47.8 The layers are fills of one path (2026-12-09)
+
+A layered paint wrote its region once per layer: the base as one path and every overlay as a
+copy of the same outline with its own gradient. A face with four layers was four identical
+shapes in the editor, and the file carried the outline four times.
+
+`PathItem.overlays` is a fill list on one path, painted bottom to top over `fill` / `gradient`
+on the same outline. In the file the outline is written once with an id and no fill, the base
+fill sits on a `<g>` around it, and each overlay is `<use href="#shape-…" fill="url(#…)"/>`.
+A `<use>` clone takes its fill from the `<use>` only where the element it copies sets none,
+which is why the base fill moved to the group. `parseSvg` folds that form back into one path
+with overlays (`foldRepeat`), so a traced file re-imports as it was traced. A path without
+overlays is written as before, byte for byte.
+
+The tracer's paint is the same: the fit, the prices and the boundary solve did not change. The
+A/B pair `before-multi-fill` ⇄ `after-multi-fill` differs in five `grad` lane files and no
+other (255 lane files byte-identical). Rendered with resvg at 1024 px the five are identical
+to the pixel, and their ΔE against the source is unchanged to three decimals.
+
+| grad lane file | `<path>` before | after | bytes before | after |
+|---|---|---|---|---|
+| freeform-blend | 6 | 2 + 4 `<use>` | 13581 | 7127 |
+| logo-firefox | 14 | 10 + 4 | 26876 | 17186 |
+| logo-instagram | 4 | 3 + 1 | 15579 | 13923 |
+| nebula | 3 | 2 + 1 | 3535 | 2771 |
+| radial-glow | 4 | 3 + 1 | 11790 | 10109 |
+
+The comparison's own scoring (`bench/compare/run.ts`, `logolab-auto`, resvg render; a local
+measurement, not a published run) against the #65 tracer: on the 300 logos-cc0 marks no case
+moves by more than 0.005 ΔE, and the nodes in the files go from 38,791 to 37,721. Fourteen
+marks with layers write fewer nodes (1,066 fewer together) and none writes more. The largest:
+safari 1265 → 747, clion 212 → 116, lovable-icon 140 → 48, aix 152 → 80, oxc-dark 76 → 22.
+Two marks without a gradient read 2 nodes fewer each; main moved between the two runs (#74),
+so that is not this change. svgemoji-v0 and the flat Fluent set
+carry almost no layers and do not move (18,854 → 18,851 and 1,738 → 1,738 nodes).
+
+The bench reads a trace back through `svgGround`, which refuses `<use>` as unmodelled, so
+`bench/compare/traceSvg.ts` drops a `<use>` that repeats a shape in place before the read. The
+copy repeats an outline that is already counted, so the node count is what the file wrote.
+
+What this changes for the prices (§47.3): they were set while a layer cost its outline again.
+A layer now costs a gradient definition and one `<use>`, so the node argument for them is
+gone. They were left as they are in this change, which moves no picture.
+
+Gate: `test/path-overlays.test.ts` (the rasterizer against the copies form, the PDF export,
+transforms, the eyedropper, recolouring) and the overlay cases in `test/svg-import.test.ts`
+(the file form, the fold in every import mode, a stroke, a `<use>` that is a real copy).
+
+### 47.9 A radial's centre is searched for, and the two causes that hid behind it (2026-12-16)
+
+`radial-glow` is one rectangle with one radial gradient, its centre off the middle at
+(430, 430) of 1024. It traced as three regions and a layer, 0.90 ΔE from its source. Three
+causes, found in this order.
+
+**The centre was guessed.** `fitRadial` tried the centroid, the box centre and the brightest
+and darkest pixel. Two shapes defeat all four: a glow the frame cuts off (no sample is near its
+centre, and the fit answered "linear"), and a glow with a flat core (every pixel of the core is
+the brightest, and the first of them lies on its rim). `radialCentre` (`gradient.ts`) searches
+for the point from which the colour depends on the distance alone. For a trial centre it sorts
+at most 512 samples by radius, fits a linear spline of 24 knots per channel by least squares,
+and scores what the spline leaves, so a trial needs no stops and costs one pass. A 9 × 9 grid
+over the region's box and one box size around it ranks the starts. The best two and the best of
+the old guesses each run a compass search (the step doubles after a move and halves after
+none), and the caller fits the stops at the point it returns. In the merge tests
+(`fitBestGradient(union, settles)`) the search is skipped when a guessed centre already fits
+under the merge tolerance.
+
+**A region's samples depended on the order of its merges.** A merged group carried the union of
+its members' samples, strided again at every merge, so a band that joined early was sampled
+more thinly than one that joined late. With the search on, the same Fluent disc read 0.74 or
+1.18 ΔE depending on the order, because the layer fit landed in a different optimum. The final
+assembly now re-reads every merged group's samples from its own smooth pixels in scan order
+with one stride. The stride is the next one coprime with the image width: at 1024 px a stride
+of 256 walked a full-width background down four columns, and `bg-ramp` was fitted on four
+colours (0.077 → 0.153 until the stride was fixed).
+
+**A many-stop gradient stepped between two shapes.** Step 3c refuses a union fit whose colour
+jumps where no sample witnesses it (`maxUnwitnessedJump`), and waives that when both sides
+carry interior shading, as two pieces of one smooth field do. The waiver had no ceiling. A
+radial of nine stops joined a yellow face to the blue tear on it and three stripes of a flag
+into one region, on `main` as well. A better radial fit triggers it more often. The waiver now
+holds up to `maxUnwitnessedJumpFlow` (0.12 in Oklab), the jump a field's own steps may make.
+
+The three were measured one at a time on the 109 colour Fluent emoji (`bench/freeformDiag.ts`,
+grad lane at 512, the shipped scorer). The first five rows are from before the coprime
+stride, the last is the code as committed. Moves are counted from 0.02 ΔE.
+
+| tracer | mean ΔE | closer / further | nodes | layers |
+|---|---|---|---|---|
+| §47.8 | 1.218 | | 13,483 | 264 |
+| + centre search, new prices | 1.163 | 59 / 29 | 13,651 | 299 |
+| scan-order samples alone | 1.141 | 45 / 28 | 13,479 | 214 |
+| + centre search | 1.041 | 71 / 19 | 13,645 | 276 |
+| + jump ceiling | 1.002 | 76 / 14 | 12,530 | 257 |
+| + coprime stride (committed) | 0.996 | 79 / 14 | 12,552 | 262 |
+
+The search alone made 29 emoji worse. Most of that was the sample order, and the rest the
+waiver. smiling-face-with-tear went from 2.12 to 1.68 ΔE with 250 → 80 nodes once its tear
+stayed a shape; rainbow-flag keeps six stripes at 0.96 → 0.89. The largest losses left:
+transgender-flag 1.01 → 1.19, heavy-equals-sign 0.57 → 0.74, brown-circle 0.59 → 0.75,
+hair-pick 1.64 → 1.80.
+
+**The prices.** §47.8 took the outline copies out of a layer's cost, so three of the four
+prices in §47.3 drop: `glowTrigger` 0.012 → 0.006 (at 0.012 kraken's field never reached the
+ladder: 0.81 against 1.24), `glowMinGain` 1.0 → 0.5, `layerMinImprove` 0.5 → 0.2, asked of the
+stack on average, with a new floor of 0.1 for trying one more layer (`layerMinStep`). At the
+old prices the committed code reads 1.090 on the Fluent set with 191 layers (58 closer, 35
+further). `layerMinPictureGain` stays at 0.15. It is the one price that still decides how many
+layers a file carries, and on this set it trades as follows, nodes unchanged in all three:
+
+| `layerMinPictureGain` | mean ΔE | layers |
+|---|---|---|
+| 0.15 (kept) | 1.00 | 257 |
+| 0.05 | 0.89 | 474 |
+| 0 | 0.84 | 900 |
+
+(Measured before the coprime stride, which moved the first row to 0.996 and 262.)
+
+Pair `before-radial-centre` ⇄ `after-radial-centre` (84 cases, 6 lanes): 15 `grad` lane files
+change and 245 lane files are byte-identical. Mean ΔE against the input over the fifteen
+0.992 → 0.809; 10 closer, 2 further, 3 ties.
+
+| grad lane | ΔE before | after | paths + `<use>` before | after |
+|---|---|---|---|---|
+| freeform-blend | 2.447 | 1.249 | 2 + 4 | 2 + 4 |
+| petals | 1.372 | 0.817 | 4 | 4 |
+| radial-glow | 0.896 | 0.484 | 3 + 1 | 1 |
+| logo-firefox | 1.647 | 1.317 | 10 + 4 | 10 + 5 |
+| aurora | 0.537 | 0.433 | 3 | 3 |
+| seam-corner | 0.450 | 0.390 | 3 | 3 |
+| gradient-flat | 0.117 | 0.063 | 3 | 3 |
+| shaded-ink | 0.330 | 0.286 | 6 | 6 |
+| logo-mercedes-benz | 0.973 | 0.941 | 18 | 18 |
+| logo-instagram | 0.319 | 0.300 | 3 + 1 | 3 + 1 |
+| bg-ramp-twin | 0.090 | 0.088 | 3 | 3 |
+| bg-ramp | 0.077 | 0.078 | 1 | 1 |
+| logo-affinity-designer | 0.414 | 0.417 | 3 | 3 |
+| bloom | 3.909 | 3.914 | 3 | 3 |
+| nebula | 1.300 | 1.357 | 2 + 1 | 2 + 3 |
+
+`radial-glow` is one rectangle with one radial at (430, 430), 477 bytes against 10,109.
+`nebula` takes two more layers and reads 0.06 further (below).
+
+The comparison's own scoring (`logolab-auto`, resvg render, a local run) against §47.8:
+
+| corpus | mean ΔE | moved > 0.005 | closer / further | nodes | tangent breaks |
+|---|---|---|---|---|---|
+| logos-cc0 (300) | 0.213 → 0.200 | 57 | 41 / 16 | 37,721 → 37,610 | 1507 → 1497 |
+| svgemoji-v0 (100) | 0.070 → 0.068 | 1 | 1 / 0 | 18,851 → 18,852 | 804 → 802 |
+| Fluent flat (27) | 0.042 → 0.042 | 0 | | 1,738 → 1,738 | |
+
+Closer on the logos: headlessui-icon 1.07 → 0.61, clion 0.74 → 0.32, lovable-icon
+1.69 → 1.29, lighthouse 1.08 → 0.76, google-gmail 1.04 → 0.72 with 110 → 90 nodes, linux-tux
+1.46 → 1.20, google-meet 1.30 → 1.09. Further: astronomer 0.42 → 0.55, mint-lang
+0.45 → 0.56, stability-ai 0.49 → 0.59, oxc-dark 0.36 → 0.44, million 0.38 → 0.45.
+
+`fluent-olive` leaves `KNOWN_DEFECTS` (chamfer 7.0 px, interior edges invented across a
+three-gradient stack): it passes every gate.
+
+Time, traced back to back with gradients on: twelve gradient logos 62 → 77 s, four flat
+Twemoji 21 → 26 s, so about a quarter more. A profile of two of the emoji: `gradient.ts`
+0.9 → 1.2 s, the boundary solve 3.3 → 5.5 s, the Mumford-Shah sweep 1.6 → 1.0 s. The search is
+the small part. In the solve it is `paint` and the gradient lookups that grow, which fits more
+regions carrying a gradient; that was not taken further. The Fluent census took the same time
+before and after (756 → 759 s). The `ms` column of two benchmark runs made on different days
+is not comparable.
+
+What is left. The sixteen logos and fourteen emoji that read further were not taken apart.
+Two that show a pattern: nebula takes three layers where it took one and reads 0.06 further,
+and heavy-equals-sign loses all eight of its layers and reads 0.17 further. In both the layer
+fit starts from other samples; why it ends worse was not traced, and §47.7's first item (the
+fit stops at a joint local optimum) is the likely place. The search runs again for every merge
+test no guessed centre settles, with nothing cached between them. The file form of §47.8 was
+checked in resvg and the shipped rasterizer only.
+
+Gate: `test/gradient-fit.test.ts` (a centre outside the region, a centre on a flat core; both
+answer "linear" without the search), `test/segment.test.ts` (a merged region's samples in scan
+order, even across the width) and `test/merge-step.test.ts` (the flag's six stripes, the tear;
+the second also traces with the ceiling lifted and expects the tear gone, so it fails if
+another rule starts doing the work).
 
 ## 48. The same bits on Windows and Linux: a cube, not the colour curve (#73, 2026-12-27)
 

@@ -1,6 +1,6 @@
 // The eyedropper's copy: one path's look onto another. Pure.
 //
-// What travels: the fill (solid, gradient or none), the fill opacity, and the
+// What travels: the fill (solid, gradient or none) and the fills over it, the fill opacity, and the
 // whole stroke (colour, width, cap, join, miter limit, dash, opacity) — or its
 // absence. What stays: the geometry and the fill RULE, which belongs to the
 // shape's construction (which loops are holes), not to its paint.
@@ -47,15 +47,20 @@ export function withAppearance(target: PathItem, source: PathItem, part: Appeara
   if (target === source) return target
   const next: PathItem = { ...target, fill: source.fill }
   delete next.gradient
-  if (source.gradient) {
-    const from = itemBox(source)
-    const to = itemBox(target)
-    next.gradient = from && to ? transformGradient(source.gradient, boxToBox(from, to)) : cloneGradient(source)
-    // The refit is float arithmetic: on a shape that already shows the source's
-    // gradient (a moved copy) it lands a few ulps off the gradient the target
-    // has, which is no change anyone can see and must not cost an undo step.
-    const eps = 1e-6 * Math.max(to ? Math.max(to.w, to.h) : 0, 1)
-    if (target.gradient && sameGradientPlaced(target.gradient, next.gradient, eps)) next.gradient = target.gradient
+  delete next.overlays
+  const from = itemBox(source)
+  const to = itemBox(target)
+  // The refit is float arithmetic: on a shape that already shows the source's
+  // gradient (a moved copy) it lands a few ulps off the gradient the target
+  // has, which is no change anyone can see and must not cost an undo step.
+  const eps = 1e-6 * Math.max(to ? Math.max(to.w, to.h) : 0, 1)
+  const refit = (g: GradientFill, had: GradientFill | undefined): GradientFill => {
+    const placed = from && to ? transformGradient(g, boxToBox(from, to)) : cloneGradient(g)
+    return had && sameGradientPlaced(had, placed, eps) ? had : placed
+  }
+  if (source.gradient) next.gradient = refit(source.gradient, target.gradient)
+  if (source.overlays && source.overlays.length > 0) {
+    next.overlays = source.overlays.map((ov, k) => refit(ov, target.overlays?.[k]))
   }
   if (source.fillOpacity === undefined) delete next.fillOpacity
   else next.fillOpacity = source.fillOpacity
@@ -80,8 +85,7 @@ export function sameGradientPlaced(a: GradientFill, b: GradientFill, eps: number
   return false
 }
 
-function cloneGradient(p: PathItem) {
-  const g = p.gradient!
+function cloneGradient(g: GradientFill): GradientFill {
   return { ...g, stops: g.stops.map((s) => ({ ...s })) }
 }
 
@@ -91,6 +95,7 @@ function samePaintFields(a: PathItem, b: PathItem): boolean {
     a.fill === b.fill &&
     a.fillOpacity === b.fillOpacity &&
     JSON.stringify(a.gradient ?? null) === JSON.stringify(b.gradient ?? null) &&
+    JSON.stringify(a.overlays ?? null) === JSON.stringify(b.overlays ?? null) &&
     JSON.stringify(a.stroke ?? null) === JSON.stringify(b.stroke ?? null)
   )
 }

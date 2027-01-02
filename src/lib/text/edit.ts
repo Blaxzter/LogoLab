@@ -212,6 +212,7 @@ export function layoutGroup(group: GroupItem, lookup: FaceLookup): { group: Grou
   const children = layout.children.map((c) => {
     const next: PathItem = { ...c }
     if (was?.gradient) next.gradient = was.gradient
+    if (was?.overlays) next.overlays = was.overlays
     if (was?.stroke) next.stroke = was.stroke
     if (was?.fillOpacity !== undefined) next.fillOpacity = was.fillOpacity
     return next
