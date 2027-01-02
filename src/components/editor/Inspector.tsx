@@ -217,6 +217,7 @@ export function Inspector({
             reason={paintReason}
             value={lead?.fill ?? '#000000'}
             gradient={lead?.gradient}
+            overlays={lead?.overlays}
             onChange={(c) => onFill(c, true)}
           />
           <HexField
@@ -656,6 +657,7 @@ function AlignBtn({
 function ColorWell({
   value,
   gradient,
+  overlays,
   onChange,
   label,
   note,
@@ -664,11 +666,20 @@ function ColorWell({
   value: string
   /** The paint, when it is a gradient; `value` then only seeds the picker. */
   gradient?: GradientFill
+  /** Fills over the base (a layered paint), bottom to top. */
+  overlays?: GradientFill[]
   onChange: (v: string) => void
   label: string
   note?: string
   reason?: string | null
 }) {
+  // CSS stacks its first image on top, so the fills over the base come first, last one first.
+  const over = [...(overlays ?? [])].reverse().map(gradientCss)
+  const paint = gradient
+    ? [...over, gradientCss(gradient)].join(', ')
+    : over.length > 0
+      ? [...over, `linear-gradient(${value}, ${value})`].join(', ')
+      : value
   // `none` is no paint; don't show the picker's black fallback as if it were.
   const none = !gradient && value.trim().toLowerCase() === 'none'
   const state = none ? ': none' : gradient ? ': gradient' : ''
@@ -690,7 +701,7 @@ function ColorWell({
             <line x1="4" y1="28" x2="28" y2="4" stroke="#d6453d" strokeWidth="3" />
           </svg>
         ) : (
-          <span className="absolute inset-0" style={{ background: gradient ? gradientCss(gradient) : value }} />
+          <span className="absolute inset-0" style={{ background: paint }} />
         )}
         <input
           type="color"
